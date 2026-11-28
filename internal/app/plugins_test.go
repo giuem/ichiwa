@@ -382,3 +382,35 @@ func TestDevUnloadKeepsNextPlace(t *testing.T) {
 		t.Errorf("the source gone back to shows %q, want where it was left", app.Page)
 	}
 }
+
+// A developer mode's plugin that comes back with another id, as its
+// manifest changed, keeps where the user left the source shown before it.
+func TestDevNewIDKeepsPlaceLeft(t *testing.T) {
+	app, builtin, done := devApp(t)
+	other := navSource("other", "o1", "o2")
+	app.Sources.Add(other)
+	app.SetSourceOn(builtin.Info().ID, false)
+	(<-done)() // the navigation of other
+	app.Go("o2")
+	dir := writeDevDir(t, devJS("一"))
+	manifest := func(id string) {
+		m := strings.Replace(devManifest, `"id":"hongguo"`, `"id":"`+id+`"`, 1)
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest("mine")
+	if err := app.LoadDev(dir); err != nil {
+		t.Fatal(err)
+	}
+	app.SwitchSource(app.Dev.Plugin)
+	manifest("mine2")
+	app.ReloadDev()
+	if app.Dev.Plugin == nil || app.Src != source.Source(app.Dev.Plugin) || app.SourceID() != "mine2" {
+		t.Fatalf("after the new id: shown %v", app.Src)
+	}
+	app.SwitchSource(other)
+	if app.Page != "o2" {
+		t.Errorf("the source left shows %q, want where it was left", app.Page)
+	}
+}

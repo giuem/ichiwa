@@ -241,9 +241,11 @@ func (app *App) RetryDev() {
 }
 
 // useOnPage shows s afresh, staying on the app's page shown, as the
-// sources page the developer mode works from.
+// sources page the developer mode works from. The source shown before
+// keeps where the user left it.
 func (app *App) useOnPage(s source.Source) {
 	page := app.Page
+	app.stash()
 	app.UseSource(s)
 	if appPage(page) {
 		app.Page, app.Lib.Page = page, page

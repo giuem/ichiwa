@@ -31,6 +31,6 @@ func (app *App) pickDevFolder() {
 		return
 	}
 	app.SetSourceOn(app.Dev.Plugin.Info().ID, true)
-	app.UseSource(app.Dev.Plugin)
+	app.SwitchSource(app.Dev.Plugin) // the source shown before keeps its place
 	app.Toast = "已加载插件 " + app.Dev.Plugin.Info().Name
 }
