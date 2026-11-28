@@ -7,6 +7,9 @@
 # 运行结束都用 workflow_dispatch 启动一次，不管这次有没有提交；前一天部署
 # 失败的话，这次也会补上。时间避开 nightly.yml（16:00 UTC），免得两边同时
 # 往 main 推送。
+#
+# 生成索引会下载、解析第三方的插件包，所以在只读权限的 job 里做，检出时不
+# 保留凭据；提交和部署是另一个 job，只拿生成的文件。
 name: Plugin index
 
 on:
@@ -15,29 +18,62 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # 提交索引、图标和登记表
-  actions: write # 启动 website.yml
+  contents: read
 
 concurrency:
   group: plugin-index
   cancel-in-progress: false
 
 jobs:
-  index:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build the index
+        shell: bash # pipefail: a failure of the generator fails the step, not tee's success
         env:
           GH_TOKEN: ${{ github.token }}
         run: go run ./cmd/ichiwa-index | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Commit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: index
+          path: |
+            website/plugins.json
+            website/plugin-icons/
+            .github/plugin-index/registry.json
+          include-hidden-files: true
+          retention-days: 1
+
+  commit:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 提交索引、图标和登记表
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Take the index built
+        shell: bash
         run: |
+          rm -rf website/plugin-icons
+          mkdir -p "$RUNNER_TEMP/index"
+      - uses: actions/download-artifact@v8
+        with:
+          name: index
+          path: ${{ runner.temp }}/index
+      - name: Commit
+        shell: bash
+        run: |
+          cp -R "$RUNNER_TEMP/index/." .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A website .github/plugin-index
@@ -56,8 +92,16 @@ jobs:
           done
           echo "::error::Could not push the index to main"
           exit 1
+
+  deploy:
+    needs: [build, commit]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # 启动 website.yml
+    steps:
       - name: Deploy the website
-        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh workflow run website.yml --ref main
