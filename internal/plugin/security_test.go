@@ -480,3 +480,22 @@ func TestStoragePersistsPerPlugin(t *testing.T) {
 		t.Fatal("storage shared between plugins")
 	}
 }
+
+// TestCompileMemoryIsBounded compiles 6 MB of 1+1+…+1, which would take
+// about a gigabyte: the compile stops at CompileMemory, and the process
+// does not grow much past it.
+func TestCompileMemoryIsBounded(t *testing.T) {
+	src := "export const x = 1" + strings.Repeat("+1", 3<<20) + ";\n"
+	pkg := &Package{
+		Manifest: &Manifest{ID: "big", Main: "index.js"},
+		Files:    map[string][]byte{"index.js": []byte(src)},
+	}
+	start := heapAllocs()
+	_, err := compile(pkg)
+	if !errors.Is(err, errCompileMemory) {
+		t.Fatalf("compile: %v", err)
+	}
+	if took := heapAllocs() - start; took > 2*CompileMemory {
+		t.Errorf("the compile took %d MiB", took>>20)
+	}
+}
