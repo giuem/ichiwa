@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"runtime/debug"
 	"runtime/metrics"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -37,6 +39,9 @@ const (
 	childTimeout = compileTimeout + 10*time.Second
 )
 
+// exitMemory is how the child exits when it passes childMemory.
+const exitMemory = 3
+
 // errTooComplex is a package whose check took the child down.
 var errTooComplex = errors.New("插件代码太大或太复杂，一集检查不了")
 
@@ -54,7 +59,7 @@ func init() {
 // serveChild checks the zip on in and writes how it went to out.
 func serveChild(in io.Reader, out io.Writer) int {
 	debug.SetMaxStack(childStack)
-	go watchMemory(childMemory, func() { os.Exit(3) })
+	go watchMemory(childMemory, func() { os.Exit(exitMemory) })
 	data, err := io.ReadAll(io.LimitReader(in, MaxZipBytes+MaxUnpackedBytes+1))
 	if err != nil {
 		return 2
@@ -101,20 +106,19 @@ func checkIsolated(pkg *Package, appVersion string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), childTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
-	cmd.Env = append(os.Environ(), childEnv+"=1", childEnv+"_APP="+appVersion)
+	cmd.Env = append(childEnviron(), childEnv+"=1", childEnv+"_APP="+appVersion)
 	cmd.Stdin = bytes.NewReader(zipped)
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
-	cmd.Stderr = io.Discard
+	cmd.Stderr = &limitedBuffer{buf: &errOut, max: 4 << 10}
 	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
+		if tooComplex(ctx.Err(), cmd.ProcessState, errOut.String()) {
 			return errTooComplex
 		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return errTooComplex
-		}
-		return fmt.Errorf("检查插件失败：%w", err)
+		// Killed by the system, stopped by an antivirus…: not the
+		// package's doing, and the log tells which.
+		log.Printf("plugins: the check child failed: %v: %s", err, firstLines(errOut.String(), 5))
+		return errCheckFailed
 	}
 	var res childResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
@@ -124,6 +128,58 @@ func checkIsolated(pkg *Package, appVersion string) error {
 		return errors.New(res.Error)
 	}
 	return nil
+}
+
+// errCheckFailed is a child that failed for another reason than the
+// package.
+var errCheckFailed = errors.New("检查插件失败，稍后再试")
+
+// tooComplex tells a child failed of the package: it ran out of time,
+// passed childMemory, or overflowed its stack.
+func tooComplex(ctxErr error, ps *os.ProcessState, stderr string) bool {
+	switch {
+	case ctxErr != nil:
+		return true
+	case ps != nil && ps.Exited() && ps.ExitCode() == exitMemory:
+		return true
+	}
+	return strings.Contains(stderr, "stack overflow") || strings.Contains(stderr, "goroutine stack exceeds")
+}
+
+// childEnviron is this process's environment but its secrets: the child
+// needs none of the tokens the index generator runs with.
+func childEnviron() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// limitedBuffer keeps the first max bytes written to it.
+type limitedBuffer struct {
+	buf *bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if left := b.max - b.buf.Len(); left > 0 {
+		b.buf.Write(p[:min(len(p), left)])
+	}
+	return len(p), nil
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.SplitN(s, "\n", n+1)
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, " | ")
 }
 
 // zipFiles writes files as a zip.

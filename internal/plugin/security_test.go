@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -572,5 +573,42 @@ func TestClosedPluginDoesNotWrite(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "example", "storage.json")); err == nil {
 		t.Fatal("written after Close")
+	}
+}
+
+// Only a child that ran out of time or memory, or overflowed its stack,
+// says the package is too complex; one killed for another reason says
+// the check failed (review of #37, round 2).
+func TestChildFailuresAreToldApart(t *testing.T) {
+	exited := func(code int) *os.ProcessState {
+		cmd := exec.Command(os.Args[0], "-test.run=^$")
+		cmd.Env = append(os.Environ(), "ICHIWA_TEST_EXIT="+strconv.Itoa(code))
+		cmd.Run()
+		return cmd.ProcessState
+	}
+	if !tooComplex(nil, exited(exitMemory), "") {
+		t.Error("out of memory")
+	}
+	if !tooComplex(nil, exited(2), "runtime: goroutine stack exceeds 67108864-byte limit\nfatal error: stack overflow") {
+		t.Error("stack overflow")
+	}
+	if !tooComplex(context.DeadlineExceeded, nil, "") {
+		t.Error("out of time")
+	}
+	if tooComplex(nil, exited(1), "killed by something else") {
+		t.Error("another failure taken for the package's")
+	}
+	t.Setenv("GH_TOKEN", "secret")
+	for _, kv := range childEnviron() {
+		if strings.HasPrefix(kv, "GH_TOKEN=") {
+			t.Error("the child gets the token")
+		}
+	}
+}
+
+func init() {
+	if c := os.Getenv("ICHIWA_TEST_EXIT"); c != "" {
+		n, _ := strconv.Atoi(c)
+		os.Exit(n)
 	}
 }
