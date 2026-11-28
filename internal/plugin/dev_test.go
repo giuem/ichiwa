@@ -21,7 +21,9 @@ func TestWatchDirReloads(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	reloads := make(chan error, 4)
-	go p.WatchDir(ctx, dir, 20*time.Millisecond, func(err error) { reloads <- err })
+	// It watches from the folder as it is when called: a change made
+	// right after is not missed.
+	p.WatchDir(ctx, dir, 20*time.Millisecond, func(err error) { reloads <- err })
 	title := func() string {
 		nav, err := p.Navigation(context.Background())
 		if err != nil {

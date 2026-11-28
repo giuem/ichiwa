@@ -206,7 +206,7 @@ func (app *App) LoadDev(dir string) error {
 	}
 	app.Dev.Plugin, app.Dev.Err = p, ""
 	app.Sources.setDev(p)
-	go p.WatchDir(ctx, dir, 0, func(err error) {
+	p.WatchDir(ctx, dir, 0, func(err error) {
 		app.dispatch(func() {
 			if app.Dev.Plugin != p {
 				return

@@ -75,13 +75,14 @@ func watchFolder(ctx context.Context, dir, last string, interval time.Duration, 
 	}
 }
 
-// WatchDir is the developer mode (§13): it reloads p from the folder dir
-// whenever a file in it changes, until ctx ends, checking every interval
-// (DevInterval when 0). A failed reload keeps the code that ran before
-// and goes to the log. onReload, when set, is called after each attempt
-// with its error.
+// WatchDir is the developer mode (§13): it reloads p from the folder dir,
+// on a goroutine of its own, whenever a file in it changes from what it
+// is when called, until ctx ends, checking every interval (DevInterval
+// when 0). A failed reload keeps the code that ran before and goes to
+// the log. onReload, when set, is called after each attempt with its
+// error.
 func (p *Plugin) WatchDir(ctx context.Context, dir string, interval time.Duration, onReload func(error)) {
-	watchFolder(ctx, dir, fingerprint(dir), interval, func() {
+	WatchFolder(ctx, dir, interval, func() {
 		err := p.ReloadDir(dir)
 		if onReload != nil {
 			onReload(err)
