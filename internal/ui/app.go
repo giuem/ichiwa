@@ -70,6 +70,13 @@ type App struct {
 	// menuFor is the source the menu bar was made for.
 	menuFor source.Source
 
+	// uninstallAsk is the plugin the dialog asks to uninstall, while
+	// uninstallOpen.
+	uninstallAsk  string
+	uninstallOpen bool
+	// links are the ichiwa:// links that came before the app was ready.
+	links []string
+
 	// upd is a newer version found, which the sidebar marks, and its
 	// dialog.
 	upd updateState
@@ -167,6 +174,8 @@ func (app *App) view(c *ui.Context) {
 
 	app.updateDialog(c)
 	app.unavailableDialog(c)
+	app.offerDialog(c)
+	app.uninstallDialog(c)
 	if app.Watch != nil {
 		app.watchView(c)
 		return
@@ -324,11 +333,22 @@ func (app *App) content(c *ui.Context) {
 		app.guidePage(c)
 	case app.Page != "":
 		app.collectionPage(c, app.Col(app.Page), false)
+		app.blockedBanner(c)
 	case app.NavErr != "":
 		app.centered(c, iconX, "片源加载失败", app.NavErr, func() { app.NavErr = ""; app.LoadNav() })
 	default:
 		app.skeletonGrid(c, 3)
 	}
+}
+
+// openLink shows the window and what an ichiwa:// link asks for.
+func (app *App) openLink(u string) {
+	if app.win != nil {
+		app.win.Show()
+		app.win.Focus()
+	}
+	app.OpenLink(u)
+	app.Redraw()
 }
 
 // hideWindow takes the window off the screen and leaves the app running.
@@ -346,7 +366,27 @@ func (app *App) hideWindow() {
 
 // Run starts the app and returns when it quits.
 func Run() {
+	// Windows and Linux start the app again for a link: the instance
+	// running takes it.
+	if runtime.GOOS != "darwin" && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	app := &App{}
+	// Links of the website, ichiwa://install-plugin?repo=…, the one the
+	// app was started with included.
+	mygo.App.OnOpenURL(func(u string) {
+		if app.App == nil {
+			app.links = append(app.links, u)
+			return
+		}
+		app.openLink(u)
+	})
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if app.win != nil {
+			app.win.Show()
+			app.win.Focus()
+		}
+	})
 	mygo.App.WhenReady(func() {
 		dataDir, _ := mygo.App.Path(mygo.PathUserData)
 		cacheDir, _ := mygo.App.Path(mygo.PathCache)
@@ -414,6 +454,10 @@ func Run() {
 			}
 		}()
 		go app.watchUpdates()
+		for _, u := range app.links {
+			app.openLink(u)
+		}
+		app.links = nil
 		app.tour()
 	})
 	if err := mygo.App.Run(); err != nil {

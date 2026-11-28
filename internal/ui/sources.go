@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
 
@@ -116,11 +117,21 @@ func (app *App) guidePage(c *ui.Context) {
 		ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
 		app.primary(c, nil, "管理片源").Margin(10, 0, 0).OnClick(func() { app.Go(core.PageSources) })
+		if len(app.Sources.All()) == 0 {
+			ui.Column(c).Gap(10).Margin(24, 0, 0).Width(520).MaxWidth(520).Children(func() {
+				ui.Text(c, "从插件列表安装").FontSize(13).FontWeight(600).TextColor(p.text)
+				app.indexList(c, 5)
+				if st := &app.Plugins; st.PrepareErr != "" {
+					ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+				}
+			})
+		}
 	})
 }
 
-// sourcesPage manages the sources: which are on, their logs, and the
-// developer mode. Installing and updating come to it later.
+// sourcesPage manages the sources: which are on, their logs, updates
+// and uninstalling; adding one from the index or a repository; and the
+// developer mode.
 func (app *App) sourcesPage(c *ui.Context) {
 	if app.LogOf != "" {
 		app.logPage(c, app.LogOf)
@@ -130,19 +141,29 @@ func (app *App) sourcesPage(c *ui.Context) {
 	app.header(c, "片源", "打开的片源会出现在侧栏顶部，可以随时切换", nil)
 	ui.Scroll(c.Key("sources")).Grow(1).Padding(0, pagePad, 28).Gap(30).Children(func() {
 		ui.Column(c).Gap(10).Children(func() {
-			app.sectionTitle(c, "已安装")
+			ui.Row(c).Gap(10).AlignItems(ui.Center).MaxWidth(720).Children(func() {
+				ui.Box(c).Grow(1).Children(func() { app.sectionTitle(c, "已安装") })
+				if len(app.InstalledList()) > 0 {
+					st := &app.Plugins
+					app.secondary(c.Key("check"), iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
+						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
+				}
+			})
 			all := app.Sources.All()
-			if len(all) == 0 {
+			if len(all) == 0 && len(app.InstalledList()) == 0 {
 				ui.Text(c, "还没有安装片源").FontSize(13).TextColor(p.muted)
 			}
 			for _, s := range all {
 				app.sourceRow(c, s)
 			}
+			// Installed, but they do not load.
+			for _, rec := range app.InstalledList() {
+				if app.Sources.Get(rec.ID) == nil {
+					app.brokenRow(c, rec)
+				}
+			}
 		})
-		ui.Column(c).Gap(8).MaxWidth(720).Children(func() {
-			app.sectionTitle(c, "添加片源")
-			ui.Text(c, "以后可以在这里从片源仓库安装新的片源，并更新已经装好的片源。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
-		})
+		app.addSection(c)
 		app.devSection(c)
 	})
 }
@@ -218,9 +239,15 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 	info := s.Info()
 	id := info.ID
 	kind := "内置"
-	if app.DevSource(s) {
+	rec, installed := app.Installed(id)
+	installed = installed && app.IsInstalled(s)
+	switch {
+	case app.DevSource(s):
 		kind = "开发者模式"
+	case installed:
+		kind = "来自 " + rec.Repo
 	}
+	st := &app.Plugins
 	ui.Row(c.Key("src-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
 		app.sourceIcon(c, info, 40)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
@@ -234,14 +261,43 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 			if info.Description != "" {
 				ui.Text(c, info.Description).FontSize(12).TextColor(p.muted).MaxLines(2)
 			}
+			switch {
+			case installed && st.Blocked[id]:
+				ui.Text(c, "已被移出插件列表，建议卸载").FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
+			case installed && st.Updates[id] != nil:
+				ui.Text(c, "新版本 "+st.Updates[id].Manifest().Version+" 要访问更多网站，确认后才更新").FontSize(12).TextColor(p.accent)
+			}
 		})
+		if installed && st.Updates[id] != nil && !st.Blocked[id] {
+			app.primary(c.Key("update"), nil, "更新").Label("更新" + info.Name).OnClick(func() { app.ConfirmUpdate(id) })
+		}
 		if core.HasLog(s) {
 			app.secondary(c.Key("log"), iconScroll, "日志").Label(info.Name + "的日志").OnClick(func() { app.LogOf = id })
+		}
+		if installed {
+			app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + info.Name).OnClick(func() { app.askUninstall(id) })
 		}
 		on := app.SourceOn(id)
 		ui.Switch(c.Key("on"), &on).Label("打开" + info.Name).OnClick(func() {
 			app.SetSourceOn(id, on)
 			app.Toast = ternary(on, "已打开"+info.Name, "已关闭"+info.Name)
 		})
+	})
+}
+
+// brokenRow is a plugin installed that does not load: why, and the way to
+// install it again or uninstall it.
+func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
+	p := app.pal
+	id := rec.ID
+	ui.Row(c.Key("broken-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
+		app.sourceIcon(c, source.Info{ID: id, Name: id}, 40)
+		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
+			ui.Text(c, id).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
+			ui.Text(c, "来自 "+rec.Repo+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
+			ui.Text(c, "加载失败："+app.Plugins.LoadErr[id]).FontSize(12).TextColor(p.accent).MaxLines(3).Role(ui.RoleAlert)
+		})
+		app.secondary(c.Key("reinstall"), nil, "重新安装").OnClick(func() { app.PrepareInstall(rec.Repo) })
+		app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + id).OnClick(func() { app.askUninstall(id) })
 	})
 }

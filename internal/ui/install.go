@@ -1,0 +1,256 @@
+package ui
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/plugin"
+	"github.com/giuem/ichiwa/internal/source"
+)
+
+// The parts of installing plugins: the plugins of the index, the field
+// of owner/repo, the dialog that asks before installing or updating, and
+// the one that asks before uninstalling.
+
+// addSection is where sources are added: from the index, or from a
+// repository.
+func (app *App) addSection(c *ui.Context) {
+	p := app.pal
+	st := &app.Plugins
+	ui.Column(c).Gap(12).MaxWidth(720).Children(func() {
+		app.sectionTitle(c, "添加片源")
+		ui.Text(c, "片源插件是别人写的，放在 GitHub 上。装之前会列出它要访问的网站，你同意了才装。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
+		app.indexList(c, 0)
+		ui.Column(c).Gap(8).Margin(6, 0, 0).Children(func() {
+			ui.Text(c, "从仓库安装").FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Text(c, "不在列表里的插件，填入它的 GitHub 仓库。").FontSize(12.5).TextColor(p.muted)
+			busy := st.Preparing != "" && st.Preparing == normalizedRepo(st.Repo)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").Grow(1).MaxWidth(360).
+					OnSubmit(func() { app.PrepareInstall(st.Repo) })
+				app.secondary(c.Key("repo-install"), nil, ternary(busy, "正在检查…", "安装")).Label("从仓库安装").
+					Disabled(st.Preparing != "" || st.Installing).OnClick(func() { app.PrepareInstall(st.Repo) })
+			})
+		})
+		if st.PrepareErr != "" {
+			ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+		}
+	})
+}
+
+// normalizedRepo is a repository as typed, as PrepareInstall takes it.
+func normalizedRepo(s string) string {
+	s = strings.TrimSpace(s)
+	return strings.TrimSuffix(strings.TrimPrefix(s, "https://github.com/"), "/")
+}
+
+// indexList lists the plugins of the index, at most limit of them (0 for
+// all), and says when there is no index or it is not the latest.
+func (app *App) indexList(c *ui.Context, limit int) {
+	p := app.pal
+	st := &app.Plugins
+	entries := app.SortedIndex()
+	switch {
+	case st.Index == nil && st.IndexBusy:
+		ui.Text(c, "正在读取插件列表…").FontSize(12.5).TextColor(p.muted)
+		return
+	case st.Index == nil:
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, ternary(st.IndexErr == plugin.ErrIndexVersion.Error(), "需要更新一集才能读插件列表", "暂时读不到插件列表")).FontSize(12.5).TextColor(p.muted)
+			app.secondary(c.Key("index-retry"), iconRefresh, "重试").OnClick(func() { app.RefreshIndex(true) })
+		})
+		return
+	case len(entries) == 0:
+		ui.Text(c, "插件列表里还没有插件").FontSize(12.5).TextColor(p.muted)
+	}
+	if st.IndexStale && st.IndexErr != "" {
+		ui.Text(c, "插件列表不是最新的").FontSize(12).TextColor(p.faint)
+	}
+	if limit > 0 && len(entries) > limit {
+		entries = entries[:limit]
+	}
+	ui.Column(c).Gap(8).Role(ui.RoleList).Label("插件列表").Children(func() {
+		for i := range entries {
+			app.indexRow(c, &entries[i])
+		}
+	})
+}
+
+// indexRow is a plugin of the index: what it is, and the way to install
+// it.
+func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
+	p := app.pal
+	st := &app.Plugins
+	rec, installed := app.Installed(e.ID)
+	installed = installed && plugin.SameRepo(rec.Repo, e.Repo)
+	ui.Row(c.Key("idx-"+e.ID)).Gap(14).Padding(12, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
+		info := source.Info{ID: e.ID, Name: e.Name}
+		if u := app.IconURL(e); u != "" {
+			if bmp := app.posters.Get(u); bmp != nil {
+				ui.Box(c).Size(36, 36).Shrink(0).Radius(10).Clip().AccessHidden(true).Children(func() {
+					ui.Image(c, bmp).Fill().Fit(ui.Cover)
+				})
+			} else {
+				app.sourceIcon(c, info, 36)
+			}
+		} else {
+			app.sourceIcon(c, info, 36)
+		}
+		ui.Column(c).Grow(1).Shrink(1).Gap(3).Children(func() {
+			ui.Text(c, e.Name).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
+			if e.Description != "" {
+				ui.Text(c, e.Description).FontSize(12).TextColor(p.muted).MaxLines(2)
+			}
+			ui.Text(c, e.Repo+" · 版本 "+e.Version).FontSize(11.5).TextColor(p.faint).SingleLine()
+		})
+		switch {
+		case installed:
+			ui.Text(c, "已安装").FontSize(12).TextColor(p.muted)
+		case !e.Installable():
+			ui.Text(c, "需要更新一集").FontSize(12).TextColor(p.muted)
+		case st.Preparing == e.Repo:
+			ui.Text(c, "正在下载…").FontSize(12).TextColor(p.muted)
+		default:
+			app.secondary(c.Key("install"), nil, "安装").Label("安装" + e.Name).Disabled(st.Preparing != "" || st.Installing).
+				OnClick(func() { app.PrepareInstall(e.Repo) })
+		}
+	})
+}
+
+// offerDialog asks the user before a plugin installs or updates: what it
+// is, where it comes from, the hosts it reaches and what it may do.
+func (app *App) offerDialog(c *ui.Context) {
+	st := &app.Plugins
+	o := st.Offer
+	if o == nil {
+		return
+	}
+	if !st.OfferOpen { // closed with Esc or a click beside it
+		if st.Installing {
+			st.OfferOpen = true
+		} else {
+			app.CancelOffer()
+			return
+		}
+	}
+	p := app.pal
+	m := o.Manifest()
+	update := o.Installed != ""
+	title := ternary(update, "更新“"+m.Name+"”？", "安装“"+m.Name+"”？")
+	action := ternary(update, "更新", "安装")
+	ui.DialogBase(c, &st.OfferOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
+		panel.Width(460).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
+		if p.dark {
+			panel.Border(1, p.hairline)
+		}
+		ui.Row(c).Padding(22, 24, 14).Gap(14).AlignItems(ui.Center).Children(func() {
+			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
+			ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).MaxLines(2)
+				if m.Description != "" {
+					ui.Text(c, m.Description).FontSize(12.5).TextColor(p.muted).MaxLines(3)
+				}
+			})
+		})
+		ui.Box(c).Height(1).Background(p.hairline)
+		ui.Scroll(c.Key("offer")).MaxHeight(340).Children(func() {
+			ui.Column(c).Padding(14, 24, 16).Gap(12).Children(func() {
+				fact := func(label, value string) {
+					ui.Row(c.Key(label)).Gap(12).Children(func() {
+						ui.Text(c, label).FontSize(12.5).TextColor(p.muted).Width(56).Shrink(0)
+						ui.Text(c, value).FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1).Selectable()
+					})
+				}
+				fact("来源", "github.com/"+o.Repo)
+				fact("版本", ternary(update, o.Installed+" → "+m.Version, m.Version))
+				fact("许可", ternary(m.License != "", m.License, "未注明"))
+				if !o.Listed {
+					app.note(c, "这个插件不在插件列表里，没人核对过它。")
+				}
+				if o.Stale {
+					app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
+				}
+				ui.Column(c).Gap(6).Children(func() {
+					label := "要访问的网站"
+					if update && len(o.Added) > 0 {
+						label = "要访问的网站（新版本多了标出的这些）"
+					}
+					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(p.text)
+					if len(m.Network) == 0 {
+						ui.Text(c, "不访问网络").FontSize(12.5).TextColor(p.muted)
+					}
+					for _, h := range m.Network {
+						ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, h).FontSize(12.5).TextColor(p.text).Selectable()
+							if slices.Contains(o.Added, h) {
+								ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
+							}
+						})
+					}
+				})
+				ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+			})
+		})
+		ui.Box(c).Height(1).Background(p.hairline)
+		ui.Row(c).Padding(14, 24, 18).Gap(10).Justify(ui.End).Children(func() {
+			app.secondary(c, nil, "取消").Disabled(st.Installing).OnClick(app.CancelOffer)
+			app.primary(c, nil, ternary(st.Installing, "正在"+action+"…", action)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
+		})
+	})
+}
+
+// note is a line that asks for attention in a dialog.
+func (app *App) note(c *ui.Context, text string) {
+	p := app.pal
+	ui.Text(c, text).FontSize(12.5).TextColor(p.text).Padding(8, 10).Radius(8).Background(p.accent.Alpha(0.1))
+}
+
+// uninstallDialog asks before a plugin is uninstalled.
+func (app *App) uninstallDialog(c *ui.Context) {
+	id := app.uninstallAsk
+	if id == "" {
+		return
+	}
+	if !app.uninstallOpen {
+		app.uninstallAsk = ""
+		return
+	}
+	p := app.pal
+	name := app.SourceName(id)
+	ui.DialogBase(c, &app.uninstallOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
+		panel.Width(400).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
+			Label("卸载" + name)
+		if p.dark {
+			panel.Border(1, p.hairline)
+		}
+		ui.Text(c, "卸载“"+name+"”？").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
+		ui.Text(c, "观看记录和追剧都会保留，重新安装后接着看。这个片源保存的设置会删除。").FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
+		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
+			app.secondary(c, nil, "取消").OnClick(func() { app.uninstallAsk, app.uninstallOpen = "", false })
+			app.primary(c, nil, "卸载").OnClick(func() {
+				app.uninstallAsk, app.uninstallOpen = "", false
+				app.Uninstall(id)
+			})
+		})
+	})
+}
+
+// askUninstall asks before uninstalling the plugin id.
+func (app *App) askUninstall(id string) { app.uninstallAsk, app.uninstallOpen = id, true }
+
+// blockedBanner tells the source shown was taken off the index.
+func (app *App) blockedBanner(c *ui.Context) {
+	if app.Src == nil || !app.Plugins.Blocked[app.Src.Info().ID] || !app.IsInstalled(app.Src) {
+		return
+	}
+	p := app.pal
+	ui.Row(c.Key("blocked")).Gap(12).Padding(10, pagePad).AlignItems(ui.Center).Background(p.accent.Alpha(0.1)).Role(ui.RoleAlert).Children(func() {
+		ui.Text(c, app.Src.Info().Name+"已被移出插件列表，建议卸载").FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1)
+		app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+	})
+}
