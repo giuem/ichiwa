@@ -393,3 +393,25 @@ func pluginZipNetwork(t *testing.T, id, version string, hosts []string) []byte {
 	zw.Close()
 	return buf.Bytes()
 }
+
+// An index over its size drops the plugins it did not list before first,
+// though they are smaller: one more plugin does not push out those users
+// have installed.
+func TestIndexDropsTheNewestFirst(t *testing.T) {
+	e := newEnv(t)
+	defer func(n int) { maxIndexBytes = n }(maxIndexBytes)
+	long := make([]string, 20)
+	for i := range long {
+		long[i] = fmt.Sprintf("host-%02d.a-rather-long-domain-name.example.com", i)
+	}
+	e.publish("a/old", "old", "1.0.0", 1, nil)
+	e.g.repos["a/old"].zip = pluginZipNetwork(t, "old", "1.0.0", long)
+	e.run()
+	data, _ := os.ReadFile(filepath.Join(e.cfg.Website, "plugins.json"))
+	maxIndexBytes = len(data) + 100
+	e.publish("b/new", "new", "1.0.0", 2, nil)
+	idx := e.run()
+	if ids(idx) != "old@a/old@1.0.0" {
+		t.Fatalf("plugins = %s", ids(idx))
+	}
+}

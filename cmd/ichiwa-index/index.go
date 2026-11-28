@@ -41,8 +41,9 @@ const (
 )
 
 // Bounds of what the index holds (B3 of the review of #37): an entry
-// larger than maxEntryBytes is left out, and entries go, the largest
-// first, until the index fits in maxIndexBytes, which the app reads.
+// larger than maxEntryBytes is left out, and entries go, those not
+// listed before and then the largest first, until the index fits in
+// maxIndexBytes, which the app reads.
 var (
 	maxEntryBytes = 32 << 10
 	maxIndexBytes = plugin.MaxIndexBytes
@@ -313,11 +314,15 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 		if len(idx.Plugins) == 0 {
 			return "", fmt.Errorf("the index is over %d bytes with no plugin", maxIndexBytes)
 		}
+		// The plugins not listed before go first, then the largest:
+		// one more plugin does not push out those users have installed.
+		listed := func(e plugin.IndexEntry) bool { return old.ByRepo(e.Repo) != nil }
 		big := 0
 		for i := range idx.Plugins {
 			a, _ := json.Marshal(idx.Plugins[i])
 			b, _ := json.Marshal(idx.Plugins[big])
-			if len(a) > len(b) {
+			newer := !listed(idx.Plugins[i]) && listed(idx.Plugins[big])
+			if newer || listed(idx.Plugins[i]) == listed(idx.Plugins[big]) && len(a) > len(b) {
 				big = i
 			}
 		}
