@@ -4,7 +4,6 @@ go 1.27.3
 
 require (
 	github.com/MoeForge/moejs v0.1.1
-	github.com/beilunyang/openhongguo v0.4.1
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.10.0
 	github.com/gen2brain/heic v0.7.2
@@ -27,7 +26,3 @@ require (
 )
 
 tool github.com/egoist/mygo/cmd/mygo
-
-// openhongguo v0.4.1 拿不到播放地址（服务端 2026-11-23 起要求播放请求带 x-medusa）。
-// giuem/openhongguo 是 v0.4.1 加上游 PR #25 的修复；上游发布新版后删掉这行。
-replace github.com/beilunyang/openhongguo => github.com/giuem/openhongguo v0.4.2-0.20261126170640-ad6a1944dd89

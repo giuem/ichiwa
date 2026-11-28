@@ -15,16 +15,16 @@ import (
 )
 
 // A plugin loaded in the developer mode shows its navigation and
-// collections, filters, details and search, without touching the
-// built-in source's pages.
+// collections, filters, details and search, without touching another
+// source's pages.
 func TestPluginSource(t *testing.T) {
 	p, err := plugin.Open(filepath.Join("..", "plugin", "testdata", "example"), plugin.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan func(), 16)
-	builtin := &sourcetest.Source{InfoData: source.Info{ID: "hongguo", Name: "红果"}}
-	app := &App{App: core.Headless(testLibrary(t), func(fn func()) { done <- fn }, builtin, p), pal: lightPalette(), posters: newPosters(t.TempDir(), func() {})}
+	other := &sourcetest.Source{InfoData: source.Info{ID: "hongguo", Name: "红果"}}
+	app := &App{App: core.Headless(testLibrary(t), func(fn func()) { done <- fn }, other, p), pal: lightPalette(), posters: newPosters(t.TempDir(), func() {})}
 	drain := func() {
 		t.Helper()
 		select {
@@ -114,10 +114,10 @@ func TestPluginSource(t *testing.T) {
 	}
 	app.Unavailable = nil
 
-	// Back to the built-in source.
-	app.UseSource(builtin)
+	// Back to the other source.
+	app.UseSource(other)
 	if app.Page != "" {
-		t.Fatalf("back to the built-in: page %q", app.Page)
+		t.Fatalf("back to the other: page %q", app.Page)
 	}
 	drain()
 }

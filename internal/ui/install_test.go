@@ -10,6 +10,7 @@ import (
 
 	core "github.com/giuem/ichiwa/internal/app"
 	"github.com/giuem/ichiwa/internal/plugin"
+	"github.com/giuem/ichiwa/internal/source"
 )
 
 func testIndex() *plugin.Index {
@@ -60,6 +61,27 @@ func TestGuideListsPlugins(t *testing.T) {
 	tt.Frame()
 	accessOf(t, tt, ui.RoleHeading, "还没有片源")
 	accessOf(t, tt, ui.RoleButton, "安装示例片源")
+}
+
+// A user with records of the versions that had Hongguo built in is led
+// to install its plugin; without the index too, which can be read again.
+func TestGuideAsksForHongguo(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Lib.Progress("hongguo", source.Card{Kind: source.CardMedia, ID: "m", Title: "剧"}, "", 1, 10, 5, 60)
+	tt := ui.NewTester(app.content, 1000, 800)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "装上红果短剧，接着看")
+	accessOf(t, tt, ui.RoleButton, "安装红果短剧")
+	accessOf(t, tt, ui.RoleButton, "重试")
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "暂时读不到插件列表") {
+		t.Error("the index missing is not told")
+	}
+	// Opening a record leads to the same install.
+	app.Open("hongguo", source.Card{Kind: source.CardMedia, ID: "m", Title: "剧"}, -1)
+	tv := ui.NewTester(app.view, 1000, 800)
+	tv.Frame()
+	tv.Frame()
+	accessOf(t, tv, ui.RoleButton, "安装红果短剧")
 }
 
 // The dialog tells what a plugin is, where it comes from, the hosts it

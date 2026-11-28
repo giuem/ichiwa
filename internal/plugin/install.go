@@ -24,8 +24,8 @@ var (
 
 // ReservedIDs are ids bound to their repository by the app itself, as
 // the index's registry binds them (§13), so that they stay bound when
-// the index lacks them or cannot be read: the records moved over from
-// the built-in Hongguo are of its id.
+// the index lacks them or cannot be read: the records of the versions
+// with Hongguo built in are of its id.
 var ReservedIDs = map[string]string{"hongguo": "giuem/ichiwa-hongguo"}
 
 // checkReserved refuses a reserved id from another repository.

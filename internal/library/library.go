@@ -19,7 +19,8 @@ import (
 )
 
 // LegacySource is the source ID assigned to records migrated from pre-plugin
-// schemas (versions 0, 1, and 2).
+// schemas (versions 0, 1, and 2), which had Hongguo built in: its plugin
+// has this ID.
 const LegacySource = "hongguo"
 
 // Record is where the user is in a media item.
@@ -116,10 +117,13 @@ type Library struct {
 	// Source is the source shown last, "" before any was chosen.
 	Source string
 	// Off is the sources turned off, by ID.
-	Off      map[string]bool
-	OnTop    bool // the player page keeps the window above others
-	Autoplay bool // an episode ending starts the next
-	Danmaku  bool // comments fly over the video
+	Off   map[string]bool
+	OnTop bool // the player page keeps the window above others
+	// LegacyAsked tells the app asked once to install the plugin of
+	// LegacySource, for the records an earlier version left.
+	LegacyAsked bool
+	Autoplay    bool // an episode ending starts the next
+	Danmaku     bool // comments fly over the video
 
 	// How the comments show: their opacity, from 0.1 to 1, and the steps
 	// of the danmaku settings for their speed, the room they take and the
@@ -529,6 +533,8 @@ func (l *Library) read(ctx context.Context) error {
 			}
 		case "on_top":
 			l.OnTop = value == "1"
+		case "legacy_asked":
+			l.LegacyAsked = value == "1"
 		case "autoplay":
 			l.Autoplay = value == "1"
 		case "danmaku":
@@ -596,6 +602,7 @@ func (l *Library) Flush() {
 			settingStatement("source", l.Source),
 			settingStatement("sources_off", offValue(l.Off)),
 			settingStatement("on_top", onTopValue(l.OnTop)),
+			settingStatement("legacy_asked", onTopValue(l.LegacyAsked)),
 			settingStatement("autoplay", onTopValue(l.Autoplay)),
 			settingStatement("danmaku", onTopValue(l.Danmaku)),
 			settingStatement("danmaku_opacity", formatFloat(l.DanmakuOpacity)),

@@ -77,17 +77,14 @@ type Item struct {
 // Policy is what the media of one source may reach.
 type Policy struct {
 	// Sandboxed sends every request through the network guard and only
-	// to Hosts; a built-in source the host trusts is not sandboxed.
+	// to Hosts. The zero Policy, which the manager keeps until SetPolicy,
+	// trusts every host: for the tests.
 	Sandboxed bool
 	Hosts     netguard.Hosts
 }
 
-// PolicyFor is the policy of a source: a plugin's hosts, or none for a
-// built-in source.
+// PolicyFor is the policy of a source: the hosts its plugin declared.
 func PolicyFor(info source.Info) Policy {
-	if info.Network == nil {
-		return Policy{}
-	}
 	return Policy{Sandboxed: true, Hosts: netguard.Hosts(info.Network)}
 }
 

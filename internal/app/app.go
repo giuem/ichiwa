@@ -13,7 +13,6 @@ import (
 	"github.com/giuem/ichiwa/internal/media"
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
-	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
 
 // The pages of the sidebar that are not a source's navigation items.
@@ -157,12 +156,6 @@ func New(cfg Config) *App {
 	app := &App{host: cfg.Host, version: cfg.Version, locale: cfg.Locale, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, Search: &searchState{}}
 	app.Lib = library.Load(cfg.DataDir)
 	app.Page = normalizeSavedPage(app.Lib.Page)
-	src, err := hongguo.New(cfg.DataDir)
-	if err != nil {
-		app.InitErr = err.Error()
-		return app
-	}
-	app.Sources.Add(src)
 	app.initInstalled(&plugin.Fetcher{})
 	mgr, err := media.New(cfg.CacheDir)
 	if err != nil {
@@ -187,6 +180,7 @@ func New(cfg Config) *App {
 		if app.Src == nil || app.Page == PageSources {
 			app.RefreshIndex(false)
 		}
+		app.askLegacy()
 	}
 	return app
 }
@@ -246,11 +240,12 @@ func (app *App) Flush(wait bool) {
 	app.SaveFeeds(wait)
 }
 
+// SourceID is the ID of the source shown, "" when none is.
 func (app *App) SourceID() string {
 	if app.Src != nil {
 		return app.Src.Info().ID
 	}
-	return library.LegacySource
+	return ""
 }
 
 func (app *App) HasCap(c source.Capability) bool {
@@ -329,12 +324,20 @@ const (
 	MinWindowHeight = 480
 )
 
+// legacyPages are the pages of Hongguo that versions with it built in
+// saved, as its plugin names them: the first versions saved its channels
+// by title, later ones as "channel:" and the title.
+var legacyPages = map[string]string{
+	"推荐": "channel:recommend", "channel:推荐": "channel:recommend",
+	"真人剧": "channel:live", "channel:真人剧": "channel:live",
+	"漫剧": "channel:comic", "channel:漫剧": "channel:comic",
+}
+
 // normalizeSavedPage is the page saved by an earlier version as this
-// version names it: the first ones named Hongguo's channels by title.
+// version names it.
 func normalizeSavedPage(saved string) string {
-	switch saved {
-	case "推荐", "真人剧", "漫剧":
-		return "channel:" + saved
+	if p, ok := legacyPages[saved]; ok {
+		return p
 	}
 	return saved
 }

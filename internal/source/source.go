@@ -47,8 +47,7 @@ type Info struct {
 	ImageHeaders map[string]string `json:"-"`
 	// Network lists the hosts a plugin declared (permissions.network):
 	// its images and media must be on them, and the host fetches them
-	// through the network guard. Nil for a built-in source, which the
-	// host trusts.
+	// through the network guard.
 	Network      []string     `json:"-"`
 	Capabilities []Capability `json:"capabilities,omitempty"`
 }

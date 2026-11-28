@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/giuem/ichiwa/internal/source"
-	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
 
 // tour walks the pages and saves a screenshot of each into the directory
@@ -38,7 +37,9 @@ func (app *App) tour() {
 		var danmaku bool
 		var off map[string]bool
 		mygo.RunOnMain(func() { danmaku, off = app.Lib.Danmaku, maps.Clone(app.Lib.Off) })
-		hg := app.SourceID() == hongguo.SourceID
+		// The tour knows the pages of Hongguo's plugin, loaded with
+		// ICHIWA_PLUGIN_DIR; of any other, those of the example plugin.
+		hg := app.SourceID() == "hongguo"
 		query, filterKey, filterValue, actors := "兔子", "genre", "奇幻", ""
 		if hg {
 			query, filterValue, actors = "总裁", "comic_series", "ranklist_celebrity"

@@ -107,10 +107,12 @@ func TestFeedCache(t *testing.T) {
 	}
 }
 
+// What a release with Hongguo built in kept of its channels shows in
+// the plugin's, and moves to where the plugin's are kept.
 func TestFeedCacheMigratesLegacy(t *testing.T) {
 	cacheDir := t.TempDir()
 	legacyDir := filepath.Join(cacheDir, "feeds")
-	if err := os.MkdirAll(filepath.Join(legacyDir, "hongguo"), 0o755); err != nil {
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	legacyPath := filepath.Join(legacyDir, "recommend.json")
@@ -120,14 +122,10 @@ func TestFeedCacheMigratesLegacy(t *testing.T) {
 	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bySource := filepath.Join(legacyDir, "hongguo", "live.json")
-	if err := os.WriteFile(bySource, []byte(`[{"kind":"media","id":"l1","title":"真人剧"}]`), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	// Non-hongguo source ignores the legacy file.
 	otherSrc := &sourcetest.Source{InfoData: source.Info{ID: "other"}}
-	if of := (&App{Src: otherSrc, CacheDir: cacheDir}).Col("channel:推荐"); of.Results.stale || len(of.Results.Items) != 0 {
+	if of := (&App{Src: otherSrc, CacheDir: cacheDir}).Col("channel:recommend"); of.Results.stale || len(of.Results.Items) != 0 {
 		t.Fatalf("non-hongguo read legacy cache: %+v", of.Results)
 	}
 	if _, err := os.Stat(legacyPath); err != nil {
@@ -136,7 +134,7 @@ func TestFeedCacheMigratesLegacy(t *testing.T) {
 
 	hgSrc := &sourcetest.Source{InfoData: source.Info{ID: "hongguo"}}
 	app := &App{Src: hgSrc, CacheDir: cacheDir}
-	f := &app.Col("channel:推荐").Results
+	f := &app.Col("channel:recommend").Results
 	if !f.stale || len(f.Items) != 1 {
 		t.Fatalf("migrated feed = %+v", f)
 	}
@@ -145,20 +143,15 @@ func TestFeedCacheMigratesLegacy(t *testing.T) {
 		c.Image != "https://ex/1.jpg" || !slices.Equal(c.Badges, []string{"全80集"}) || c.Note != "甜宠" {
 		t.Fatalf("converted card = %+v", c)
 	}
-	if h := app.Col("channel:推荐").Header; h == nil || h.Description == "" {
-		t.Errorf("the migrated page has no subtitle: %+v", h)
-	}
 	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
 		t.Fatalf("legacy feed cache was not removed: %v", err)
 	}
-	if l := &app.Col("channel:真人剧").Results; len(l.Items) != 1 || l.Items[0].ID != "l1" {
-		t.Fatalf("the file kept by source = %+v", l.Items)
-	}
-	if _, err := os.Stat(bySource); !os.IsNotExist(err) {
-		t.Fatalf("the file kept by source was not removed: %v", err)
+	// A channel with nothing kept shows nothing.
+	if l := &app.Col("channel:live").Results; len(l.Items) != 0 || l.stale {
+		t.Fatalf("live = %+v", l.Items)
 	}
 	// A subsequent launch (even offline) reads from the new path.
-	if f2 := &(&App{Src: hgSrc, CacheDir: cacheDir}).Col("channel:推荐").Results; !f2.stale || len(f2.Items) != 1 || f2.Items[0].Title != "旧缓存剧" {
+	if f2 := &(&App{Src: hgSrc, CacheDir: cacheDir}).Col("channel:recommend").Results; !f2.stale || len(f2.Items) != 1 || f2.Items[0].Title != "旧缓存剧" {
 		t.Fatalf("second launch feed = %+v", f2)
 	}
 }
@@ -166,22 +159,22 @@ func TestFeedCacheMigratesLegacy(t *testing.T) {
 // An old file stays until the new one holds its items.
 func TestFeedCacheMigrationKeepsOldOnFailure(t *testing.T) {
 	cacheDir := t.TempDir()
-	bySource := filepath.Join(cacheDir, "feeds", "hongguo", "live.json")
-	if err := os.MkdirAll(filepath.Dir(bySource), 0o755); err != nil {
+	old := filepath.Join(cacheDir, "feeds", "live.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bySource, []byte(`[{"kind":"media","id":"l1","title":"真人剧"}]`), 0o644); err != nil {
+	if err := os.WriteFile(old, []byte(`[{"ID":"l1","Title":"真人剧"}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	src := &sourcetest.Source{InfoData: source.Info{ID: "hongguo"}}
 	// A folder where the new file goes: it can't be written.
-	if err := os.MkdirAll(feedCachePath(cacheDir, "hongguo", "channel:真人剧"), 0o755); err != nil {
+	if err := os.MkdirAll(feedCachePath(cacheDir, "hongguo", "channel:live"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if l := (&App{Src: src, CacheDir: cacheDir}).Col("channel:真人剧").Results; len(l.Items) != 1 {
+	if l := (&App{Src: src, CacheDir: cacheDir}).Col("channel:live").Results; len(l.Items) != 1 {
 		t.Fatalf("items = %+v", l.Items)
 	}
-	if _, err := os.Stat(bySource); err != nil {
+	if _, err := os.Stat(old); err != nil {
 		t.Fatalf("the old file went though the new one wasn't written: %v", err)
 	}
 }

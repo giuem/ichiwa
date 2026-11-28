@@ -480,37 +480,26 @@ func TestOversizedIndexKeepsTheBlocklist(t *testing.T) {
 	}
 }
 
-// An installed hongguo that does not load is told apart from the
-// built-in source of its id, which shows meanwhile (S7); before it
-// installs, the dialog can say it replaces the built-in one (S8).
-func TestInstalledBuiltinIDThatDoesNotLoad(t *testing.T) {
+// An installed plugin that does not load keeps its record, tells why,
+// and comes back when installed again (S7).
+func TestInstalledThatDoesNotLoad(t *testing.T) {
 	site := newFakeSite(t)
 	site.publish(t, "giuem/ichiwa-hongguo", "hongguo", "1.0.0")
 	dir := t.TempDir()
 	app, until := installApp(t, site, dir)
-	builtin := navSource("hongguo", "home")
-	app.Sources.Add(builtin)
-	st := &app.Plugins
-	if app.ReplacesBuiltin("hongguo") != "hongguo" {
-		t.Fatalf("replaces %q", app.ReplacesBuiltin("hongguo"))
-	}
-	app.PrepareInstall("giuem/ichiwa-hongguo")
-	until(func() bool { return st.Offer != nil })
-	app.ConfirmOffer()
-	until(func() bool { return !st.Installing })
-	if !app.InstalledShown("hongguo") || app.Sources.Get("hongguo") == source.Source(builtin) {
-		t.Fatal("the plugin does not stand in for the built-in source")
+	installNow(t, app, until, "giuem/ichiwa-hongguo")
+	if !app.InstalledShown("hongguo") || app.SourceID() != "hongguo" {
+		t.Fatalf("shown %v, source %q", app.InstalledShown("hongguo"), app.SourceID())
 	}
 	// Its package breaks on the disk.
 	rec := mustRec(t, app, "hongguo")
 	os.WriteFile(filepath.Join(dir, "plugins", "installed", rec.File), []byte("broken"), 0o600)
 	again, until2 := installApp(t, site, dir)
-	again.Sources.Add(builtin)
 	if again.InstalledShown("hongguo") || again.Plugins.LoadErr["hongguo"] == "" {
 		t.Fatalf("shown %v, error %q", again.InstalledShown("hongguo"), again.Plugins.LoadErr["hongguo"])
 	}
-	if _, ok := again.Installed("hongguo"); !ok || again.Sources.Get("hongguo") != source.Source(builtin) {
-		t.Fatal("the record or the built-in source is lost")
+	if _, ok := again.Installed("hongguo"); !ok || again.Sources.Get("hongguo") != nil {
+		t.Fatal("the record is lost, or a source stands in for the plugin")
 	}
 	// Reinstalling it is told as such, and brings it back.
 	again.PrepareInstall("giuem/ichiwa-hongguo")

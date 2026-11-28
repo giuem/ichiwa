@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/giuem/ichiwa/internal/library"
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
@@ -101,7 +102,7 @@ func (app *App) initInstalled(f *plugin.Fetcher) {
 			st.LoadErr[rec.ID] = installErrText(err)
 			continue
 		}
-		app.Sources.addInstalled(p)
+		app.Sources.Add(p)
 	}
 	app.markBlocked()
 }
@@ -136,18 +137,6 @@ func (app *App) InstalledShown(id string) bool {
 // IsInstalled tells s is a plugin installed from GitHub.
 func (app *App) IsInstalled(s source.Source) bool {
 	return s != nil && app.Sources.installedSource(s.Info().ID) == s
-}
-
-// ReplacesBuiltin is the name of the built-in source a plugin of id
-// stands in for once installed, "" when there is none.
-func (app *App) ReplacesBuiltin(id string) string {
-	if app.Sources.installedSource(id) != nil {
-		return ""
-	}
-	if s := app.Sources.builtinSource(id); s != nil {
-		return s.Info().Name
-	}
-	return ""
 }
 
 // IconURL is the URL of the icon of an entry of the index.
@@ -307,6 +296,10 @@ func (app *App) PrepareInstall(repo string) {
 			return // another dialog came first
 		}
 		st.Offer, st.OfferOpen = o, true
+		if o.Manifest().ID == library.LegacySource && !app.Lib.LegacyAsked {
+			app.Lib.LegacyAsked = true
+			app.Lib.MarkDirty()
+		}
 	})
 }
 
@@ -420,8 +413,7 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 	}
 	delete(st.Updates, id)
 	delete(st.LoadErr, id)
-	fresh := app.Sources.installedSource(id) != source.Source(p)
-	app.Sources.addInstalled(p)
+	app.Sources.Add(p)
 	switch {
 	case o.Installed == "" || o.Reinstall:
 		app.Toast = "已安装" + p.Info().Name
@@ -436,12 +428,9 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 		return
 	}
 	// What it showed loads again from the new code.
-	switch {
-	case app.Src == source.Source(p):
+	if app.Src == source.Source(p) {
 		app.refreshSource()
-	case fresh && app.Src != nil && app.Src.Info().ID == id:
-		app.useOnPage(p) // in place of the built-in source
-	default:
+	} else {
 		delete(app.kept, id)
 	}
 }

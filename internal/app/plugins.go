@@ -20,18 +20,16 @@ import (
 	"github.com/giuem/ichiwa/internal/source"
 )
 
-// The sources the app knows: the built-in Hongguo and a plugin loaded
-// from a folder in the developer mode (docs/plugin-design.md §13), which
-// the sidebar's switcher shows and the sources page manages.
+// The sources the app knows: the plugins installed from GitHub and a
+// plugin loaded from a folder in the developer mode (docs/plugin-design.md
+// §13), which the sidebar's switcher shows and the sources page manages.
 
-// registry holds the loaded sources: the built-in ones, the plugins
-// installed, each standing in for a built-in source of its id, and the
-// developer mode's plugin, which stands in for any other of its id while
-// it is loaded. The media manager and the posters read it from their
-// goroutines.
+// registry holds the loaded sources: the plugins installed, and the
+// developer mode's plugin, which stands in for an installed one of its id
+// while it is loaded. The media manager and the posters read it from
+// their goroutines.
 type registry struct {
 	mu        sync.Mutex
-	builtin   []source.Source
 	installed []source.Source
 	Dev       source.Source
 	// guard checks where images not of a loaded plugin go; nil uses the
@@ -46,57 +44,41 @@ func (r *registry) Get(id string) source.Source {
 	if r.Dev != nil && r.Dev.Info().ID == id {
 		return r.Dev
 	}
-	for _, list := range [][]source.Source{r.installed, r.builtin} {
-		for _, s := range list {
-			if s.Info().ID == id {
-				return s
-			}
+	for _, s := range r.installed {
+		if s.Info().ID == id {
+			return s
 		}
 	}
 	return nil
 }
 
-// All returns the sources to choose from: the built-in ones, then the
-// plugins installed, each in place of a source before it of its id; and
-// the developer mode's plugin in place of the one of its id, or last.
+// All returns the sources to choose from: the plugins installed, and the
+// developer mode's plugin in place of the one of its id, or last.
 func (r *registry) All() []source.Source {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []source.Source
-	put := func(s source.Source) bool {
-		for i, o := range out {
-			if o.Info().ID == s.Info().ID {
-				out[i] = s
-				return true
-			}
+	out := slices.Clone(r.installed)
+	if r.Dev != nil {
+		if i := slices.IndexFunc(out, func(s source.Source) bool { return s.Info().ID == r.Dev.Info().ID }); i >= 0 {
+			out[i] = r.Dev
+		} else {
+			out = append(out, r.Dev)
 		}
-		return false
-	}
-	for _, list := range [][]source.Source{r.builtin, r.installed} {
-		for _, s := range list {
-			if !put(s) {
-				out = append(out, s)
-			}
-		}
-	}
-	if r.Dev != nil && !put(r.Dev) {
-		out = append(out, r.Dev)
 	}
 	return out
 }
 
-// Add adds a built-in source, replacing one of the same id.
+// Add adds a source as if installed, replacing one of the same id: for
+// the tests, and for the plugins installed.
 func (r *registry) Add(s source.Source) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.builtin = replaceSource(r.builtin, s)
-}
-
-// addInstalled adds an installed plugin, replacing one of the same id.
-func (r *registry) addInstalled(s source.Source) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.installed = replaceSource(r.installed, s)
+	id := s.Info().ID
+	if i := slices.IndexFunc(r.installed, func(o source.Source) bool { return o.Info().ID == id }); i >= 0 {
+		r.installed[i] = s
+		return
+	}
+	r.installed = append(r.installed, s)
 }
 
 // installedSource is the installed plugin id, nil when there is none.
@@ -111,34 +93,11 @@ func (r *registry) installedSource(id string) source.Source {
 	return nil
 }
 
-// builtinSource is the built-in source id, nil when there is none.
-func (r *registry) builtinSource(id string) source.Source {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, s := range r.builtin {
-		if s.Info().ID == id {
-			return s
-		}
-	}
-	return nil
-}
-
 // removeInstalled takes the installed plugin id away.
 func (r *registry) removeInstalled(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.installed = slices.DeleteFunc(r.installed, func(s source.Source) bool { return s.Info().ID == id })
-}
-
-func replaceSource(list []source.Source, s source.Source) []source.Source {
-	id := s.Info().ID
-	for i, old := range list {
-		if old.Info().ID == id {
-			list[i] = s
-			return list
-		}
-	}
-	return append(list, s)
 }
 
 // setDev sets the developer mode's plugin; nil unloads it, and a source
@@ -160,8 +119,8 @@ func (r *registry) mediaPolicy(id string) media.Policy {
 
 // imageRoute picks how to download an image: through the plugin whose
 // hosts it is on, with the plugin's image headers and none of its
-// cookies. Any other image, of a built-in source or of a plugin not
-// loaded now (a record, a follow), goes through the guard: to any host,
+// cookies. Any other image, of a plugin not loaded now (a record, a
+// follow), goes through the guard: to any host,
 // but never to this machine or its network, every redirect included.
 func (r *registry) ImageRoute(raw string) (*http.Client, map[string]string) {
 	if u, err := url.Parse(raw); err == nil {
@@ -277,7 +236,7 @@ func (app *App) LoadDev(dir string) error {
 		redraw.poke(logRedraw, func() { app.dispatch(func() { app.Dev.LogGen++ }) })
 	})
 	go func() { <-ctx.Done(); stopLogs() }()
-	// It stands in for the built-in source of its id, if that is shown.
+	// It stands in for the installed plugin of its id, if that is shown.
 	if app.Src != nil && app.Src != source.Source(p) && app.Src.Info().ID == p.Info().ID {
 		app.useOnPage(p)
 	}
@@ -361,8 +320,8 @@ func (t *throttle) poke(after time.Duration, fn func()) {
 }
 
 // unloadDev stops the developer mode's plugin. When the app showed it,
-// it goes back to the built-in source the plugin stood in for, or to
-// Hongguo.
+// it goes back to the installed plugin it stood in for, or to another
+// source.
 func (app *App) UnloadDev() {
 	p := app.Dev.Plugin
 	if app.Dev.stop != nil {
@@ -374,7 +333,7 @@ func (app *App) UnloadDev() {
 	}
 	app.Sources.setDev(nil)
 	if app.Src == source.Source(p) {
-		// The built-in source it stood in for, or another.
+		// The installed plugin it stood in for, or another.
 		back := app.Sources.Get(p.Info().ID)
 		if back == nil || !app.SourceOn(back.Info().ID) {
 			back = app.firstOn()

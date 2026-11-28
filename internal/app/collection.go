@@ -210,8 +210,7 @@ func (app *App) ColSection(cs *Collection, id string) *Feed {
 func (app *App) OpenCollectionOf(sourceID string, a Card) {
 	if sourceID != "" && sourceID != app.SourceID() {
 		if !app.Available(sourceID) {
-			app.Unavailable = &Unavailable{Source: sourceID, Name: app.SourceName(sourceID), Title: a.Title,
-				Installed: app.Sources.Get(sourceID) != nil}
+			app.Unavailable = app.unavailable(sourceID, a.Title)
 			return
 		}
 		app.SwitchSource(app.Sources.Get(sourceID))

@@ -319,9 +319,8 @@ func TestOpenSharesPreload(t *testing.T) {
 	}
 }
 
-// The built-in source's media go direct, as they always did, not through
-// a proxy the environment names.
-func TestBuiltinMediaUseNoProxy(t *testing.T) {
+// Media go direct, not through a proxy the environment names.
+func TestMediaUseNoProxy(t *testing.T) {
 	mgr, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

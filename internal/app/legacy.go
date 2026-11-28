@@ -1,0 +1,65 @@
+package app
+
+import (
+	"github.com/giuem/ichiwa/internal/library"
+	"github.com/giuem/ichiwa/internal/plugin"
+)
+
+// The versions before plugins had Hongguo built in; their records moved
+// over to the source library.LegacySource, which its plugin is. Until it
+// is installed, the app asks for it: once by itself, and then from the
+// guide and the records it can't open.
+
+// legacyName is what the app called the source of those records.
+const legacyName = "红果短剧"
+
+// LegacyMissing tells the user has records of the source of the versions
+// before plugins, which is not installed.
+func (app *App) LegacyMissing() bool {
+	id := library.LegacySource
+	if _, ok := app.Installed(id); ok || app.Sources.Get(id) != nil {
+		return false
+	}
+	for ref := range app.Lib.History {
+		if ref.Source == id {
+			return true
+		}
+	}
+	for ref := range app.Lib.Follows {
+		if ref.Source == id {
+			return true
+		}
+	}
+	return false
+}
+
+// InstallLegacy shows the install of the plugin the records of the
+// versions before plugins are of, for the user to agree to.
+func (app *App) InstallLegacy() {
+	repo := plugin.ReservedIDs[library.LegacySource]
+	if app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
+		app.Plugins.Repo = repo
+	}
+	app.PrepareInstall(repo)
+}
+
+// askLegacy asks, at the first launch after the update, to install the
+// plugin of the records of the versions before plugins.
+func (app *App) askLegacy() {
+	if app.Lib.LegacyAsked || !app.LegacyMissing() {
+		return
+	}
+	app.InstallLegacy()
+}
+
+// InstallRepo is the repository the plugin id installs from: the one
+// the app binds it to, or the index's; "" when neither knows it.
+func (app *App) InstallRepo(id string) string {
+	if repo := plugin.ReservedIDs[id]; repo != "" {
+		return repo
+	}
+	if e := app.Plugins.Index.ByID(id); e != nil && e.Installable() && !app.Plugins.Index.Blocks(e.Repo, e.ID) {
+		return e.Repo
+	}
+	return ""
+}

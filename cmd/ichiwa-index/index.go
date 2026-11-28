@@ -49,8 +49,8 @@ var (
 	maxIndexBytes = plugin.MaxIndexBytes
 )
 
-// presetRegistry is what the registry starts with: the records the app
-// moved over from its built-in source are of this id.
+// presetRegistry is what the registry starts with: the records of the
+// versions of the app with Hongguo built in are of this id.
 var presetRegistry = map[string]string{"hongguo": "giuem/ichiwa-hongguo"}
 
 type config struct {
