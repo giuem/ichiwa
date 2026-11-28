@@ -164,3 +164,53 @@ func TestOpeningWarmingPageAsksAsUser(t *testing.T) {
 		t.Errorf("after the warm calls came back: items %d, loading %v, hot %v", len(cs.Results.Items), cs.Results.Loading, app.Search.Hot)
 	}
 }
+
+// A source that limits the rate stops the warming: it asks for no other
+// page, nor the search home.
+func TestWarmStopsWhenRateLimited(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	src := &sourcetest.Source{
+		InfoData: source.Info{ID: "a", Capabilities: []source.Capability{source.CapSearch, source.CapSearchHome}},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "n1", Title: "n1"}, {ID: "n2", Title: "n2"}, {ID: "n3", Title: "n3"}}, nil
+		},
+		OnCollection: func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+			mu.Lock()
+			asked = append(asked, r.ID)
+			mu.Unlock()
+			if r.ID == "n1" {
+				return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "x", Title: "x"}}}, nil
+			}
+			e := source.NewError(source.ErrRateLimited, "请求太频繁", nil)
+			e.RetryAfter = 30 * time.Second
+			return nil, e
+		},
+		OnSearchHome: func(ctx context.Context) (*source.CollectionPage, error) {
+			mu.Lock()
+			asked = append(asked, "home")
+			mu.Unlock()
+			return &source.CollectionPage{}, nil
+		},
+	}
+	app, run := cancelApp(t, src)
+	app.warmed = false
+	app.UseSource(src)
+	run(5 * time.Second)
+	app.Ensure(app.Col(app.Page))
+	for run(300 * time.Millisecond) {
+	}
+	mu.Lock()
+	got := slices.Clone(asked)
+	mu.Unlock()
+	if !slices.Equal(got, []string{"n1", "n2"}) {
+		t.Errorf("asked for %v, want the warming to stop at the page limited", got)
+	}
+	// Shown, the page tells the wait.
+	cs := app.Col("n2")
+	app.Go("n2")
+	app.Ensure(cs)
+	if cs.Results.RetryWait() == 0 || cs.Results.Err == "" {
+		t.Errorf("the page limited: err %q, wait %d", cs.Results.Err, cs.Results.RetryWait())
+	}
+}

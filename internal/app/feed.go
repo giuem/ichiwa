@@ -602,7 +602,8 @@ func (app *App) warm() {
 	app.warmNext(source.Background(app.srcContext()), feeds)
 }
 
-// warmNext warms feeds one after the other, then the search home.
+// warmNext warms feeds one after the other, then the search home. A
+// source that limits the rate stops it: what is left loads when shown.
 func (app *App) warmNext(ctx context.Context, feeds []*Feed) {
 	for ; len(feeds) > 0; feeds = feeds[1:] {
 		if ctx.Err() != nil {
@@ -614,6 +615,9 @@ func (app *App) warmNext(ctx context.Context, feeds []*Feed) {
 		if app.load(ctx, f, func() {
 			if f.gen == gen && f.loads == n && f.Err != "" {
 				f.Err, f.Loaded, f.More = "", false, true
+			}
+			if f.RetryWait() > 0 {
+				return
 			}
 			app.warmNext(ctx, rest)
 		}) {
