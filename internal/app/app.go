@@ -11,6 +11,7 @@ import (
 
 	"github.com/giuem/ichiwa/internal/library"
 	"github.com/giuem/ichiwa/internal/media"
+	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
@@ -92,8 +93,11 @@ type App struct {
 	srcCtx, pageCtx   context.Context
 	srcStop, pageStop context.CancelFunc
 	// locale is the user's language, for plugins; "" in tests.
-	locale  string
-	Dev     devState
+	locale string
+	Dev    devState
+	// Plugins is the plugins installed from GitHub, the index and what
+	// installs.
+	Plugins InstallState
 	Media   *media.Manager
 	Nav     []source.NavItem
 	NavErr  string
@@ -159,6 +163,7 @@ func New(cfg Config) *App {
 		return app
 	}
 	app.Sources.Add(src)
+	app.initInstalled(&plugin.Fetcher{})
 	mgr, err := media.New(cfg.CacheDir)
 	if err != nil {
 		app.InitErr = err.Error()
@@ -177,6 +182,12 @@ func New(cfg Config) *App {
 		}
 	}
 	app.start(shown)
+	if app.host != nil {
+		go app.watchUpdates()
+		if app.Src == nil || app.Page == PageSources {
+			app.RefreshIndex(false)
+		}
+	}
 	return app
 }
 
@@ -295,6 +306,9 @@ func (app *App) Go(page string) {
 	}
 	app.Page = page
 	app.LogOf = ""
+	if page == PageSources {
+		app.RefreshIndex(false)
+	}
 	if !appPage(page) {
 		app.srcPage = page
 	}
