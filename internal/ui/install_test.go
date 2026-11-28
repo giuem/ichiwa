@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	core "github.com/giuem/ichiwa/internal/app"
 	"github.com/giuem/ichiwa/internal/plugin"
 )
 
@@ -45,6 +46,10 @@ func TestSourcesPageLists(t *testing.T) {
 	app.Plugins.Index = nil
 	tt.Frame()
 	accessOf(t, tt, ui.RoleButton, "重试")
+	// A list of installed plugins that cannot be read is told.
+	app.Plugins.StoreErr = "装好的片源列表读不出来"
+	tt.Frame()
+	accessOf(t, tt, ui.RoleAlert, "装好的片源列表读不出来")
 }
 
 // The guide lists plugins to install while there is no source.
@@ -134,5 +139,34 @@ func TestOfferDialogResistsForgedText(t *testing.T) {
 	}
 	if r, ok := tt.Find("MIT 要访问的网站 api.hongguo.com"); ok && r.Y < added.Y {
 		t.Errorf("the license shows before the hosts: %+v", r)
+	}
+}
+
+// In the smallest window, with every warning and many hosts, the
+// buttons stay in view and the hosts scroll (round 2, item 4).
+func TestOfferDialogFitsTheSmallestWindow(t *testing.T) {
+	hosts := make([]string, 64)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("h%02d.example.com", i)
+	}
+	man := &plugin.Manifest{ID: "hongguo", Name: "示例片源", Version: "1.0.0", License: "MIT", Network: hosts,
+		Description: strings.Repeat("很长的介绍", 40)}
+	app := viewApp(t, lightPalette())
+	app.Plugins.Offer = &plugin.Offer{Repo: "evil/demo", Package: &plugin.Package{Manifest: man}, Stale: true}
+	app.Plugins.OfferOpen = true
+	w, h := float32(core.MinWindowWidth), float32(core.MinWindowHeight)
+	tt := ui.NewTester(app.view, core.MinWindowWidth, core.MinWindowHeight)
+	tt.Frame()
+	for _, s := range []string{"取消", "安装", "这个插件不在插件列表里，没人核对过它。", "h00.example.com"} {
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q is not shown", s)
+		}
+		if r.H == 0 {
+			t.Errorf("%q has no room", s)
+		}
+		if r.X < 0 || r.Y < 0 || r.X+r.W > w || r.Y+r.H > h {
+			t.Errorf("%q is out of the %v×%v window: %+v", s, w, h, r)
+		}
 	}
 }

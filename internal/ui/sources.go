@@ -149,6 +149,9 @@ func (app *App) sourcesPage(c *ui.Context) {
 						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
 				}
 			})
+			if msg := app.Plugins.StoreErr; msg != "" {
+				ui.Box(c).MaxWidth(720).Children(func() { app.note(c, msg).Role(ui.RoleAlert) })
+			}
 			all := app.Sources.All()
 			if len(all) == 0 && len(app.InstalledList()) == 0 {
 				ui.Text(c, "还没有安装片源").FontSize(13).TextColor(p.muted)

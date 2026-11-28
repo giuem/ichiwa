@@ -158,20 +158,23 @@ func (app *App) offerDialog(c *ui.Context) {
 	}
 	title := verb + "“" + m.Name + "”？"
 	hosts := orderHosts(m.Network, o.Added)
+	// In a small window the hosts scroll and shrink, so that the buttons
+	// stay in view.
+	w, h := c.Size()
 	ui.DialogBase(c, &st.OfferOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(460).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
+		panel.Width(min(460, w-24)).MaxHeight(h-24).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
 		if p.dark {
 			panel.Border(1, p.hairline)
 		}
-		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
 				ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
 			})
 		})
-		ui.Column(c).Padding(0, 24, 12).Gap(8).Children(func() {
+		ui.Column(c).Padding(0, 24, 12).Gap(8).Shrink(0).Children(func() {
 			if !o.Listed {
 				app.note(c, "这个插件不在插件列表里，没人核对过它。")
 			}
@@ -191,8 +194,8 @@ func (app *App) offerDialog(c *ui.Context) {
 			ui.Text(c, summary).FontSize(13).FontWeight(600).TextColor(p.text)
 			ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 		})
-		ui.Box(c).Height(1).Background(p.hairline)
-		ui.Scroll(c.Key("offer")).MaxHeight(260).Children(func() {
+		ui.Box(c).Height(1).Shrink(0).Background(p.hairline)
+		ui.Scroll(c.Key("offer")).MaxHeight(260).Shrink(1).Children(func() {
 			ui.Column(c).Padding(12, 24, 14).Gap(10).Children(func() {
 				if len(hosts) > 0 {
 					ui.Column(c).Gap(4).Role(ui.RoleList).Label("要访问的网站").Children(func() {
@@ -219,8 +222,8 @@ func (app *App) offerDialog(c *ui.Context) {
 				}
 			})
 		})
-		ui.Box(c).Height(1).Background(p.hairline)
-		ui.Row(c).Padding(14, 24, 18).Gap(10).Justify(ui.End).Children(func() {
+		ui.Box(c).Height(1).Shrink(0).Background(p.hairline)
+		ui.Row(c).Padding(14, 24, 18).Gap(10).Justify(ui.End).Shrink(0).Children(func() {
 			app.secondary(c, nil, "取消").Disabled(st.Installing).OnClick(app.CancelOffer)
 			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
 		})
@@ -239,9 +242,9 @@ func orderHosts(all, added []string) []string {
 }
 
 // note is a line that asks for attention in a dialog.
-func (app *App) note(c *ui.Context, text string) {
+func (app *App) note(c *ui.Context, text string) ui.Element {
 	p := app.pal
-	ui.Text(c, text).FontSize(12.5).TextColor(p.text).Padding(8, 10).Radius(8).Background(p.accent.Alpha(0.1))
+	return ui.Text(c, text).FontSize(12.5).TextColor(p.text).Padding(8, 10).Radius(8).Background(p.accent.Alpha(0.1))
 }
 
 // uninstallDialog asks before a plugin is uninstalled.
