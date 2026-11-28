@@ -105,3 +105,62 @@ func TestWarmIsLimited(t *testing.T) {
 		t.Error("shown, the search home didn't load")
 	}
 }
+
+// A page opened while it warms asks again as the user's, rather than wait
+// for the call made ahead of need, which a source may keep queued; so
+// does the search home.
+func TestOpeningWarmingPageAsksAsUser(t *testing.T) {
+	entered := make(chan string, 8)
+	src := &sourcetest.Source{
+		InfoData: source.Info{ID: "a", Capabilities: []source.Capability{source.CapSearch, source.CapSearchHome}},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "n1", Title: "n1"}, {ID: "n2", Title: "n2"}}, nil
+		},
+		OnCollection: func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+			if r.ID != "n1" && source.IsBackground(ctx) {
+				entered <- r.ID
+				<-ctx.Done() // queued behind the user's calls
+				return nil, ctx.Err()
+			}
+			return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: r.ID, Title: r.ID}}}, nil
+		},
+		OnSearchHome: func(ctx context.Context) (*source.CollectionPage, error) {
+			if source.IsBackground(ctx) {
+				entered <- "home"
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return &source.CollectionPage{Sections: []source.Section{{Title: "热搜"}}}, nil
+		},
+	}
+	app, run := cancelApp(t, src)
+	app.warmed = false
+	app.UseSource(src)
+	run(5 * time.Second)
+	app.Ensure(app.Col(app.Page))
+	run(5 * time.Second)
+	waitCall(t, entered, "n2")
+
+	app.Go("n2")
+	cs := app.Col("n2")
+	app.Ensure(cs)
+	for len(cs.Results.Items) == 0 && run(time.Second) {
+	}
+	if len(cs.Results.Items) != 1 || cs.Results.Loading {
+		t.Fatalf("opened while warming, the page has %d items, loading %v", len(cs.Results.Items), cs.Results.Loading)
+	}
+	waitCall(t, entered, "home")
+	app.Go(PageSearch)
+	app.ShowSearch()
+	for app.Search.Hot == nil && run(time.Second) {
+	}
+	if app.Search.Hot == nil || app.Search.hotBusy {
+		t.Fatalf("opened while warming, the search home: hot %v, busy %v", app.Search.Hot, app.Search.hotBusy)
+	}
+	// What the warm call brings back, canceled, changes nothing.
+	for run(300 * time.Millisecond) {
+	}
+	if len(cs.Results.Items) != 1 || cs.Results.Loading || app.Search.Hot == nil || app.Search.hotBusy {
+		t.Errorf("after the warm calls came back: items %d, loading %v, hot %v", len(cs.Results.Items), cs.Results.Loading, app.Search.Hot)
+	}
+}
