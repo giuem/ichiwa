@@ -40,9 +40,13 @@ type Store struct {
 	dir string
 	mu  sync.Mutex
 	st  storeFile
-	// Broken is why installed.json could not be read, "" when it was;
-	// the file was kept beside, as installed.json.broken.
-	Broken string
+	// Broken is why installed.json could not be read, "" when it was.
+	// The store then changes nothing, on the disk or in memory, until
+	// the file reads again, unless it came back from its backup
+	// (Restored); no package is ever removed meanwhile.
+	Broken   string
+	Restored bool
+	readOnly bool
 }
 
 type storeFile struct {
@@ -58,20 +62,48 @@ type storeFile struct {
 // since the install was prepared: uninstalled, or updated meanwhile.
 var ErrChanged = errors.New("这个片源刚刚被更新或卸载了，请重新操作")
 
+// ErrStoreBroken is a change refused while installed.json cannot be
+// read: it would overwrite what it lists.
+var ErrStoreBroken = errors.New("装好的片源列表读不出来，暂时不能安装、更新或卸载")
+
 // OpenStore opens the store in dir, creating nothing until it changes.
+// Only when installed.json reads and parses does it clean the packages
+// no record names: a list that cannot be read now (a permission, a file
+// another program holds, a bad write) must not cost the packages it
+// lists. A list that does not parse is replaced by its backup, the copy
+// of the last list saved, when that parses; otherwise the store keeps
+// both files and changes nothing.
 func OpenStore(dir string) *Store {
 	s := &Store{dir: dir}
-	if data, err := os.ReadFile(s.listPath()); err == nil {
+	data, err := os.ReadFile(s.listPath())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// Nothing installed yet, or nothing saved: nothing to clean
+		// by.
+	case err != nil:
+		s.Broken, s.readOnly = err.Error(), true
+	default:
 		if err := json.Unmarshal(data, &s.st); err != nil {
-			// Kept for the user, not overwritten by the next change.
-			_ = os.Rename(s.listPath(), s.listPath()+".broken")
-			s.Broken = err.Error()
 			s.st = storeFile{}
+			s.Broken = err.Error()
+			bak, berr := os.ReadFile(s.backupPath())
+			if berr == nil && json.Unmarshal(bak, &s.st) == nil {
+				s.Restored = true
+			} else {
+				s.st, s.readOnly = storeFile{}, true
+			}
+			break
 		}
+		s.sweep()
 	}
-	s.sweep()
 	return s
 }
+
+// ReadOnly tells the store changes nothing, as installed.json could not
+// be read.
+func (s *Store) ReadOnly() bool { return s.readOnly }
+
+func (s *Store) backupPath() string { return s.listPath() + ".bak" }
 
 // sweep removes the staging files and the packages no record names,
 // which a crash or a failed install left behind.
@@ -212,6 +244,9 @@ func (s *Store) put(rec Installed, zip []byte, check bool, was string) error {
 	rec.File = rec.ID + "-" + rec.SHA256[:16] + ".zip"
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readOnly {
+		return ErrStoreBroken
+	}
 	old, had := s.getLocked(rec.ID)
 	if had && !SameRepo(old.Repo, rec.Repo) {
 		return fmt.Errorf("插件 %s 已经从 %s 安装，不能用 %s 的替换", rec.ID, old.Repo, rec.Repo)
@@ -222,18 +257,19 @@ func (s *Store) put(rec Installed, zip []byte, check bool, was string) error {
 	if err := os.MkdirAll(filepath.Join(s.dir, "installed"), 0o700); err != nil {
 		return err
 	}
+	// Always written, though the same version may be there under the
+	// same name: a reinstall is how a package changed or lost on the
+	// disk is repaired. Renaming over it is atomic as well.
 	path := s.zipPath(rec.File)
 	same := had && old.File == rec.File
-	if !same {
-		tmp := path + ".tmp"
-		if err := writeSynced(tmp, zip); err != nil {
-			_ = os.Remove(tmp)
-			return err
-		}
-		if err := os.Rename(tmp, path); err != nil {
-			_ = os.Remove(tmp)
-			return err
-		}
+	tmp := path + ".tmp"
+	if err := writeSynced(tmp, zip); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	prev := s.st
 	s.st.Plugins = slices.Clone(s.st.Plugins)
@@ -298,6 +334,9 @@ func (s *Store) Remove(id string) error {
 }
 
 func (s *Store) saveLocked() error {
+	if s.readOnly {
+		return ErrStoreBroken
+	}
 	data, err := json.MarshalIndent(s.st, "", "  ")
 	if err != nil {
 		return err
@@ -322,8 +361,13 @@ func (s *Store) saveLocked() error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
+		return err
 	}
-	return err
+	// The backup that stands in for a list that comes to not parse.
+	if bak := s.backupPath() + ".tmp"; writeSynced(bak, data) == nil {
+		_ = os.Rename(bak, s.backupPath())
+	}
+	return nil
 }
 
 // writeSynced writes data to path and flushes it to the disk, so that a

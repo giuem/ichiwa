@@ -483,16 +483,99 @@ func TestStorePending(t *testing.T) {
 	}
 }
 
-// A list that cannot be read is kept aside, not overwritten.
-func TestStoreKeepsABrokenList(t *testing.T) {
+// installed.json that does not parse comes back from its backup; with
+// no backup the store keeps the files and changes nothing; the packages
+// stay either way, at this launch and the next.
+func TestStoreKeepsPackagesWhenTheListDoesNotParse(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "installed.json"), []byte("{broken"), 0o600)
 	s := OpenStore(dir)
+	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, versionZip(t, "1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := s.Get("zipped")
+	pkgPath := s.zipPath(rec.File)
+
+	os.WriteFile(s.listPath(), []byte("{broken"), 0o600)
+	s = OpenStore(dir)
+	if s.Broken == "" || !s.Restored {
+		t.Fatalf("broken %q, restored %v", s.Broken, s.Restored)
+	}
+	if _, err := s.Read("zipped", ""); err != nil {
+		t.Fatalf("from the backup: %v", err)
+	}
+
+	// No backup either.
+	os.WriteFile(s.listPath(), []byte("{broken"), 0o600)
+	os.Remove(s.backupPath())
+	for range 2 {
+		s = OpenStore(dir)
+		if s.Broken == "" || s.Restored {
+			t.Fatalf("broken %q, restored %v", s.Broken, s.Restored)
+		}
+		if _, err := os.Stat(pkgPath); err != nil {
+			t.Fatal("the package went")
+		}
+	}
+	if err := s.Put(Installed{ID: "other", Repo: "c/d", Version: "1.0.0"}, versionZip(t, "1.0.0")); !errors.Is(err, ErrStoreBroken) {
+		t.Fatalf("saved over the list: %v", err)
+	}
+	if data, _ := os.ReadFile(s.listPath()); string(data) != "{broken" {
+		t.Fatal("the list was overwritten")
+	}
+}
+
+// A list that cannot be read for another reason than its absence (a
+// permission, a lock) costs no package, and is not overwritten.
+func TestStoreKeepsPackagesWhenTheListCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	s := OpenStore(dir)
+	s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, versionZip(t, "1.0.0"))
+	rec, _ := s.Get("zipped")
+	// A folder in its place reads as an error, on every system.
+	saved, _ := os.ReadFile(s.listPath())
+	os.Remove(s.listPath())
+	os.MkdirAll(filepath.Join(s.listPath(), "x"), 0o700)
+	s = OpenStore(dir)
 	if s.Broken == "" {
 		t.Fatal("not told")
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "installed.json.broken")); err != nil || string(data) != "{broken" {
-		t.Fatalf("not kept: %v", err)
+	if _, err := os.Stat(s.zipPath(rec.File)); err != nil {
+		t.Fatal("the package went")
+	}
+	if err := s.SetChecked(time.Now(), nil); !errors.Is(err, ErrStoreBroken) {
+		t.Fatalf("saved: %v", err)
+	}
+	// Readable again: all is there.
+	os.RemoveAll(s.listPath())
+	os.WriteFile(s.listPath(), saved, 0o600)
+	if _, err := OpenStore(dir).Read("zipped", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A reinstall of the version installed rewrites its package: one changed
+// or lost on the disk is repaired, at the next launch too.
+func TestReinstallRepairsThePackage(t *testing.T) {
+	dir := t.TempDir()
+	s := OpenStore(dir)
+	zip := versionZip(t, "1.0.0")
+	rec := Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}
+	s.Put(rec, zip)
+	got, _ := s.Get("zipped")
+	for _, damage := range []func(){
+		func() { os.WriteFile(s.zipPath(got.File), []byte("changed"), 0o600) },
+		func() { os.Remove(s.zipPath(got.File)) },
+	} {
+		damage()
+		if _, err := OpenStore(dir).Read("zipped", ""); err == nil {
+			t.Fatal("the damage does not show")
+		}
+		if err := s.PutIf(rec, zip, "1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenStore(dir).Read("zipped", ""); err != nil {
+			t.Fatalf("after the reinstall, at the next launch: %v", err)
+		}
 	}
 }
 
