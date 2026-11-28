@@ -114,7 +114,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 		case st.Preparing == e.Repo:
 			ui.Text(c, "正在下载…").FontSize(12).TextColor(p.muted)
 		default:
-			app.secondary(c.Key("install"), nil, "安装").Label("安装" + e.Name).Disabled(st.Preparing != "" || st.Installing).
+			pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Label("安装" + e.Name).Disabled(st.Preparing != "" || st.Installing).
 				OnClick(func() { app.PrepareInstall(e.Repo) })
 		}
 	})
