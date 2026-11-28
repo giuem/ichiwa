@@ -1,6 +1,8 @@
 # 参与开发
 
-欢迎 issue 和 PR。报告问题时写清楚系统版本、应用版本（侧栏左下角）和复现步骤；播放或加载失败的话，附上数据目录里的 `sdk.log`（位置见 [README](README.md#数据存在哪里)）。
+欢迎 issue 和 PR。报告问题时写清楚系统版本、应用版本（侧栏左下角）和复现步骤；播放或加载失败的话，附上那个片源的日志（“管理片源”里片源旁边的“日志”）。
+
+一集不自带片源，剧都来自片源插件。某个片源打不开、搜不到、播不了，多半是插件的问题，请到插件自己的仓库反馈（“管理片源”里写着它来自哪个仓库），比如红果短剧插件在 [giuem/ichiwa-hongguo](https://github.com/giuem/ichiwa-hongguo)。这里收一集本身的问题：界面、播放器、记录、插件的安装和运行。
 
 改动比较大，或者要加新功能的话，先开一个 issue 聊一下方向，免得白做。
 
@@ -18,7 +20,19 @@ go tool mygo build   # 打包到 build/<系统>-<架构>/
 
 自己打包的应用是临时签名，只适合在本机运行；版本号显示 `0.0.0-dev`，不会检查更新。
 
-`ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。
+从源码运行的应用和装好的应用用同一个数据目录（见 [README](README.md#数据存在哪里)），会读写你真实的观看记录。不想碰它们的话，用一个临时的 `HOME` 运行：
+
+```sh
+HOME=$(mktemp -d) GOPATH=$(go env GOPATH) GOMODCACHE=$(go env GOMODCACHE) GOCACHE=$(go env GOCACHE) go tool mygo dev
+```
+
+刚开始没有片源。`ICHIWA_PLUGIN_DIR=<插件文件夹>` 用开发者模式加载一个插件，比如克隆下来的 [ichiwa-hongguo](https://github.com/giuem/ichiwa-hongguo)；`ICHIWA_PLUGIN_INDEX=<网址或文件>` 让开发版从别处读插件列表，比如 `go run ./cmd/ichiwa-index -website <目录>` 在本地生成的 `plugins.json`。
+
+`ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。没有片源时它截引导页和安装确认框；加载了插件时走一遍插件的各个页面。
+
+## 写片源插件
+
+片源插件不在这个仓库里：每个插件是一个独立的 GitHub 仓库。怎么写、怎么调试、怎么发布见[插件开发指南](docs/plugin-development.md)，插件和一集之间的协议见 [docs/plugin-design.md](docs/plugin-design.md)。
 
 ## 提交前检查
 
