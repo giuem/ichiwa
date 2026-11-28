@@ -352,7 +352,8 @@ func TestDevModeKeepsSourcesPage(t *testing.T) {
 }
 
 // Closing the developer mode goes back to where the user left the source
-// it goes to, when that is not the one the plugin stood in for.
+// it goes to, when that is not the one the plugin stood in for, staying
+// on the sources page over no collection that source had open.
 func TestDevUnloadKeepsNextPlace(t *testing.T) {
 	app, builtin, done := devApp(t)
 	other := navSource("other", "o1", "o2")
@@ -360,6 +361,7 @@ func TestDevUnloadKeepsNextPlace(t *testing.T) {
 	app.SetSourceOn(builtin.Info().ID, false)
 	(<-done)() // the navigation of other
 	app.Go("o2")
+	app.OpenCollection(Card{Kind: source.CardCollection, ID: "p", Title: "人"})
 	// A plugin of an id of its own, which stands in for no built-in source.
 	dir := writeDevDir(t, devJS("一"))
 	manifest := strings.Replace(devManifest, `"id":"hongguo"`, `"id":"mine"`, 1)
@@ -372,8 +374,8 @@ func TestDevUnloadKeepsNextPlace(t *testing.T) {
 	app.SwitchSource(app.Dev.Plugin)
 	app.Go(PageSources)
 	app.UnloadDev()
-	if app.Src != source.Source(other) || app.Page != PageSources {
-		t.Fatalf("closing the developer mode: shown %v on %q", app.Src, app.Page)
+	if app.Src != source.Source(other) || app.Page != PageSources || len(app.Stack) != 0 {
+		t.Fatalf("closing the developer mode: shown %v on %q with %d collections open", app.Src, app.Page, len(app.Stack))
 	}
 	app.SwitchSource(other)
 	if app.Page != "o2" {
