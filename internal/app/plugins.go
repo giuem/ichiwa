@@ -190,10 +190,11 @@ func (app *App) LoadDev(dir string) error {
 	app.UnloadDev()
 	ctx, cancel := context.WithCancel(context.Background())
 	app.Dev.Dir, app.Dev.stop = dir, cancel
+	from := plugin.MarkFolder(dir) // before it reads: no change goes unseen
 	p, err := plugin.Open(dir, app.pluginOptions())
 	if err != nil {
 		app.Dev.Err = err.Error()
-		plugin.WatchFolder(ctx, dir, 0, func() {
+		plugin.WatchFolder(ctx, dir, from, 0, func() {
 			app.dispatch(func() {
 				if ctx.Err() != nil || app.Dev.Plugin != nil {
 					return
@@ -206,7 +207,7 @@ func (app *App) LoadDev(dir string) error {
 	}
 	app.Dev.Plugin, app.Dev.Err = p, ""
 	app.Sources.setDev(p)
-	p.WatchDir(ctx, dir, 0, func(err error) {
+	p.WatchDir(ctx, dir, from, 0, func(err error) {
 		app.dispatch(func() {
 			if app.Dev.Plugin != p {
 				return
