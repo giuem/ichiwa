@@ -350,3 +350,33 @@ func TestDevModeKeepsSourcesPage(t *testing.T) {
 		t.Fatalf("a plugin turned off shows: shown %v", app.Src)
 	}
 }
+
+// Closing the developer mode goes back to where the user left the source
+// it goes to, when that is not the one the plugin stood in for.
+func TestDevUnloadKeepsNextPlace(t *testing.T) {
+	app, builtin, done := devApp(t)
+	other := navSource("other", "o1", "o2")
+	app.Sources.Add(other)
+	app.SetSourceOn(builtin.Info().ID, false)
+	(<-done)() // the navigation of other
+	app.Go("o2")
+	// A plugin of an id of its own, which stands in for no built-in source.
+	dir := writeDevDir(t, devJS("一"))
+	manifest := strings.Replace(devManifest, `"id":"hongguo"`, `"id":"mine"`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.LoadDev(dir); err != nil {
+		t.Fatal(err)
+	}
+	app.SwitchSource(app.Dev.Plugin)
+	app.Go(PageSources)
+	app.UnloadDev()
+	if app.Src != source.Source(other) || app.Page != PageSources {
+		t.Fatalf("closing the developer mode: shown %v on %q", app.Src, app.Page)
+	}
+	app.SwitchSource(other)
+	if app.Page != "o2" {
+		t.Errorf("the source gone back to shows %q, want where it was left", app.Page)
+	}
+}
