@@ -447,7 +447,7 @@ jobs:
     uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
 ```
 
-要先构建的插件用输入 `node-version`、`build`（比如 `npm ci && npm run build`），插件不在仓库根目录时用 `directory`。要固定一集的版本，把 `uses:` 后面的 `@main` 和输入 `ichiwa-ref` 一起改成同一个标签或提交。构建和打包在只读权限的 job 里做，检出不保留凭据；发布是另一个 job，只下载打好的包，再检查一遍后发布，插件的构建命令拿不到能写仓库的 token。
+要先构建的插件用输入 `node-version`、`build`（比如 `npm ci && npm run build`），插件不在仓库根目录时用 `directory`。要固定一集的版本，把 `uses:` 后面的 `@main` 和输入 `ichiwa-ref` 一起改成同一个标签或提交。构建和打包在只读权限的 job 里做，检出不保留凭据；发布是另一个 job，只下载打好的包，再检查一遍后发布，插件的构建命令拿不到能写仓库的 token。两个 job 都不用 setup-go、setup-node 的缓存，构建 job 写进缓存的东西到不了发布 job。
 
 发现：
 
@@ -569,7 +569,7 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 
 开发：
 
-- 插件设置里的“开发者模式”可以从本地文件夹加载插件，文件变化后自动重新加载，日志实时显示。
+- 插件设置里的“开发者模式”可以从本地文件夹加载插件，文件变化后自动重新加载，日志实时显示。开发中的插件和装好的插件 `id` 相同时，片源列表、切换和播放都用开发中的；装好的照常更新、卸载，但不打断开发中的那个，卸载也不删两者共用的 `host.storage`。关闭开发者模式后换回装好的。
 - 命令行工具 `go run github.com/giuem/ichiwa/cmd/ichiwa-plugin@latest`：`check <目录>` 检查清单和导出；`call <目录> <函数> '<JSON>'` 在同样的沙箱里调用一个函数，打印结果和日志；`pack <目录>` 打出 `plugin.zip`。
 - `sdk/index.d.ts` 是协议的类型定义，[plugin-development.md](plugin-development.md) 是写给插件作者的上手指南。
 
