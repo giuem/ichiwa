@@ -122,6 +122,18 @@ func Check(path, appVersion string) (*Package, error) {
 	return pkg, nil
 }
 
+// CheckZip reads and compiles a plugin.zip without running it.
+func CheckZip(data []byte, appVersion string) (*Package, error) {
+	pkg, err := ReadZip(data, appVersion)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := compile(pkg); err != nil {
+		return nil, fmt.Errorf("插件代码有错：%w", err)
+	}
+	return pkg, nil
+}
+
 // Reload replaces the plugin's code with pkg, keeping its storage, cache,
 // cookies and log. The id must stay the same.
 func (p *Plugin) Reload(pkg *Package) error {

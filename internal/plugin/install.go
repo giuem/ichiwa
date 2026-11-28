@@ -159,14 +159,7 @@ func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version 
 
 // check reads and compiles a package without running it.
 func (in *Installer) check(data []byte) (*Package, error) {
-	pkg, err := ReadZip(data, in.AppVersion)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := compile(pkg); err != nil {
-		return nil, fmt.Errorf("插件代码有错：%w", err)
-	}
-	return pkg, nil
+	return CheckZip(data, in.AppVersion)
 }
 
 // CheckUpdate looks for a newer version of the installed plugin rec: the

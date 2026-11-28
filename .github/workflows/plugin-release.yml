@@ -1,0 +1,109 @@
+# 插件仓库用的可复用 workflow（docs/plugin-design.md 第 13 节）：推送标签
+# v<version> 时，用和 `ichiwa-plugin check`、`ichiwa-plugin pack` 同一套规则
+# 检查插件、打包 plugin.zip，核对标签和 plugin.json 的 version，发布
+# Release，附上 plugin.zip 和 SHA256SUMS。插件仓库里放一个这样的文件
+# （.github/workflows/release.yml）：
+#
+#   name: Release
+#   on:
+#     push:
+#       tags: ["v*"]
+#   permissions:
+#     contents: write
+#   jobs:
+#     release:
+#       uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
+#
+# 插件要先构建（比如用 esbuild 打包 npm 依赖）时，用 node-version 和
+# build 两个输入。
+name: Plugin release
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: 插件所在的目录，相对仓库根目录
+        type: string
+        default: "."
+      build:
+        description: 打包前在插件目录里运行的命令，比如 npm ci && npm run build
+        type: string
+        default: ""
+      node-version:
+        description: 要用 Node.js 时填版本，比如 22
+        type: string
+        default: ""
+      ichiwa-ref:
+        description: 用 giuem/ichiwa 哪个分支或标签的 ichiwa-plugin 检查和打包
+        type: string
+        default: main
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 发布 Release
+    steps:
+      - name: Check the tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != tag ] || [[ "$TAG" != v* ]]; then
+            echo "::error::Run this workflow on a pushed tag v<version>, not $REF_TYPE $TAG"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+      - uses: actions/checkout@v7
+        with:
+          repository: giuem/ichiwa
+          ref: ${{ inputs.ichiwa-ref }}
+          path: ichiwa
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ichiwa/go.mod
+          cache-dependency-path: ichiwa/go.sum
+      - name: Build ichiwa-plugin
+        working-directory: ichiwa
+        run: go build -o "$RUNNER_TEMP/ichiwa-plugin" ./cmd/ichiwa-plugin
+      - if: ${{ inputs.node-version != '' }}
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Build the plugin
+        if: ${{ inputs.build != '' }}
+        working-directory: plugin/${{ inputs.directory }}
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash -euo pipefail -c "$BUILD"
+      - name: Check and pack
+        working-directory: plugin/${{ inputs.directory }}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version plugin.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag $TAG is not v plus the version $version of plugin.json"
+            exit 1
+          fi
+          "$RUNNER_TEMP/ichiwa-plugin" check .
+          mkdir -p "$RUNNER_TEMP/out"
+          "$RUNNER_TEMP/ichiwa-plugin" pack -o "$RUNNER_TEMP/out/plugin.zip" .
+          "$RUNNER_TEMP/ichiwa-plugin" check "$RUNNER_TEMP/out/plugin.zip"
+          cd "$RUNNER_TEMP/out"
+          sha256sum plugin.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        working-directory: plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/out/plugin.zip" "$RUNNER_TEMP/out/SHA256SUMS" --clobber
+          else
+            gh release create "$TAG" "$RUNNER_TEMP/out/plugin.zip" "$RUNNER_TEMP/out/SHA256SUMS" \
+              --title "$TAG" --generate-notes --verify-tag
+          fi

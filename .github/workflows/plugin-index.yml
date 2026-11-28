@@ -1,0 +1,63 @@
+# 每天 04:00 UTC 生成插件索引（docs/plugin-design.md 第 13 节）：
+# cmd/ichiwa-index 搜索 topic ichiwa-plugin，下载并校验每个仓库最新
+# Release 的 plugin.zip，维护 .github/plugin-index/registry.json，处理图标，
+# 写出 website/plugins.json 和 website/plugin-icons/。有变化就提交到 main。
+#
+# 官网只由 website.yml 部署：GITHUB_TOKEN 推送的提交不会触发它，所以每次
+# 运行结束都用 workflow_dispatch 启动一次，不管这次有没有提交；前一天部署
+# 失败的话，这次也会补上。时间避开 nightly.yml（16:00 UTC），免得两边同时
+# 往 main 推送。
+name: Plugin index
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # 提交索引、图标和登记表
+  actions: write # 启动 website.yml
+
+concurrency:
+  group: plugin-index
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./cmd/ichiwa-index | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A website .github/plugin-index
+          if git diff --cached --quiet; then
+            echo "The index did not change." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "Update the plugin index"
+          # main 变了就 rebase 后再推。
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push the index to main"
+          exit 1
+      - name: Deploy the website
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run website.yml --ref main
