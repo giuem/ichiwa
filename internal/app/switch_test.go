@@ -262,3 +262,37 @@ func TestCoversCompleteAfterQuickSwitchBack(t *testing.T) {
 		t.Errorf("items = %+v", it)
 	}
 }
+
+// Covers still coming when the source shown loads its pages again, as a
+// plugin reloads, are not asked for again for the pages dropped.
+func TestRefreshSourceDropsCovers(t *testing.T) {
+	var refreshes atomic.Int32
+	entered := make(chan string, 8)
+	a := &sourcetest.Source{
+		InfoData: source.Info{ID: "a", Capabilities: []source.Capability{source.CapRefresh}},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "a1", Title: "a1"}}, nil
+		},
+		OnCollection: func(context.Context, source.CollectionRequest) (*source.CollectionPage, error) {
+			return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "m", Title: "m"}}}, nil
+		},
+		OnRefresh: func(ctx context.Context, ids []string) ([]source.Card, error) {
+			refreshes.Add(1)
+			entered <- "refresh"
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	app, run := cancelApp(t, a)
+	app.UseSource(a)
+	run(5 * time.Second)
+	app.Ensure(app.Col("a1"))
+	run(5 * time.Second)
+	waitCall(t, entered, "refresh")
+	app.refreshSource()
+	for run(300 * time.Millisecond) {
+	}
+	if n := refreshes.Load(); n != 1 {
+		t.Errorf("asked for covers %d times", n)
+	}
+}

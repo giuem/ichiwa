@@ -337,6 +337,7 @@ func (app *App) UnloadDev() {
 // the player open.
 func (app *App) refreshSource() {
 	app.leaveSource()
+	app.eachFeed((*Feed).reset) // what comes back for the pages dropped is dropped
 	app.cols = map[string]*Collection{}
 	app.Search = &searchState{}
 	app.Stack = nil
