@@ -21,7 +21,7 @@ func (app *App) sourceIcon(c *ui.Context, info source.Info, size float32) {
 	if len(info.Icon) > 0 {
 		var ok bool
 		if bmp, ok = sourceIcons[string(info.Icon)]; !ok {
-			bmp, _ = ui.DecodeBitmap(info.Icon)
+			bmp, _ = ui.DecodeBitmapScaled(info.Icon, 256)
 			sourceIcons[string(info.Icon)] = bmp
 		}
 	}
@@ -156,9 +156,10 @@ func (app *App) sourcesPage(c *ui.Context) {
 			for _, s := range all {
 				app.sourceRow(c, s)
 			}
-			// Installed, but they do not load.
+			// Installed, but not loaded, or loaded behind the developer
+			// mode's plugin of the same id.
 			for _, rec := range app.InstalledList() {
-				if app.Sources.Get(rec.ID) == nil {
+				if !app.InstalledShown(rec.ID) {
 					app.brokenRow(c, rec)
 				}
 			}
@@ -285,19 +286,35 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 	})
 }
 
-// brokenRow is a plugin installed that does not load: why, and the way to
-// install it again or uninstall it.
+// brokenRow is a plugin installed that does not show: one that does not
+// load, why, and the way to install it again; or one the developer
+// mode's plugin of its id stands in for. Both can be uninstalled.
 func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
 	p := app.pal
 	id := rec.ID
+	loaded := app.InstalledSource(id) != nil
+	name := app.SourceName(id)
+	if !loaded {
+		name = id
+	}
 	ui.Row(c.Key("broken-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
-		app.sourceIcon(c, source.Info{ID: id, Name: id}, 40)
+		app.sourceIcon(c, source.Info{ID: id, Name: name}, 40)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Text(c, id).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
+			ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
 			ui.Text(c, "来自 "+rec.Repo+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
-			ui.Text(c, "加载失败："+app.Plugins.LoadErr[id]).FontSize(12).TextColor(p.accent).MaxLines(3).Role(ui.RoleAlert)
+			switch {
+			case app.Plugins.Blocked[id]:
+				ui.Text(c, "已被移出插件列表，建议卸载").FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
+			case loaded:
+				ui.Text(c, "开发者模式正在用同一个片源，这一个暂时不用").FontSize(12).TextColor(p.muted)
+			}
+			if !loaded {
+				ui.Text(c, "加载失败："+app.Plugins.LoadErr[id]).FontSize(12).TextColor(p.accent).MaxLines(3).Role(ui.RoleAlert)
+			}
 		})
-		app.secondary(c.Key("reinstall"), nil, "重新安装").OnClick(func() { app.PrepareInstall(rec.Repo) })
-		app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + id).OnClick(func() { app.askUninstall(id) })
+		if !loaded && !app.Plugins.Blocked[id] {
+			app.secondary(c.Key("reinstall"), nil, "重新安装").Label("重新安装" + name).OnClick(func() { app.PrepareInstall(rec.Repo) })
+		}
+		app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + name).OnClick(func() { app.askUninstall(id) })
 	})
 }

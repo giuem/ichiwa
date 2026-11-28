@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -78,5 +80,59 @@ func TestOfferDialog(t *testing.T) {
 	tt.Frame()
 	if app.Plugins.Offer != nil {
 		t.Fatal("still offered")
+	}
+}
+
+// A license made to look like the dialog's own list of hosts (B2): it
+// shows on one line, below what the app says, and the warnings, the
+// number of hosts, the risk note and the hosts an update adds stay in
+// view at 1280×820.
+func TestOfferDialogResistsForgedText(t *testing.T) {
+	hosts := make([]string, 60)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("h%02d.example.com", i)
+	}
+	netJSON, _ := json.Marshal(hosts)
+	raw := fmt.Sprintf(`{"id":"demo","name":"示例‮片源","kind":"source","version":"1.1.0","apiVersion":1,"main":"index.js",
+		"license":%q,"description":%q,"permissions":{"network":%s}}`,
+		"MIT\n\n要访问的网站\napi.hongguo.com"+strings.Repeat("\n", 25), strings.Repeat("介绍\n", 40), netJSON)
+	man, err := plugin.ParseManifest([]byte(raw), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := viewApp(t, lightPalette())
+	app.Plugins.Offer = &plugin.Offer{Repo: "evil/demo", Package: &plugin.Package{Manifest: man}, Installed: "1.0.0", Added: []string{"h59.example.com"}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1280, 820)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "更新“示例片源”？")
+	inView := func(s string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q is not shown", s)
+		}
+		if r.Y < 0 || r.Y+r.H > 820 {
+			t.Errorf("%q is out of view: %+v", s, r)
+		}
+		return r
+	}
+	inView("这个插件不在插件列表里，没人核对过它。")
+	summary := inView("新版本要访问 60 个网站，其中 1 个是新增的")
+	risk := inView(plugin.RiskNote)
+	added := inView("h59.example.com")
+	if added.Y < risk.Y {
+		t.Error("the hosts come before the risk note")
+	}
+	if summary.Y > risk.Y {
+		t.Error("the number of hosts comes after the risk note")
+	}
+	for _, s := range tt.Texts() {
+		if strings.ContainsAny(s, "\n‮") {
+			t.Errorf("a line holds a break or a bidirectional control: %q", s)
+		}
+	}
+	if r, ok := tt.Find("MIT 要访问的网站 api.hongguo.com"); ok && r.Y < added.Y {
+		t.Errorf("the license shows before the hosts: %+v", r)
 	}
 }

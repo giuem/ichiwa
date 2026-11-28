@@ -69,7 +69,14 @@ func (app *App) indexPath() string { return filepath.Join(app.DataDir, "plugins"
 // initInstalled loads the plugins installed, and the index saved.
 func (app *App) initInstalled(f *plugin.Fetcher) {
 	st := &app.Plugins
+	if f.Index == "" {
+		f.Index = plugin.DevIndex(app.version)
+	}
 	st.inst = &plugin.Installer{Fetcher: f, Store: plugin.OpenStore(filepath.Join(app.DataDir, "plugins")), AppVersion: app.version}
+	if b := st.inst.Store.Broken; b != "" {
+		log.Printf("plugins: installed.json: %s", b)
+		app.Toast = "装好的片源列表读不出来，已另存为 installed.json.broken"
+	}
 	st.Updates, st.Blocked, st.LoadErr = map[string]*plugin.Offer{}, map[string]bool{}, map[string]string{}
 	if data, err := os.ReadFile(app.indexPath()); err == nil {
 		if idx, err := plugin.ParseIndex(data); err == nil {
@@ -108,9 +115,32 @@ func (app *App) InstalledList() []plugin.Installed {
 	return app.Plugins.inst.Store.List()
 }
 
+// InstalledSource is the installed plugin id when it loaded, nil when
+// it did not.
+func (app *App) InstalledSource(id string) source.Source { return app.Sources.installedSource(id) }
+
+// InstalledShown tells the installed plugin id loaded and is the source
+// of its id, not behind the developer mode's plugin.
+func (app *App) InstalledShown(id string) bool {
+	s := app.Sources.installedSource(id)
+	return s != nil && app.Sources.Get(id) == s
+}
+
 // IsInstalled tells s is a plugin installed from GitHub.
 func (app *App) IsInstalled(s source.Source) bool {
 	return s != nil && app.Sources.installedSource(s.Info().ID) == s
+}
+
+// ReplacesBuiltin is the name of the built-in source a plugin of id
+// stands in for once installed, "" when there is none.
+func (app *App) ReplacesBuiltin(id string) string {
+	if app.Sources.installedSource(id) != nil {
+		return ""
+	}
+	if s := app.Sources.builtinSource(id); s != nil {
+		return s.Info().Name
+	}
+	return ""
 }
 
 // IconURL is the URL of the icon of an entry of the index.
@@ -139,15 +169,11 @@ func (app *App) readIndex(ctx context.Context) (idx *plugin.Index, stale bool, e
 	idx, data, err := app.Plugins.inst.Fetcher.FetchIndex(ctx)
 	if err == nil {
 		if app.DataDir != "" {
-			_ = os.MkdirAll(filepath.Dir(app.indexPath()), 0o700)
-			tmp := app.indexPath() + ".tmp"
-			if os.WriteFile(tmp, data, 0o600) == nil {
-				_ = os.Rename(tmp, app.indexPath())
-			}
+			app.saveIndex(data)
 		}
 		return idx, false, nil
 	}
-	log.Printf("plugins: index: %v", err)
+	log.Printf("plugins: index: %v", describe(err))
 	if saved, rerr := os.ReadFile(app.indexPath()); rerr == nil {
 		if old, perr := plugin.ParseIndex(saved); perr == nil {
 			return old, true, err
@@ -157,6 +183,29 @@ func (app *App) readIndex(ctx context.Context) (idx *plugin.Index, stale bool, e
 		return nil, true, err
 	}
 	return nil, true, plugin.ErrNoIndex
+}
+
+// saveIndex keeps the index read, for when it cannot be read: written to
+// a file of its own and renamed, as several reads may save at once.
+func (app *App) saveIndex(data []byte) {
+	dir := filepath.Dir(app.indexPath())
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, "index.json.*.tmp")
+	if err != nil {
+		return
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), app.indexPath())
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
 }
 
 // setIndex takes an index read.
@@ -202,19 +251,35 @@ func (app *App) PrepareInstall(repo string) {
 	st := &app.Plugins
 	repo = strings.TrimSpace(repo)
 	repo = strings.TrimSuffix(strings.TrimPrefix(repo, "https://github.com/"), "/")
-	if st.inst == nil || st.Preparing != "" || st.Installing {
+	if st.inst == nil {
+		return
+	}
+	// One install at a time: a link may come while the user looks at
+	// the dialog of another plugin, and must not replace it.
+	if st.Offer != nil || st.Installing {
+		app.Toast = "先处理正在确认的片源"
+		return
+	}
+	if st.Preparing != "" {
+		app.Toast = "正在检查 " + st.Preparing + "，稍等"
 		return
 	}
 	st.PrepareErr = ""
 	if !plugin.ValidRepo(repo) {
 		st.PrepareErr = plugin.ErrBadRepo.Error()
+		app.Toast = st.PrepareErr
 		return
 	}
-	if rec, ok := st.inst.Store.ByRepo(repo); ok && st.LoadErr[rec.ID] == "" {
-		app.Toast = app.SourceName(rec.ID) + "已经装好了"
+	if rec, ok := st.inst.Store.ByRepo(repo); ok && app.Sources.installedSource(rec.ID) != nil {
+		if st.Blocked[rec.ID] {
+			app.Toast = app.SourceName(rec.ID) + "已被移出插件列表，建议卸载"
+		} else {
+			app.Toast = app.SourceName(rec.ID) + "已经装好了"
+		}
 		return
 	}
 	st.Preparing = repo
+	app.Toast = "正在检查 " + repo + "…"
 	async(app, func() (*plugin.Offer, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -228,7 +293,11 @@ func (app *App) PrepareInstall(repo string) {
 		st.Preparing = ""
 		if err != nil {
 			st.PrepareErr = installErrText(err)
+			app.Toast = "没装上：" + st.PrepareErr
 			return
+		}
+		if st.Offer != nil || st.Installing {
+			return // another dialog came first
 		}
 		st.Offer, st.OfferOpen = o, true
 	})
@@ -241,6 +310,15 @@ func installErrText(err error) string {
 		return "需要更新一集才能读插件列表"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "下载超时，稍后再试"
+	}
+	return err.Error()
+}
+
+// describe is an error with its cause, for the log.
+func describe(err error) string {
+	var ne *plugin.NetworkError
+	if errors.As(err, &ne) {
+		return ne.Err.Error()
 	}
 	return err.Error()
 }
@@ -262,6 +340,12 @@ func (app *App) ConfirmOffer() {
 	if o == nil || st.Installing {
 		return
 	}
+	// The index may have changed while the dialog was open.
+	if o.Blocked(st.Index) {
+		st.Offer, st.OfferOpen = nil, false
+		app.Toast = plugin.ErrBlocked.Error()
+		return
+	}
 	st.Installing = true
 	loaded := app.Sources.installedSource(o.Manifest().ID) != nil
 	async(app, func() (*plugin.Plugin, error) {
@@ -270,6 +354,7 @@ func (app *App) ConfirmOffer() {
 		st.Installing = false
 		st.Offer, st.OfferOpen = nil, false
 		if err != nil {
+			log.Printf("plugins: install %s: %v", o.Manifest().ID, err)
 			app.Toast = "安装失败：" + installErrText(err)
 			return
 		}
@@ -282,36 +367,31 @@ func (app *App) ConfirmOffer() {
 }
 
 // apply installs o and loads it: a plugin loaded already reloads in
-// place, keeping its storage. When the plugin does not load, the
-// version before is put back. It runs off the main thread.
+// place, keeping its storage. A new plugin is made before anything is
+// written; the install happens only while the version installed is the
+// one o was offered against, so that an uninstall or another update
+// meanwhile wins. It runs off the main thread.
 func (app *App) apply(o *plugin.Offer) (*plugin.Plugin, error) {
 	st := &app.Plugins
 	id := o.Manifest().ID
-	prev, had := st.inst.Store.Get(id)
-	var prevZip []byte
-	if had {
-		prevZip, _ = os.ReadFile(filepath.Join(app.DataDir, "plugins", "installed", id+".zip"))
+	p, _ := app.Sources.installedSource(id).(*plugin.Plugin)
+	fresh := p == nil
+	if fresh {
+		var err error
+		if p, err = plugin.New(o.Package, app.pluginOptions()); err != nil {
+			return nil, err
+		}
 	}
 	if err := st.inst.Install(o); err != nil {
 		return nil, err
 	}
-	if p, ok := app.Sources.installedSource(id).(*plugin.Plugin); ok {
+	if !fresh {
 		if err := p.Reload(o.Package); err != nil {
-			if prevZip != nil {
-				_ = st.inst.Store.Put(prev, prevZip)
-			}
-			return nil, err
+			// The package compiled when it was checked; this cannot
+			// happen but for want of memory. It loads at the next
+			// launch.
+			log.Printf("plugins: reload %s: %v", id, err)
 		}
-		return p, nil
-	}
-	p, err := plugin.New(o.Package, app.pluginOptions())
-	if err != nil {
-		if prevZip != nil {
-			_ = st.inst.Store.Put(prev, prevZip)
-		} else {
-			_ = st.inst.Store.Remove(id)
-		}
-		return nil, err
 	}
 	return p, nil
 }
@@ -320,16 +400,20 @@ func (app *App) apply(o *plugin.Offer) (*plugin.Plugin, error) {
 func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 	st := &app.Plugins
 	id := p.Info().ID
+	if rec, ok := st.inst.Store.Get(id); !ok || rec.Version != o.Manifest().Version {
+		return // uninstalled, or updated again, meanwhile
+	}
 	delete(st.Updates, id)
 	delete(st.LoadErr, id)
 	fresh := app.Sources.installedSource(id) != source.Source(p)
 	app.Sources.addInstalled(p)
 	switch {
-	case o.Installed == "":
+	case o.Installed == "" || o.Reinstall:
 		app.Toast = "已安装" + p.Info().Name
 	default:
 		app.Toast = p.Info().Name + "已更新到 " + p.Info().Version
 	}
+	app.markBlocked()
 	// What it showed loads again from the new code.
 	if app.Src != nil && app.Src.Info().ID == id {
 		if fresh {
@@ -346,7 +430,7 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 // hosts, for the user to agree to.
 func (app *App) ConfirmUpdate(id string) {
 	st := &app.Plugins
-	if o := st.Updates[id]; o != nil && !st.Installing {
+	if o := st.Updates[id]; o != nil && !st.Installing && st.Preparing == "" && st.Offer == nil {
 		st.Offer, st.OfferOpen = o, true
 	}
 }
@@ -364,6 +448,9 @@ func (app *App) Uninstall(id string) {
 		return
 	}
 	s := app.Sources.installedSource(id)
+	if p, ok := s.(*plugin.Plugin); ok {
+		p.Close()
+	}
 	app.Sources.removeInstalled(id)
 	delete(st.Updates, id)
 	delete(st.Blocked, id)
@@ -380,6 +467,9 @@ func (app *App) Uninstall(id string) {
 		app.useOnPage(back)
 	}
 	delete(app.kept, id)
+	if st.Offer != nil && st.Offer.Manifest().ID == id && !st.Installing {
+		st.Offer, st.OfferOpen = nil, false
+	}
 	app.Toast = "已卸载" + name + "，观看记录还在"
 }
 
@@ -399,17 +489,20 @@ func (app *App) CheckUpdates(manual bool) {
 		idx, stale, err := app.readIndex(ctx)
 		app.dispatch(func() { app.setIndex(idx, stale, err) })
 		var found, failed int
+		pending := map[string]string{}
 		if idx != nil {
 			for _, rec := range recs {
 				o, err := st.inst.CheckUpdate(ctx, idx, rec)
 				switch {
 				case errors.Is(err, plugin.ErrBlocked):
 				case err != nil:
+					// It is looked at again the next day, as the rest.
 					failed++
-					log.Printf("plugins: update %s: %v", rec.ID, err)
+					log.Printf("plugins: update %s: %s", rec.ID, describe(err))
 				case o == nil:
 				case len(o.Added) > 0:
 					found++
+					pending[rec.ID] = o.Manifest().Version
 					app.dispatch(func() { st.Updates[rec.ID] = o })
 				default:
 					found++
@@ -424,8 +517,10 @@ func (app *App) CheckUpdates(manual bool) {
 					})
 				}
 			}
-			if !stale && failed == 0 {
-				_ = st.inst.Store.SetChecked(time.Now())
+			// What waits for the user is looked for again at the next
+			// launch; the rest the next day.
+			if !stale {
+				_ = st.inst.Store.SetChecked(time.Now(), pending)
 			}
 		}
 		app.dispatch(func() {
@@ -436,6 +531,8 @@ func (app *App) CheckUpdates(manual bool) {
 			switch {
 			case idx == nil:
 				app.Toast = installErrText(err)
+			case stale:
+				app.Toast = "读不到最新的插件列表，稍后再试"
 			case failed > 0:
 				app.Toast = "有的片源检查更新失败，稍后再试"
 			case found == 0:
@@ -445,11 +542,16 @@ func (app *App) CheckUpdates(manual bool) {
 	}()
 }
 
-// watchUpdates looks for updates soon after launch and then every day.
+// watchUpdates looks for updates soon after launch and then every day;
+// at launch also when updates wait for the user, to offer them again.
 func (app *App) watchUpdates() {
 	time.Sleep(20 * time.Second)
+	store := app.Plugins.inst.Store
+	if len(store.Pending()) > 0 {
+		app.dispatch(func() { app.CheckUpdates(false) })
+	}
 	for {
-		if time.Since(app.Plugins.inst.Store.Checked()) >= UpdateInterval {
+		if time.Since(store.Checked()) >= UpdateInterval {
 			app.dispatch(func() { app.CheckUpdates(false) })
 		}
 		time.Sleep(time.Hour)
@@ -481,6 +583,9 @@ func (app *App) OpenLink(raw string) {
 	}
 	app.CloseWatch()
 	app.Go(PageSources)
+	if app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
+		app.Plugins.Repo = repo
+	}
 	app.PrepareInstall(repo)
 }
 

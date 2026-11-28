@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -23,8 +24,9 @@ func (app *App) addSection(c *ui.Context) {
 	ui.Column(c).Gap(12).MaxWidth(720).Children(func() {
 		app.sectionTitle(c, "添加片源")
 		ui.Text(c, "片源插件是别人写的，放在 GitHub 上。装之前会列出它要访问的网站，你同意了才装。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
-		app.indexList(c, 0)
-		ui.Column(c).Gap(8).Margin(6, 0, 0).Children(func() {
+		// The field first: a link fills it, and what goes wrong shows
+		// beside it, not below a long list.
+		ui.Column(c).Gap(8).Children(func() {
 			ui.Text(c, "从仓库安装").FontSize(13).FontWeight(600).TextColor(p.text)
 			ui.Text(c, "不在列表里的插件，填入它的 GitHub 仓库。").FontSize(12.5).TextColor(p.muted)
 			busy := st.Preparing != "" && st.Preparing == normalizedRepo(st.Repo)
@@ -34,10 +36,15 @@ func (app *App) addSection(c *ui.Context) {
 				app.secondary(c.Key("repo-install"), nil, ternary(busy, "正在检查…", "安装")).Label("从仓库安装").
 					Disabled(st.Preparing != "" || st.Installing).OnClick(func() { app.PrepareInstall(st.Repo) })
 			})
+			if st.Preparing != "" && !busy {
+				ui.Text(c, "正在检查 "+st.Preparing+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
+			}
+			if st.PrepareErr != "" {
+				ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+			}
 		})
-		if st.PrepareErr != "" {
-			ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
-		}
+		ui.Text(c, "插件列表").FontSize(13).FontWeight(600).TextColor(p.text).Margin(6, 0, 0)
+		app.indexList(c, 0)
 	})
 }
 
@@ -120,8 +127,11 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 	})
 }
 
-// offerDialog asks the user before a plugin installs or updates: what it
-// is, where it comes from, the hosts it reaches and what it may do.
+// offerDialog asks the user before a plugin installs or updates. What
+// the app says comes first, out of the scrolled part: the warnings, how
+// many hosts it reaches and what it may do. Then the hosts, those an
+// update adds first, and only then what the plugin says of itself, each
+// on a line or two, so that none of it can pass for the app's.
 func (app *App) offerDialog(c *ui.Context) {
 	st := &app.Plugins
 	o := st.Offer
@@ -138,69 +148,94 @@ func (app *App) offerDialog(c *ui.Context) {
 	}
 	p := app.pal
 	m := o.Manifest()
-	update := o.Installed != ""
-	title := ternary(update, "更新“"+m.Name+"”？", "安装“"+m.Name+"”？")
-	action := ternary(update, "更新", "安装")
+	update := o.Installed != "" && !o.Reinstall
+	verb := "安装"
+	switch {
+	case o.Reinstall:
+		verb = "重新安装"
+	case update:
+		verb = "更新"
+	}
+	title := verb + "“" + m.Name + "”？"
+	hosts := orderHosts(m.Network, o.Added)
 	ui.DialogBase(c, &st.OfferOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
 		panel.Width(460).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
 		if p.dark {
 			panel.Border(1, p.hairline)
 		}
-		ui.Row(c).Padding(22, 24, 14).Gap(14).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
-			ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).MaxLines(2)
-				if m.Description != "" {
-					ui.Text(c, m.Description).FontSize(12.5).TextColor(p.muted).MaxLines(3)
-				}
+			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
+				ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
 			})
 		})
+		ui.Column(c).Padding(0, 24, 12).Gap(8).Children(func() {
+			if !o.Listed {
+				app.note(c, "这个插件不在插件列表里，没人核对过它。")
+			}
+			if o.Stale {
+				app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
+			}
+			if name := app.ReplacesBuiltin(m.ID); name != "" {
+				app.note(c, "装好后替代内置的“"+name+"”，观看记录接着用。")
+			}
+			summary := fmt.Sprintf("它要访问 %d 个网站", len(m.Network))
+			switch {
+			case len(m.Network) == 0:
+				summary = "它不访问网络"
+			case update && len(o.Added) > 0:
+				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", len(m.Network), len(o.Added))
+			}
+			ui.Text(c, summary).FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+		})
 		ui.Box(c).Height(1).Background(p.hairline)
-		ui.Scroll(c.Key("offer")).MaxHeight(340).Children(func() {
-			ui.Column(c).Padding(14, 24, 16).Gap(12).Children(func() {
+		ui.Scroll(c.Key("offer")).MaxHeight(260).Children(func() {
+			ui.Column(c).Padding(12, 24, 14).Gap(10).Children(func() {
+				if len(hosts) > 0 {
+					ui.Column(c).Gap(4).Role(ui.RoleList).Label("要访问的网站").Children(func() {
+						for _, h := range hosts {
+							ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
+								ui.Text(c, h).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
+								if slices.Contains(o.Added, h) {
+									ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
+								}
+							})
+						}
+					})
+				}
 				fact := func(label, value string) {
 					ui.Row(c.Key(label)).Gap(12).Children(func() {
 						ui.Text(c, label).FontSize(12.5).TextColor(p.muted).Width(56).Shrink(0)
-						ui.Text(c, value).FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1).Selectable()
+						ui.Text(c, value).FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1).MaxLines(2)
 					})
 				}
-				fact("来源", "github.com/"+o.Repo)
 				fact("版本", ternary(update, o.Installed+" → "+m.Version, m.Version))
 				fact("许可", ternary(m.License != "", m.License, "未注明"))
-				if !o.Listed {
-					app.note(c, "这个插件不在插件列表里，没人核对过它。")
+				if m.Description != "" {
+					fact("介绍", m.Description)
 				}
-				if o.Stale {
-					app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
-				}
-				ui.Column(c).Gap(6).Children(func() {
-					label := "要访问的网站"
-					if update && len(o.Added) > 0 {
-						label = "要访问的网站（新版本多了标出的这些）"
-					}
-					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(p.text)
-					if len(m.Network) == 0 {
-						ui.Text(c, "不访问网络").FontSize(12.5).TextColor(p.muted)
-					}
-					for _, h := range m.Network {
-						ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, h).FontSize(12.5).TextColor(p.text).Selectable()
-							if slices.Contains(o.Added, h) {
-								ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
-							}
-						})
-					}
-				})
-				ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 			})
 		})
 		ui.Box(c).Height(1).Background(p.hairline)
 		ui.Row(c).Padding(14, 24, 18).Gap(10).Justify(ui.End).Children(func() {
 			app.secondary(c, nil, "取消").Disabled(st.Installing).OnClick(app.CancelOffer)
-			app.primary(c, nil, ternary(st.Installing, "正在"+action+"…", action)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
+			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
 		})
 	})
+}
+
+// orderHosts puts the hosts an update adds first.
+func orderHosts(all, added []string) []string {
+	out := slices.Clone(added)
+	for _, h := range all {
+		if !slices.Contains(added, h) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // note is a line that asks for attention in a dialog.

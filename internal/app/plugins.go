@@ -111,6 +111,18 @@ func (r *registry) installedSource(id string) source.Source {
 	return nil
 }
 
+// builtinSource is the built-in source id, nil when there is none.
+func (r *registry) builtinSource(id string) source.Source {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.builtin {
+		if s.Info().ID == id {
+			return s
+		}
+	}
+	return nil
+}
+
 // removeInstalled takes the installed plugin id away.
 func (r *registry) removeInstalled(id string) {
 	r.mu.Lock()

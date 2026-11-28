@@ -312,6 +312,7 @@ func (app *App) content(c *ui.Context) {
 	}
 	if n := len(app.Stack); n > 0 {
 		app.collectionPage(c, app.Stack[n-1], true)
+		app.blockedBanner(c)
 		return
 	}
 	switch app.Page {
@@ -320,6 +321,7 @@ func (app *App) content(c *ui.Context) {
 		return
 	case core.PageSearch:
 		app.searchPage(c)
+		app.blockedBanner(c)
 		return
 	case core.PageHistory:
 		app.historyPage(c)

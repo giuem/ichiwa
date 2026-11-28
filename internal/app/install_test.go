@@ -3,9 +3,11 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -280,5 +282,244 @@ func TestLinkRepo(t *testing.T) {
 		if app.Toast != toast {
 			t.Errorf("%s: %q", link, app.Toast)
 		}
+	}
+}
+
+// A plugin blocked while its dialog is open does not install (S1).
+func TestConfirmChecksTheIndexAgain(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareInstall("owner/p")
+	until(func() bool { return st.Offer != nil })
+	site.mu.Lock()
+	site.index.Blocked.IDs = []string{"p"}
+	site.mu.Unlock()
+	app.RefreshIndex(true)
+	until(func() bool { return !st.IndexBusy })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	if len(app.InstalledList()) != 0 || app.Toast != plugin.ErrBlocked.Error() {
+		t.Fatalf("installed %v, toast %q", app.InstalledList(), app.Toast)
+	}
+}
+
+// A second link while a dialog is open does not replace it (S2), and a
+// link fills the field of the repository it installs (S10).
+func TestSecondLinkKeepsTheDialog(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/a", "a", "1.0.0")
+	site.publish(t, "owner/b", "b", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.OpenLink("ichiwa://install-plugin?repo=owner/a")
+	if st.Repo != "owner/a" || !strings.Contains(app.Toast, "owner/a") {
+		t.Fatalf("field %q, toast %q", st.Repo, app.Toast)
+	}
+	// Another link while the first downloads.
+	app.OpenLink("ichiwa://install-plugin?repo=owner/b")
+	until(func() bool { return st.Offer != nil })
+	if st.Offer.Repo != "owner/a" {
+		t.Fatalf("offer of %s", st.Offer.Repo)
+	}
+	// And while its dialog is open.
+	app.OpenLink("ichiwa://install-plugin?repo=owner/b")
+	until(func() bool { return st.Preparing == "" })
+	if st.Offer.Repo != "owner/a" || app.Toast != "先处理正在确认的片源" {
+		t.Fatalf("offer of %s, toast %q", st.Offer.Repo, app.Toast)
+	}
+}
+
+// An update downloading while the plugin is uninstalled does not put it
+// back (S3); nor does an older offer go back over a newer version.
+func TestUninstallDuringUpdate(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareInstall("owner/p")
+	until(func() bool { return st.Offer != nil })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+
+	// An offer of 1.1.0 is prepared against 1.0.0; meanwhile 1.2.0
+	// installs.
+	site.publish(t, "owner/p", "p", "1.1.0", "new.example.com")
+	app.CheckUpdates(false)
+	until(func() bool { return !st.Checking })
+	old := st.Updates["p"]
+	site.publish(t, "owner/p", "p", "1.2.0", "new.example.com")
+	o, err := st.inst.CheckUpdate(context.Background(), freshIndex(t, app), mustRec(t, app, "p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o == nil || o.Manifest().Version != "1.2.0" {
+		t.Fatalf("offer %+v", o)
+	}
+	if _, err := app.apply(o); err != nil {
+		t.Fatal(err)
+	}
+	if old == nil || old.Manifest().Version != "1.1.0" {
+		t.Fatalf("old offer %+v", old)
+	}
+	if _, err := app.apply(old); !errors.Is(err, plugin.ErrChanged) {
+		t.Fatalf("went back to 1.1.0: %v", err)
+	}
+
+	// An update ready to install, then an uninstall.
+	site.publish(t, "owner/p", "p", "1.3.0", "new.example.com")
+	o, err = st.inst.CheckUpdate(context.Background(), freshIndex(t, app), mustRec(t, app, "p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o == nil {
+		t.Fatal("no update to 1.3.0")
+	}
+	app.Uninstall("p")
+	if _, err := app.apply(o); !errors.Is(err, plugin.ErrChanged) {
+		t.Fatalf("installed after the uninstall: %v", err)
+	}
+	if len(app.InstalledList()) != 0 || app.Sources.Get("p") != nil {
+		t.Fatal("back after the uninstall")
+	}
+}
+
+func freshIndex(t *testing.T, app *App) *plugin.Index {
+	t.Helper()
+	idx, _, err := app.Plugins.inst.Fetcher.FetchIndex(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return idx
+}
+
+func mustRec(t *testing.T, app *App, id string) plugin.Installed {
+	t.Helper()
+	rec, ok := app.Installed(id)
+	if !ok {
+		t.Fatalf("%s not installed", id)
+	}
+	return rec
+}
+
+// An update waiting for the user is offered again after a restart (S5).
+func TestPendingUpdateOutlivesARestart(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	st := &app.Plugins
+	app.PrepareInstall("owner/p")
+	until(func() bool { return st.Offer != nil })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	site.publish(t, "owner/p", "p", "1.1.0", "new.example.com")
+	app.CheckUpdates(false)
+	until(func() bool { return !st.Checking })
+
+	again, until2 := installApp(t, site, dir)
+	if got := again.Plugins.inst.Store.Pending()["p"]; got != "1.1.0" {
+		t.Fatalf("pending after the restart: %q", got)
+	}
+	// What watchUpdates does at launch with something pending.
+	again.CheckUpdates(false)
+	until2(func() bool { return !again.Plugins.Checking })
+	if again.Plugins.Updates["p"] == nil {
+		t.Fatal("not offered again")
+	}
+}
+
+// Offline, a manual check does not say all is up to date (S6).
+func TestOfflineCheckSaysSo(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareInstall("owner/p")
+	until(func() bool { return st.Offer != nil })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	site.Close()
+	app.CheckUpdates(true)
+	until(func() bool { return !st.Checking })
+	if app.Toast != "读不到最新的插件列表，稍后再试" {
+		t.Fatalf("toast %q", app.Toast)
+	}
+}
+
+// An index too large to read keeps the one read before, and its
+// blocklist with it (B3).
+func TestOversizedIndexKeepsTheBlocklist(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareInstall("owner/p")
+	until(func() bool { return st.Offer != nil })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	site.mu.Lock()
+	site.index.Blocked.Repos = []string{"owner/p"}
+	site.mu.Unlock()
+	app.RefreshIndex(true)
+	until(func() bool { return !st.IndexBusy })
+	if !st.Blocked["p"] {
+		t.Fatal("not blocked")
+	}
+	// Then an index over MaxIndexBytes, without the block.
+	site.mu.Lock()
+	site.index.Blocked.Repos = nil
+	site.index.Plugins[0].Description = strings.Repeat("x", plugin.MaxIndexBytes)
+	site.mu.Unlock()
+	app.RefreshIndex(true)
+	until(func() bool { return !st.IndexBusy })
+	if !st.IndexStale || !st.Blocked["p"] {
+		t.Fatalf("stale %v, blocked %v", st.IndexStale, st.Blocked)
+	}
+}
+
+// An installed hongguo that does not load is told apart from the
+// built-in source of its id, which shows meanwhile (S7); before it
+// installs, the dialog can say it replaces the built-in one (S8).
+func TestInstalledBuiltinIDThatDoesNotLoad(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "giuem/ichiwa-hongguo", "hongguo", "1.0.0")
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	builtin := navSource("hongguo", "home")
+	app.Sources.Add(builtin)
+	st := &app.Plugins
+	if app.ReplacesBuiltin("hongguo") != "hongguo" {
+		t.Fatalf("replaces %q", app.ReplacesBuiltin("hongguo"))
+	}
+	app.PrepareInstall("giuem/ichiwa-hongguo")
+	until(func() bool { return st.Offer != nil })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	if !app.InstalledShown("hongguo") || app.Sources.Get("hongguo") == source.Source(builtin) {
+		t.Fatal("the plugin does not stand in for the built-in source")
+	}
+	// Its package breaks on the disk.
+	rec := mustRec(t, app, "hongguo")
+	os.WriteFile(filepath.Join(dir, "plugins", "installed", rec.File), []byte("broken"), 0o600)
+	again, until2 := installApp(t, site, dir)
+	again.Sources.Add(builtin)
+	if again.InstalledShown("hongguo") || again.Plugins.LoadErr["hongguo"] == "" {
+		t.Fatalf("shown %v, error %q", again.InstalledShown("hongguo"), again.Plugins.LoadErr["hongguo"])
+	}
+	if _, ok := again.Installed("hongguo"); !ok || again.Sources.Get("hongguo") != source.Source(builtin) {
+		t.Fatal("the record or the built-in source is lost")
+	}
+	// Reinstalling it is told as such, and brings it back.
+	again.PrepareInstall("giuem/ichiwa-hongguo")
+	until2(func() bool { return again.Plugins.Offer != nil || again.Plugins.PrepareErr != "" })
+	if o := again.Plugins.Offer; o == nil || !o.Reinstall {
+		t.Fatalf("offer %+v, %q", o, again.Plugins.PrepareErr)
+	}
+	again.ConfirmOffer()
+	until2(func() bool { return !again.Plugins.Installing })
+	if !again.InstalledShown("hongguo") || again.Plugins.LoadErr["hongguo"] != "" {
+		t.Fatalf("after reinstalling: %q", again.Toast)
 	}
 }
