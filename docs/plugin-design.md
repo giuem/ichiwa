@@ -430,17 +430,28 @@ type Bytes = string | Uint8Array;  // 字符串按 UTF-8 编码
 
 ## 13. 发布、安装和更新
 
-发布：插件放在公开的 GitHub 仓库，加 topic `ichiwa-plugin`；Release 标签 `v<version>`，附件 `plugin.zip`。一集的仓库提供可复用的 workflow，负责校验、打包和发布：
+发布：插件放在公开的 GitHub 仓库，加 topic `ichiwa-plugin`；Release 标签 `v<version>`，附件 `plugin.zip`。一集的仓库提供可复用的 workflow `.github/workflows/plugin-release.yml`，推送标签时用和 `ichiwa-plugin check`、`pack` 同一套规则检查、打包，核对标签和清单的 `version`，发布 Release，附上 `plugin.zip` 和 `SHA256SUMS`。插件仓库放一个完整的调用文件 `.github/workflows/release.yml`：
 
 ```yaml
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
 jobs:
   release:
     uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
 ```
 
+要先构建的插件用输入 `node-version`、`build`（比如 `npm ci && npm run build`），插件不在仓库根目录时用 `directory`。
+
 发现：
 
-- 一集的仓库每天跑一次 workflow：搜索 topic `ichiwa-plugin`，下载并校验每个插件的最新 Release，生成插件索引 `plugins.json`，和官网一起发布。一集读索引，不直接调 GitHub API（未登录时每小时只能调 60 次）。被举报的恶意插件从索引里移除。
+- 一集的仓库每天跑一次 workflow（`.github/workflows/plugin-index.yml`，它调用 `cmd/ichiwa-index`，本地也能跑：`GH_TOKEN=$(gh auth token) go run ./cmd/ichiwa-index`）：搜索 topic `ichiwa-plugin`，下载并校验每个插件的最新 Release，生成插件索引 `plugins.json`，和官网一起发布。一集读索引，不直接调 GitHub API（未登录时每小时只能调 60 次）。被举报的恶意插件从索引里移除。
 - 也可以直接输入 `owner/repo` 安装不在索引里的插件。
 - 官网的插件页（`website/plugins.html`）读同一份索引，列出插件，“安装”按钮用下面的 URL scheme 打开一集。
 
@@ -550,7 +561,8 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 - 每天检查一次。要访问的主机没有增加时自动更新；增加了就在插件列表里提示，用户确认后才更新。
 - 被屏蔽的插件（索引的 `blocked`）不再更新，见上面的“屏蔽”。
 - 先写到暂存位置，检查通过再替换；失败保留旧版本。
-- 插件可以停用、卸载。
+- 插件可以停用、卸载。卸载删掉插件包和它的 `host.storage`；观看记录和追剧保留，片源显示不可用，重新安装后接上。
+- 一集读索引的地址是 `https://ichiwa.giuem.com/plugins.json`（`internal/plugin.IndexURL`），开发时可以用环境变量 `ICHIWA_PLUGIN_INDEX` 换成别的地址或本地文件。从索引和 Release 下载只走 HTTPS，一集不调 GitHub API：不在索引里的插件，最新版本从 `https://github.com/<repo>/releases/latest` 跳转到的标签得知。
 
 开发：
 

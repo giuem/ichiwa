@@ -260,14 +260,12 @@ npx esbuild src/index.js --bundle --format=esm --platform=neutral --target=es202
 
 ## 在一集里调试
 
-1. 运行一集，点侧栏顶部的片源名称，选“开发者模式 → 从文件夹加载插件…”，选插件文件夹。
+1. 运行一集，点侧栏顶部的片源名称，选“管理片源…”，在“开发者模式”里点“选择文件夹…”，选插件文件夹。
 2. 一集加载插件并切换过去。之后文件一变就自动重新加载；改坏了会提示，仍用上一次能用的代码。
-3. 侧栏的“插件日志”实时显示 `console.log` 和一集记下的每次调用、耗时、被拒绝的请求和错误。
-4. 片源菜单里可以切回红果，或者关闭开发者模式。
+3. 片源页上这个插件的“日志”实时显示 `console.log` 和一集记下的每次调用、耗时、被拒绝的请求和错误。
+4. 片源菜单里可以切回别的片源；片源页上可以重新加载，或者关闭开发者模式。开发中的插件和装好的同 `id` 插件同时存在时，用开发中的。
 
 一集记住加载过的文件夹，下次启动自动加载。也可以用环境变量 `ICHIWA_PLUGIN_DIR=<文件夹>` 启动一集，直接加载并切换到那个插件。
-
-开发者模式的界面现在还很简陋，片源管理页会在之后的版本里做好。
 
 ## 打包和发布
 
@@ -278,9 +276,30 @@ ichiwa-plugin pack ./hello -o plugin.zip
 `pack` 先做和 `check` 一样的检查，再打包。发布时：
 
 1. 把插件放在公开的 GitHub 仓库，加上 topic `ichiwa-plugin`。
-2. 打标签 `v<version>`（和 `plugin.json` 的 `version` 一致），在 Release 里附上 `plugin.zip`。
+2. 在仓库里加上 `.github/workflows/release.yml`：
 
-一集会提供可复用的 workflow，自动校验、打包和发布，并收录进插件索引；在那之前手动发布即可。
+   ```yaml
+   name: Release
+
+   on:
+     push:
+       tags: ["v*"]
+
+   permissions:
+     contents: write
+
+   jobs:
+     release:
+       uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
+   ```
+
+   插件要先构建时，在 `uses:` 下面加上 `with:`，填 `node-version: "22"` 和 `build: npm ci && npm run build`；插件不在仓库根目录时填 `directory`。
+3. 改好 `plugin.json` 的 `version`，打标签 `v<version>` 并推送（`git tag v1.2.0 && git push origin v1.2.0`）。workflow 检查、打包，核对标签和 `version`，发布 Release，附上 `plugin.zip` 和 `SHA256SUMS`。
+
+插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。
+
+- 第一次收录时，插件的 `id` 和仓库绑定，之后这个 `id` 只收这个仓库的发布。
+- 更新要多访问别的网站时，一集会先问用户；`permissions.network` 没有增加的更新会自动装上。
 
 ## 发布前检查
 
