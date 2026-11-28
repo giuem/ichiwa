@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,14 +24,16 @@ import (
 // from a folder in the developer mode (docs/plugin-design.md §13), which
 // the sidebar's switcher shows and the sources page manages.
 
-// registry holds the loaded sources: the built-in ones, and the
-// developer mode's plugin, which stands in for a built-in source of its
-// id while it is loaded. The media manager and the posters read it from
-// their goroutines.
+// registry holds the loaded sources: the built-in ones, the plugins
+// installed, each standing in for a built-in source of its id, and the
+// developer mode's plugin, which stands in for any other of its id while
+// it is loaded. The media manager and the posters read it from their
+// goroutines.
 type registry struct {
-	mu      sync.Mutex
-	builtin []source.Source
-	Dev     source.Source
+	mu        sync.Mutex
+	builtin   []source.Source
+	installed []source.Source
+	Dev       source.Source
 	// guard checks where images not of a loaded plugin go; nil uses the
 	// system resolver.
 	guard   *netguard.Guard
@@ -43,6 +46,75 @@ func (r *registry) Get(id string) source.Source {
 	if r.Dev != nil && r.Dev.Info().ID == id {
 		return r.Dev
 	}
+	for _, list := range [][]source.Source{r.installed, r.builtin} {
+		for _, s := range list {
+			if s.Info().ID == id {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+// All returns the sources to choose from: the built-in ones, then the
+// plugins installed, each in place of a source before it of its id; and
+// the developer mode's plugin in place of the one of its id, or last.
+func (r *registry) All() []source.Source {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []source.Source
+	put := func(s source.Source) bool {
+		for i, o := range out {
+			if o.Info().ID == s.Info().ID {
+				out[i] = s
+				return true
+			}
+		}
+		return false
+	}
+	for _, list := range [][]source.Source{r.builtin, r.installed} {
+		for _, s := range list {
+			if !put(s) {
+				out = append(out, s)
+			}
+		}
+	}
+	if r.Dev != nil && !put(r.Dev) {
+		out = append(out, r.Dev)
+	}
+	return out
+}
+
+// Add adds a built-in source, replacing one of the same id.
+func (r *registry) Add(s source.Source) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.builtin = replaceSource(r.builtin, s)
+}
+
+// addInstalled adds an installed plugin, replacing one of the same id.
+func (r *registry) addInstalled(s source.Source) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.installed = replaceSource(r.installed, s)
+}
+
+// installedSource is the installed plugin id, nil when there is none.
+func (r *registry) installedSource(id string) source.Source {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.installed {
+		if s.Info().ID == id {
+			return s
+		}
+	}
+	return nil
+}
+
+// builtinSource is the built-in source id, nil when there is none.
+func (r *registry) builtinSource(id string) source.Source {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, s := range r.builtin {
 		if s.Info().ID == id {
 			return s
@@ -51,41 +123,26 @@ func (r *registry) Get(id string) source.Source {
 	return nil
 }
 
-// all returns the sources to choose from: the built-in ones, with the
-// developer mode's plugin in place of the one of its id, or after them.
-func (r *registry) All() []source.Source {
+// removeInstalled takes the installed plugin id away.
+func (r *registry) removeInstalled(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]source.Source, 0, len(r.builtin)+1)
-	placed := r.Dev == nil
-	for _, s := range r.builtin {
-		if r.Dev != nil && s.Info().ID == r.Dev.Info().ID {
-			s, placed = r.Dev, true
-		}
-		out = append(out, s)
-	}
-	if !placed {
-		out = append(out, r.Dev)
-	}
-	return out
+	r.installed = slices.DeleteFunc(r.installed, func(s source.Source) bool { return s.Info().ID == id })
 }
 
-// add adds a source, replacing one of the same id.
-func (r *registry) Add(s source.Source) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func replaceSource(list []source.Source, s source.Source) []source.Source {
 	id := s.Info().ID
-	for i, old := range r.builtin {
+	for i, old := range list {
 		if old.Info().ID == id {
-			r.builtin[i] = s
-			return
+			list[i] = s
+			return list
 		}
 	}
-	r.builtin = append(r.builtin, s)
+	return append(list, s)
 }
 
-// setDev sets the developer mode's plugin; nil unloads it, and a built-in
-// source of its id comes back.
+// setDev sets the developer mode's plugin; nil unloads it, and a source
+// of its id comes back.
 func (r *registry) setDev(s source.Source) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -323,14 +380,7 @@ func (app *App) UnloadDev() {
 			back = app.firstOn()
 		}
 		// Another source shows where the user left it.
-		page := app.Page
-		app.SwitchSource(back)
-		if appPage(page) {
-			for len(app.Stack) > 0 {
-				app.CloseCollection()
-			}
-			app.Page, app.Lib.Page = page, page
-		}
+		app.switchOnPage(back)
 	}
 	delete(app.kept, p.Info().ID)
 }

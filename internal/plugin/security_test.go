@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -478,5 +481,134 @@ func TestStoragePersistsPerPlugin(t *testing.T) {
 	// Another plugin's storage is its own.
 	if _, ok := open(t, "example", Options{DataDir: dir}).storage.Get("k"); ok {
 		t.Fatal("storage shared between plugins")
+	}
+}
+
+// TestCompileMemoryIsBounded compiles 6 MB of 1+1+…+1, which would take
+// about a gigabyte: the compile stops at CompileMemory, and the process
+// does not grow much past it.
+func TestCompileMemoryIsBounded(t *testing.T) {
+	src := "export const x = 1" + strings.Repeat("+1", 3<<20) + ";\n"
+	pkg := &Package{
+		Manifest: &Manifest{ID: "big", Main: "index.js"},
+		Files:    map[string][]byte{"index.js": []byte(src)},
+	}
+	start := heapAllocs()
+	_, err := compile(pkg)
+	if !errors.Is(err, errCompileMemory) {
+		t.Fatalf("compile: %v", err)
+	}
+	if took := heapAllocs() - start; took > 2*CompileMemory {
+		t.Errorf("the compile took %d MiB", took>>20)
+	}
+}
+
+// chainZip is a small zip of a plugin whose entry is one long chain of
+// an operator, as the review found: 1**1**…**1 of 800,000 terms
+// overflowed the stack of the compiler, and a||a||… took a gigabyte.
+func chainZip(t *testing.T, first, op string, n int) []byte {
+	t.Helper()
+	src := "export const x = " + first + strings.Repeat(op+first, n) + ";\n" + stubJS
+	return makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: src})
+}
+
+// TestCheckSurvivesHostileCode checks those packages in a child process:
+// the check fails, and this process lives on.
+func TestCheckSurvivesHostileCode(t *testing.T) {
+	for _, c := range []struct {
+		name, first, op string
+		n               int
+	}{
+		{"power", "1", "**", 800_000},
+		{"or", "a", "||", 1_200_000},
+		{"nullish", "a", "??", 1_200_000},
+	} {
+		zip := chainZip(t, c.first, c.op, c.n)
+		if len(zip) > 64<<10 {
+			t.Fatalf("%s: the zip has %d bytes", c.name, len(zip))
+		}
+		start := time.Now()
+		_, err := CheckZip(zip, "")
+		if err == nil {
+			t.Errorf("%s: checked", c.name)
+			continue
+		}
+		t.Logf("%s (%d bytes of zip): %v in %v", c.name, len(zip), err, time.Since(start))
+	}
+	// A real package still passes.
+	if _, err := CheckZip(makeZip(t, goodEntries()...), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Code over MaxCodeBytes is refused before anything compiles.
+func TestCodeLimit(t *testing.T) {
+	big := makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: stubJS},
+		zipEntry{name: "lib.js", body: "//" + strings.Repeat("x", MaxCodeBytes)})
+	if _, err := ReadZip(big, ""); err == nil || !strings.Contains(err.Error(), "JavaScript") {
+		t.Fatalf("over the limit: %v", err)
+	}
+}
+
+// The child's watchdog goes off once the process maps more than its
+// limit, stacks included.
+func TestWatchMemory(t *testing.T) {
+	over := make(chan struct{})
+	go watchMemory(1<<20, func() { close(over) })
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watchdog did not go off")
+	}
+}
+
+// A plugin closed for an uninstall writes its storage no more, though
+// calls under way still set it.
+func TestClosedPluginDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	p := open(t, "example", Options{DataDir: dir})
+	p.Close()
+	if err := p.storage.Set("k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "example", "storage.json")); err == nil {
+		t.Fatal("written after Close")
+	}
+}
+
+// Only a child that ran out of time or memory, or overflowed its stack,
+// says the package is too complex; one killed for another reason says
+// the check failed (review of #37, round 2).
+func TestChildFailuresAreToldApart(t *testing.T) {
+	exited := func(code int) *os.ProcessState {
+		cmd := exec.Command(os.Args[0], "-test.run=^$")
+		cmd.Env = append(os.Environ(), "ICHIWA_TEST_EXIT="+strconv.Itoa(code))
+		cmd.Run()
+		return cmd.ProcessState
+	}
+	if !tooComplex(nil, exited(exitMemory), "") {
+		t.Error("out of memory")
+	}
+	if !tooComplex(nil, exited(2), "runtime: goroutine stack exceeds 67108864-byte limit\nfatal error: stack overflow") {
+		t.Error("stack overflow")
+	}
+	if !tooComplex(context.DeadlineExceeded, nil, "") {
+		t.Error("out of time")
+	}
+	if tooComplex(nil, exited(1), "killed by something else") {
+		t.Error("another failure taken for the package's")
+	}
+	t.Setenv("GH_TOKEN", "secret")
+	for _, kv := range childEnviron() {
+		if strings.HasPrefix(kv, "GH_TOKEN=") {
+			t.Error("the child gets the token")
+		}
+	}
+}
+
+func init() {
+	if c := os.Getenv("ICHIWA_TEST_EXIT"); c != "" {
+		n, _ := strconv.Atoi(c)
+		os.Exit(n)
 	}
 }

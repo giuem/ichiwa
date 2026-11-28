@@ -56,9 +56,18 @@
 
     <section class="publish" id="publish" aria-labelledby="publish-title">
       <h2 id="publish-title">发布你的插件</h2>
-      <p>照着<a href="https://github.com/giuem/ichiwa/blob/main/docs/plugin-development.md">插件开发指南</a>写好插件，放进公开的 GitHub 仓库，加上 topic <code>ichiwa-plugin</code>，再加一个调用一集发布流程的 workflow，它会检查、打包并发布 <code>plugin.zip</code>。列表每天更新一次，通过检查的插件会出现在这里和一集的“管理片源…”里。</p>
+      <p>照着<a href="https://github.com/giuem/ichiwa/blob/main/docs/plugin-development.md">插件开发指南</a>写好插件，放进公开的 GitHub 仓库，加上 topic <code>ichiwa-plugin</code>，再把下面这个文件存成仓库里的 <code>.github/workflows/release.yml</code>。之后改好 <code>plugin.json</code> 的版本，推送标签 <code>v&lt;版本&gt;</code>，它会检查、打包并发布 <code>plugin.zip</code>。列表每天更新一次，通过检查的插件会出现在这里和一集的“管理片源…”里。</p>
       <div class="code block">
-        <pre><code>jobs:
+        <pre><code>name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
   release:
     uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main</code></pre>
         <button class="copy" type="button">复制</button>

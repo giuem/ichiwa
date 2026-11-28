@@ -56,6 +56,32 @@ var knownCapabilities = map[source.Capability]string{
 	source.CapRefresh:       "refresh",
 }
 
+// Limits of plugin.json (§4): what the app and the index show stays
+// small, and an index of many plugins stays under MaxIndexBytes.
+const (
+	maxName         = 32
+	maxDescription  = 200
+	maxLicense      = 64
+	maxHomepage     = 200
+	maxVersion      = 64
+	maxPath         = 256
+	maxHosts        = 64
+	maxCapabilities = 32
+	maxCapability   = 64
+	maxHeaderValue  = 512
+)
+
+// windowsReserved are names Windows keeps for devices: a folder of the
+// plugin's data cannot have them, whatever follows a dot.
+var windowsReserved = map[string]bool{"con": true, "prn": true, "aux": true, "nul": true}
+
+func init() {
+	for i := 1; i <= 9; i++ {
+		windowsReserved["com"+strconv.Itoa(i)] = true
+		windowsReserved["lpt"+strconv.Itoa(i)] = true
+	}
+}
+
 // requiredFunctions every plugin exports.
 var requiredFunctions = []string{"navigation", "collection", "media", "play"}
 
@@ -109,19 +135,31 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 		return nil, err
 	}
 	if !idPattern.MatchString(m.ID) {
-		return nil, fmt.Errorf("id %q 不合格：只能用小写字母、数字和 . _ -，以字母或数字开头和结尾，不超过 64 个字符", m.ID)
+		return nil, fmt.Errorf("id %q 不合格：只能用小写字母、数字和 . _ -，以字母或数字开头和结尾，不超过 64 个字符", CleanText(m.ID, 80))
 	}
-	if m.Name, err = str("name", raw.Name, true); err != nil {
+	if base, _, _ := strings.Cut(m.ID, "."); windowsReserved[base] {
+		return nil, fmt.Errorf("id %q 是 Windows 保留的名字", m.ID)
+	}
+	// Text shown to the user: on one line, without invisible characters.
+	text := func(field string, v any, required bool, max int) (string, error) {
+		s, err := str(field, v, required)
+		if err != nil {
+			return "", err
+		}
+		s = CleanText(s, 0)
+		if required && s == "" {
+			return "", fmt.Errorf("plugin.json 的 %s 不能为空", field)
+		}
+		if utf8.RuneCountInString(s) > max {
+			return "", fmt.Errorf("%s 不能超过 %d 个字", field, max)
+		}
+		return s, nil
+	}
+	if m.Name, err = text("name", raw.Name, true, maxName); err != nil {
 		return nil, err
 	}
-	if utf8.RuneCountInString(m.Name) > 32 {
-		return nil, errors.New("name 不能超过 32 个字")
-	}
-	if m.Description, err = str("description", raw.Description, false); err != nil {
+	if m.Description, err = text("description", raw.Description, false, maxDescription); err != nil {
 		return nil, err
-	}
-	if utf8.RuneCountInString(m.Description) > 200 {
-		return nil, errors.New("description 不能超过 200 个字")
 	}
 	if m.Kind, err = str("kind", raw.Kind, true); err != nil {
 		return nil, err
@@ -132,8 +170,8 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	if m.Version, err = str("version", raw.Version, true); err != nil {
 		return nil, err
 	}
-	if !semverPattern.MatchString(m.Version) {
-		return nil, fmt.Errorf("version %q 不是语义化版本", m.Version)
+	if len(m.Version) > maxVersion || !semverPattern.MatchString(m.Version) {
+		return nil, fmt.Errorf("version %q 不是语义化版本", CleanText(m.Version, 80))
 	}
 	api, ok := raw.APIVersion.(float64)
 	if !ok {
@@ -147,7 +185,7 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 		return nil, err
 	}
 	if m.MinAppVersion != "" {
-		if !appVerPattern.MatchString(m.MinAppVersion) {
+		if len(m.MinAppVersion) > 32 || !appVerPattern.MatchString(m.MinAppVersion) {
 			return nil, fmt.Errorf("minAppVersion %q 的格式应为 YYYY.MDD.N", m.MinAppVersion)
 		}
 		if appVerPattern.MatchString(appVersion) && compareAppVersions(appVersion, m.MinAppVersion) < 0 {
@@ -156,6 +194,9 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	}
 	if m.Main, err = str("main", raw.Main, true); err != nil {
 		return nil, err
+	}
+	if len(m.Main) > maxPath {
+		return nil, errors.New("main 太长")
 	}
 	if err := checkPath(m.Main); err != nil {
 		return nil, fmt.Errorf("main：%w", err)
@@ -167,14 +208,17 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 		return nil, err
 	}
 	if m.Icon != "" {
+		if len(m.Icon) > maxPath {
+			return nil, errors.New("icon 太长")
+		}
 		if err := checkPath(m.Icon); err != nil {
 			return nil, fmt.Errorf("icon：%w", err)
 		}
 	}
-	if m.License, err = str("license", raw.License, false); err != nil {
+	if m.License, err = text("license", raw.License, false, maxLicense); err != nil {
 		return nil, err
 	}
-	if m.Homepage, err = str("homepage", raw.Homepage, false); err != nil {
+	if m.Homepage, err = text("homepage", raw.Homepage, false, maxHomepage); err != nil {
 		return nil, err
 	}
 	if m.Network, err = parseNetwork(raw.Permissions); err != nil {
@@ -183,7 +227,9 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	if m.ImageHeaders, err = parseImageHeaders(raw.Images); err != nil {
 		return nil, err
 	}
-	m.Capabilities = parseCapabilities(raw.Capabilities)
+	if m.Capabilities, err = parseCapabilities(raw.Capabilities); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 
@@ -204,6 +250,9 @@ func parseNetwork(raw json.RawMessage) ([]string, error) {
 	var hosts []string
 	if err := json.Unmarshal(perms.Network, &hosts); err != nil {
 		return nil, errors.New("permissions.network 必须是字符串数组")
+	}
+	if len(hosts) > maxHosts {
+		return nil, fmt.Errorf("permissions.network 最多 %d 项", maxHosts)
 	}
 	seen := map[string]bool{}
 	for _, h := range hosts {
@@ -233,6 +282,9 @@ func parseImageHeaders(raw json.RawMessage) (map[string]string, error) {
 		if !source.AllowedImageHeaders[strings.ToLower(strings.TrimSpace(k))] {
 			return nil, fmt.Errorf("images.headers 不允许 %q，只能用 Referer、User-Agent、Origin", k)
 		}
+		if len(v) > maxHeaderValue {
+			return nil, fmt.Errorf("images.headers 的 %q 太长", k)
+		}
 		if strings.ContainsAny(k+v, "\r\n") {
 			return nil, fmt.Errorf("images.headers 的 %q 含有换行", k)
 		}
@@ -244,16 +296,19 @@ func parseImageHeaders(raw json.RawMessage) (map[string]string, error) {
 	return out, nil
 }
 
-func parseCapabilities(raw json.RawMessage) []source.Capability {
+func parseCapabilities(raw json.RawMessage) ([]source.Capability, error) {
 	var list []any
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil
+		return nil, nil
+	}
+	if len(list) > maxCapabilities {
+		return nil, fmt.Errorf("capabilities 最多 %d 项", maxCapabilities)
 	}
 	var out []source.Capability
 	seen := map[source.Capability]bool{}
 	for _, v := range list {
 		s, ok := v.(string)
-		if !ok {
+		if !ok || len(s) > maxCapability {
 			continue
 		}
 		c := source.Capability(strings.TrimSpace(s))
@@ -263,7 +318,7 @@ func parseCapabilities(raw json.RawMessage) []source.Capability {
 		seen[c] = true
 		out = append(out, c)
 	}
-	return out
+	return out, nil
 }
 
 // Functions returns the exports the plugin must have: the four every

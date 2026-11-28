@@ -9,6 +9,9 @@
     "LICENSE"
   ],
   "out": "build",
+  "urlSchemes": [
+    "ichiwa"
+  ],
   "updates": {
     "publicKey": "+xPSkQXzHcJ9dSxuMzHRdmb8rPJx40gLl4uJ9X9TlUU=",
     "github": "giuem/ichiwa"

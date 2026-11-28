@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"runtime/metrics"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MoeForge/moejs"
@@ -16,13 +18,59 @@ import (
 // not trust.
 const compileTimeout = 20 * time.Second
 
+// CompileMemory bounds the memory compiling one package may allocate.
+// The memory limit of a call (§9) does not reach the compiler, and a few
+// megabytes of source such as 1+1+…+1 would take a gigabyte to compile;
+// a real plugin takes a few dozen times its source (Hongguo, 250 KiB of
+// source, about 8 MiB).
+const CompileMemory = 256 << 20
+
+// compiling lets one package compile at a time, so that what the process
+// allocates meanwhile is what the compile allocates.
+var compiling sync.Mutex
+
+// errCompileMemory is a compile that took more than CompileMemory.
+var errCompileMemory = fmt.Errorf("编译插件用的内存超过 %d MiB，代码太大或太复杂", CompileMemory>>20)
+
+// heapAllocs is the bytes the process has allocated so far.
+func heapAllocs() uint64 {
+	s := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return s[0].Value.Uint64()
+}
+
+// budget is a context that also ends once the process has allocated
+// more than its budget since it was made. The compiler asks its Err
+// every thousand or so statements, operators or items, so a compile
+// stops soon after it passes the budget.
+type budget struct {
+	context.Context
+	start, limit uint64
+}
+
+func (b *budget) Err() error {
+	if err := b.Context.Err(); err != nil {
+		return err
+	}
+	if heapAllocs()-b.start > b.limit {
+		return errCompileMemory
+	}
+	return nil
+}
+
 // compile compiles the entry module of pkg and the modules it imports,
 // links them, and checks the exports the manifest needs (§5), without
 // running any of it. Imports must be relative ("./" or "../") and stay
 // inside the package.
 func compile(pkg *Package) (*moejs.Module, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), compileTimeout)
+	compiling.Lock()
+	defer compiling.Unlock()
+	tctx, cancel := context.WithTimeout(context.Background(), compileTimeout)
 	defer cancel()
+	ctx := &budget{Context: tctx, start: heapAllocs(), limit: CompileMemory}
 	mods := map[string]*moejs.Module{}
 	load := func(name string) (*moejs.Module, error) {
 		if m, ok := mods[name]; ok {
@@ -34,6 +82,9 @@ func compile(pkg *Package) (*moejs.Module, error) {
 		}
 		m, err := moejs.CompileWith(name, string(src), moejs.CompileOptions{Context: ctx})
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, err
 		}
 		mods[name] = m

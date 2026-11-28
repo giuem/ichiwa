@@ -116,7 +116,19 @@ func Check(path, appVersion string) (*Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := compile(pkg); err != nil {
+	if err := CheckPackage(pkg, appVersion); err != nil {
+		return nil, err
+	}
+	return pkg, nil
+}
+
+// CheckZip reads and compiles a plugin.zip without running it.
+func CheckZip(data []byte, appVersion string) (*Package, error) {
+	pkg, err := ReadZip(data, appVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckPackage(pkg, appVersion); err != nil {
 		return nil, err
 	}
 	return pkg, nil
@@ -372,6 +384,10 @@ func (p *Plugin) failure(t *thrown, netFailed bool) error {
 	}
 	return source.NewError(source.ErrPlugin, "", errors.New(t.Text))
 }
+
+// Close stops saving the plugin's host.storage, before its data goes
+// with an uninstall; the calls under way still finish.
+func (p *Plugin) Close() { p.storage.Detach() }
 
 // UseStorage replaces the plugin's host.storage, for the command line
 // tool, which keeps it in a file of the developer's choice.

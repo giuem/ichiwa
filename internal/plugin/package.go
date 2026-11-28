@@ -26,8 +26,15 @@ import (
 const (
 	MaxZipBytes      = 8 << 20
 	MaxUnpackedBytes = 32 << 20
-	maxFiles         = 2000
-	minIconSize      = 128
+	// MaxCodeBytes bounds the JavaScript of a package, all its .js and
+	// .mjs files: Hongguo has 250 KiB.
+	MaxCodeBytes = 4 << 20
+	maxFiles     = 2000
+	minIconSize  = 128
+	// The icon (§13): at most 1 MiB and 4096 a side, which decodes in
+	// 64 MiB.
+	maxIconBytes = 1 << 20
+	maxIconSize  = 4096
 )
 
 // Package is a plugin's files, read and checked but not run.
@@ -113,7 +120,13 @@ func (f *files) add(name string, r io.Reader) error {
 
 // ReadZip reads a plugin.zip (§4). appVersion is passed to ParseManifest.
 func ReadZip(data []byte, appVersion string) (*Package, error) {
-	if len(data) > MaxZipBytes {
+	return readZip(data, appVersion, MaxZipBytes)
+}
+
+// readZip reads a zip of at most maxZip bytes: the child that checks a
+// package reads it stored, larger than it was packed.
+func readZip(data []byte, appVersion string, maxZip int) (*Package, error) {
+	if len(data) > maxZip {
 		return nil, fmt.Errorf("插件包超过 %d MiB", MaxZipBytes>>20)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -248,6 +261,15 @@ func finish(m map[string][]byte, digest [sha256.Size]byte, appVersion string) (*
 	if _, ok := m[man.Main]; !ok {
 		return nil, fmt.Errorf("main 指向的 %s 不存在", man.Main)
 	}
+	code := 0
+	for name, data := range m {
+		if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") {
+			code += len(data)
+		}
+	}
+	if code > MaxCodeBytes {
+		return nil, fmt.Errorf("JavaScript 代码超过 %d MiB", MaxCodeBytes>>20)
+	}
 	pkg := &Package{Manifest: man, Files: m, Digest: digest}
 	if man.Icon != "" {
 		data, ok := m[man.Icon]
@@ -263,6 +285,9 @@ func finish(m map[string][]byte, digest [sha256.Size]byte, appVersion string) (*
 }
 
 func checkIcon(data []byte) error {
+	if len(data) > maxIconBytes {
+		return fmt.Errorf("图标不能超过 %d KiB", maxIconBytes>>10)
+	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("图标不是 PNG、JPEG 或 WebP：%w", err)
@@ -275,8 +300,8 @@ func checkIcon(data []byte) error {
 	if cfg.Width != cfg.Height {
 		return fmt.Errorf("图标必须是正方形，现在是 %d×%d", cfg.Width, cfg.Height)
 	}
-	if cfg.Width < minIconSize {
-		return fmt.Errorf("图标至少 %d×%d", minIconSize, minIconSize)
+	if cfg.Width < minIconSize || cfg.Width > maxIconSize {
+		return fmt.Errorf("图标的边长要在 %d 到 %d 之间", minIconSize, maxIconSize)
 	}
 	return nil
 }
@@ -288,34 +313,17 @@ func Pack(dir string, appVersion string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := compile(pkg); err != nil {
+	if err := CheckPackage(pkg, appVersion); err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(pkg.Files))
-	for n := range pkg.Files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, n := range names {
-		h := &zip.FileHeader{Name: n, Method: zip.Deflate}
-		h.SetMode(0o644)
-		w, err := zw.CreateHeader(h)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(pkg.Files[n]); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
+	data, err := zipFiles(pkg.Files, zip.Deflate)
+	if err != nil {
 		return nil, err
 	}
-	if buf.Len() > MaxZipBytes {
+	if len(data) > MaxZipBytes {
 		return nil, fmt.Errorf("打出的包超过 %d MiB", MaxZipBytes>>20)
 	}
-	return buf.Bytes(), nil
+	return data, nil
 }
 
 // ReadPath reads a plugin from a folder or a zip file.

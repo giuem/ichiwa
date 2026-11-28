@@ -182,6 +182,9 @@ func (app *App) Open(sourceID string, s Card, ep int) {
 	if sourceID == "" {
 		sourceID = app.SourceID()
 	}
+	if app.Plugins.Blocked[sourceID] {
+		app.Toast = app.SourceName(sourceID) + "已被移出插件列表，建议卸载"
+	}
 	if !app.Available(sourceID) {
 		app.Unavailable = &Unavailable{Source: sourceID, Name: app.SourceName(sourceID), Title: s.Title,
 			Installed: app.Sources.Get(sourceID) != nil}

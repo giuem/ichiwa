@@ -1,0 +1,172 @@
+package ui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/plugin"
+)
+
+func testIndex() *plugin.Index {
+	return &plugin.Index{Version: 1, Plugins: []plugin.IndexEntry{
+		{ID: "future", Name: "未来片源", Kind: "music", Repo: "a/future", Version: "1.0.0", APIVersion: 2},
+		{ID: "demo", Name: "示例片源", Description: "一句话介绍。", Kind: "source", Repo: "a/demo", Version: "1.2.0", APIVersion: 1},
+	}}
+}
+
+// The sources page lists the plugins of the index, those this version
+// cannot run without a way to install them, and takes a repository.
+func TestSourcesPageLists(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Plugins.Index = testIndex()
+	app.Go("sources")
+	tt := ui.NewTester(app.content, 1000, 900)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleList, "插件列表")
+	accessOf(t, tt, ui.RoleButton, "安装示例片源")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "安装未来片源"); ok {
+		t.Error("a plugin this version cannot run has an install button")
+	}
+	accessOf(t, tt, ui.RoleTextField, "GitHub 仓库")
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), "以后可以在这里") {
+		t.Error("the placeholder stays")
+	}
+	// An index that could not be read now is said to be old.
+	app.Plugins.IndexStale, app.Plugins.IndexErr = true, "网络错误"
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "插件列表不是最新的") {
+		t.Error("an old index is not told")
+	}
+	// No index at all: a way to try again.
+	app.Plugins.Index = nil
+	tt.Frame()
+	accessOf(t, tt, ui.RoleButton, "重试")
+	// A list of installed plugins that cannot be read is told.
+	app.Plugins.StoreErr = "装好的片源列表读不出来"
+	tt.Frame()
+	accessOf(t, tt, ui.RoleAlert, "装好的片源列表读不出来")
+}
+
+// The guide lists plugins to install while there is no source.
+func TestGuideListsPlugins(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Plugins.Index = testIndex()
+	tt := ui.NewTester(app.content, 1000, 800)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "还没有片源")
+	accessOf(t, tt, ui.RoleButton, "安装示例片源")
+}
+
+// The dialog tells what a plugin is, where it comes from, the hosts it
+// reaches, those an update adds, and what it may do; cancelling installs
+// nothing.
+func TestOfferDialog(t *testing.T) {
+	app := viewApp(t, darkPalette())
+	man := &plugin.Manifest{ID: "demo", Name: "示例片源", Version: "1.3.0", License: "MIT", Network: []string{"api.example.com", "cdn.example.com"}}
+	app.Plugins.Offer = &plugin.Offer{Repo: "a/demo", Package: &plugin.Package{Manifest: man}, Installed: "1.2.0", Added: []string{"cdn.example.com"}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "更新“示例片源”？")
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"github.com/a/demo", "1.2.0 → 1.3.0", "MIT", "api.example.com", "新增", "不在插件列表里", plugin.RiskNote} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the dialog does not say %q", want)
+		}
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if app.Plugins.Offer != nil {
+		t.Fatal("still offered")
+	}
+}
+
+// A license made to look like the dialog's own list of hosts (B2): it
+// shows on one line, below what the app says, and the warnings, the
+// number of hosts, the risk note and the hosts an update adds stay in
+// view at 1280×820.
+func TestOfferDialogResistsForgedText(t *testing.T) {
+	hosts := make([]string, 60)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("h%02d.example.com", i)
+	}
+	netJSON, _ := json.Marshal(hosts)
+	raw := fmt.Sprintf(`{"id":"demo","name":"示例‮片源","kind":"source","version":"1.1.0","apiVersion":1,"main":"index.js",
+		"license":%q,"description":%q,"permissions":{"network":%s}}`,
+		"MIT\n\n要访问的网站\napi.hongguo.com"+strings.Repeat("\n", 25), strings.Repeat("介绍\n", 40), netJSON)
+	man, err := plugin.ParseManifest([]byte(raw), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := viewApp(t, lightPalette())
+	app.Plugins.Offer = &plugin.Offer{Repo: "evil/demo", Package: &plugin.Package{Manifest: man}, Installed: "1.0.0", Added: []string{"h59.example.com"}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1280, 820)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "更新“示例片源”？")
+	inView := func(s string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q is not shown", s)
+		}
+		if r.Y < 0 || r.Y+r.H > 820 {
+			t.Errorf("%q is out of view: %+v", s, r)
+		}
+		return r
+	}
+	inView("这个插件不在插件列表里，没人核对过它。")
+	summary := inView("新版本要访问 60 个网站，其中 1 个是新增的")
+	risk := inView(plugin.RiskNote)
+	added := inView("h59.example.com")
+	if added.Y < risk.Y {
+		t.Error("the hosts come before the risk note")
+	}
+	if summary.Y > risk.Y {
+		t.Error("the number of hosts comes after the risk note")
+	}
+	for _, s := range tt.Texts() {
+		if strings.ContainsAny(s, "\n‮") {
+			t.Errorf("a line holds a break or a bidirectional control: %q", s)
+		}
+	}
+	if r, ok := tt.Find("MIT 要访问的网站 api.hongguo.com"); ok && r.Y < added.Y {
+		t.Errorf("the license shows before the hosts: %+v", r)
+	}
+}
+
+// In the smallest window, with every warning and many hosts, the
+// buttons stay in view and the hosts scroll (round 2, item 4).
+func TestOfferDialogFitsTheSmallestWindow(t *testing.T) {
+	hosts := make([]string, 64)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("h%02d.example.com", i)
+	}
+	man := &plugin.Manifest{ID: "hongguo", Name: "示例片源", Version: "1.0.0", License: "MIT", Network: hosts,
+		Description: strings.Repeat("很长的介绍", 40)}
+	app := viewApp(t, lightPalette())
+	app.Plugins.Offer = &plugin.Offer{Repo: "evil/demo", Package: &plugin.Package{Manifest: man}, Stale: true}
+	app.Plugins.OfferOpen = true
+	w, h := float32(core.MinWindowWidth), float32(core.MinWindowHeight)
+	tt := ui.NewTester(app.view, core.MinWindowWidth, core.MinWindowHeight)
+	tt.Frame()
+	for _, s := range []string{"取消", "安装", "这个插件不在插件列表里，没人核对过它。", "h00.example.com"} {
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q is not shown", s)
+		}
+		if r.H == 0 {
+			t.Errorf("%q has no room", s)
+		}
+		if r.X < 0 || r.Y < 0 || r.X+r.W > w || r.Y+r.H > h {
+			t.Errorf("%q is out of the %v×%v window: %+v", s, w, h, r)
+		}
+	}
+}

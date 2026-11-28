@@ -1,0 +1,158 @@
+# 插件仓库用的可复用 workflow（docs/plugin-design.md 第 13 节）：推送标签
+# v<version> 时，用和 `ichiwa-plugin check`、`ichiwa-plugin pack` 同一套规则
+# 检查插件、打包 plugin.zip，核对标签和 plugin.json 的 version，发布
+# Release，附上 plugin.zip 和 SHA256SUMS。插件仓库里放一个这样的文件
+# （.github/workflows/release.yml）：
+#
+#   name: Release
+#   on:
+#     push:
+#       tags: ["v*"]
+#   permissions:
+#     contents: write
+#   jobs:
+#     release:
+#       uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
+#
+# 插件要先构建（比如用 esbuild 打包 npm 依赖）时，用 node-version 和
+# build 两个输入。要固定一集的版本时，uses: 后面的 @ref 和输入 ichiwa-ref
+# 一起改成同一个标签或提交。
+#
+# 构建在只读权限的 job 里做，检出时不保留凭据；发布是另一个 job，只下载
+# 打好的包，用自己构建的 ichiwa-plugin 再检查一遍，不运行插件仓库里的任何
+# 命令。插件的构建脚本拿不到能写仓库的 token。两个 job 都不用 setup-go、
+# setup-node 的缓存：构建 job 写进缓存的东西不会被发布 job 读到。
+name: Plugin release
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: 插件所在的目录，相对仓库根目录
+        type: string
+        default: "."
+      build:
+        description: 打包前在插件目录里运行的命令，比如 npm ci && npm run build
+        type: string
+        default: ""
+      node-version:
+        description: 要用 Node.js 时填版本，比如 22
+        type: string
+        default: ""
+      ichiwa-ref:
+        description: 用 giuem/ichiwa 哪个分支或标签的 ichiwa-plugin 检查和打包
+        type: string
+        default: main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check the tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != tag ] || [[ "$TAG" != v* ]]; then
+            echo "::error::Run this workflow on a pushed tag v<version>, not $REF_TYPE $TAG"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: giuem/ichiwa
+          ref: ${{ inputs.ichiwa-ref }}
+          path: ichiwa
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ichiwa/go.mod
+          cache: false
+      - name: Build ichiwa-plugin
+        working-directory: ichiwa
+        run: go build -o "$RUNNER_TEMP/ichiwa-plugin" ./cmd/ichiwa-plugin
+      - if: ${{ inputs.node-version != '' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Build the plugin
+        if: ${{ inputs.build != '' }}
+        working-directory: plugin/${{ inputs.directory }}
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash -euo pipefail -c "$BUILD"
+      - name: Check and pack
+        shell: bash
+        working-directory: plugin/${{ inputs.directory }}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version plugin.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag $TAG is not v plus the version $version of plugin.json"
+            exit 1
+          fi
+          "$RUNNER_TEMP/ichiwa-plugin" check .
+          mkdir -p "$RUNNER_TEMP/out"
+          "$RUNNER_TEMP/ichiwa-plugin" pack -o "$RUNNER_TEMP/out/plugin.zip" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin
+          path: ${{ runner.temp }}/out/plugin.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 发布 Release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: giuem/ichiwa
+          ref: ${{ inputs.ichiwa-ref }}
+          path: ichiwa
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ichiwa/go.mod
+          cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin
+          path: out
+      # The package is checked again here, with a tool the build job
+      # could not touch.
+      - name: Check the package
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd ichiwa && go build -o "$RUNNER_TEMP/ichiwa-plugin" ./cmd/ichiwa-plugin)
+          "$RUNNER_TEMP/ichiwa-plugin" check out/plugin.zip
+          version=$(unzip -p out/plugin.zip plugin.json | jq -r .version)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag $TAG is not v plus the version $version of plugin.json"
+            exit 1
+          fi
+          (cd out && sha256sum plugin.zip > SHA256SUMS && cat SHA256SUMS)
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/plugin.zip out/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" out/plugin.zip out/SHA256SUMS \
+              --title "$TAG" --generate-notes --verify-tag
+          fi
