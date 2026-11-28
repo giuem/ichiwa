@@ -36,13 +36,13 @@ func TestSourcePolicies(t *testing.T) {
 	if c, h := r.ImageRoute("https://p3-hongguo.example/cover.jpg"); c == nil || c.Transport == p.ImageClient().Transport || h != nil {
 		t.Fatal("an image of no plugin went through a plugin")
 	}
-	if pol := r.mediaPolicy("example"); !pol.Sandboxed || !pol.Hosts.Allows("test-videos.co.uk") {
+	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Hosts.Allows("test-videos.co.uk") {
 		t.Fatalf("plugin policy = %+v", pol)
 	}
-	if pol := r.mediaPolicy("hongguo"); !pol.Sandboxed || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Hosts) != 0 {
 		t.Fatalf("a source of no hosts reaches %+v", pol)
 	}
-	if pol := r.mediaPolicy("gone"); !pol.Sandboxed || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Hosts) != 0 {
 		t.Fatalf("unknown source policy = %+v", pol)
 	}
 }
@@ -159,7 +159,7 @@ func TestDevPluginStandsInForInstalled(t *testing.T) {
 	if s := app.loadDevSettings(); s.Dir != dir || app.Lib.Source != "hongguo" {
 		t.Fatalf("saved %+v, shown %q", s, app.Lib.Source)
 	}
-	if pol := app.Sources.mediaPolicy("hongguo"); !pol.Sandboxed {
+	if pol := app.Sources.mediaPolicy("hongguo"); pol.Trusted {
 		t.Fatal("the plugin's media are not sandboxed")
 	}
 

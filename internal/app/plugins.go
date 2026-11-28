@@ -114,7 +114,7 @@ func (r *registry) mediaPolicy(id string) media.Policy {
 	if s := r.Get(id); s != nil {
 		return media.PolicyFor(s.Info())
 	}
-	return media.Policy{Sandboxed: true}
+	return media.Policy{}
 }
 
 // imageRoute picks how to download an image: through the plugin whose

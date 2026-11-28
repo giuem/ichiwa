@@ -76,28 +76,29 @@ type Item struct {
 
 // Policy is what the media of one source may reach.
 type Policy struct {
-	// Sandboxed sends every request through the network guard and only
-	// to Hosts. The zero Policy, which the manager keeps until SetPolicy,
-	// trusts every host: for the tests.
-	Sandboxed bool
-	Hosts     netguard.Hosts
+	// Hosts are the hosts the media may come from, every request going
+	// through the network guard; the zero Policy reaches nothing.
+	Hosts netguard.Hosts
+	// Trusted lets the media come from any host, directly: for the tests
+	// that serve them from this machine.
+	Trusted bool
 }
 
 // PolicyFor is the policy of a source: the hosts its plugin declared.
 func PolicyFor(info source.Info) Policy {
-	return Policy{Sandboxed: true, Hosts: netguard.Hosts(info.Network)}
+	return Policy{Hosts: netguard.Hosts(info.Network)}
 }
 
 func (p Policy) allows(u *url.URL) bool {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
-	return !p.Sandboxed || p.Hosts.AllowsURL(u)
+	return p.Trusted || p.Hosts.AllowsURL(u)
 }
 
 // SetPolicy tells the manager what each source's media may reach. A source
-// the function does not know should get a sandboxed Policy without hosts.
-// Until it is set every source is trusted.
+// the function does not know should get the zero Policy. Until it is set
+// every source reaches nothing.
 func (m *Manager) SetPolicy(f func(sourceID string) Policy) { m.policy = f }
 
 // SetGuard replaces the network guard, for tests.
@@ -114,9 +115,9 @@ func (m *Manager) policyOf(sourceID string) Policy {
 }
 
 // client returns the client for a policy: through the guard and with
-// every redirect checked when sandboxed.
+// every redirect checked unless trusted.
 func (m *Manager) client(p Policy) *http.Client {
-	if !p.Sandboxed {
+	if p.Trusted {
 		return m.http
 	}
 	return &http.Client{
