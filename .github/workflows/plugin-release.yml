@@ -20,7 +20,8 @@
 #
 # 构建在只读权限的 job 里做，检出时不保留凭据；发布是另一个 job，只下载
 # 打好的包，用自己构建的 ichiwa-plugin 再检查一遍，不运行插件仓库里的任何
-# 命令。插件的构建脚本拿不到能写仓库的 token。
+# 命令。插件的构建脚本拿不到能写仓库的 token。两个 job 都不用 setup-go、
+# setup-node 的缓存：构建 job 写进缓存的东西不会被发布 job 读到。
 name: Plugin release
 
 on:
@@ -71,7 +72,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: ichiwa/go.mod
-          cache-dependency-path: ichiwa/go.sum
+          cache: false
       - name: Build ichiwa-plugin
         working-directory: ichiwa
         run: go build -o "$RUNNER_TEMP/ichiwa-plugin" ./cmd/ichiwa-plugin
@@ -79,6 +80,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
       - name: Build the plugin
         if: ${{ inputs.build != '' }}
         working-directory: plugin/${{ inputs.directory }}
@@ -121,7 +123,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: ichiwa/go.mod
-          cache-dependency-path: ichiwa/go.sum
+          cache: false
       - uses: actions/download-artifact@v8
         with:
           name: plugin

@@ -37,6 +37,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # This job runs plugins' code to check it: nothing it could
+          # write to a cache reaches the jobs that can write.
+          cache: false
       - name: Build the index
         shell: bash # pipefail: a failure of the generator fails the step, not tee's success
         env:
