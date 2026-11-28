@@ -218,3 +218,47 @@ func TestSaveFeedsOfSourcesLeft(t *testing.T) {
 		t.Errorf("a's page wasn't saved: %+v", c)
 	}
 }
+
+// Covers whose call, canceled as the user switched away, comes back only
+// after the source shows again are asked for again then.
+func TestCoversCompleteAfterQuickSwitchBack(t *testing.T) {
+	var block atomic.Bool
+	block.Store(true)
+	entered := make(chan string, 8)
+	release := make(chan struct{})
+	a := &sourcetest.Source{
+		InfoData: source.Info{ID: "a", Capabilities: []source.Capability{source.CapRefresh}},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "a1", Title: "a1"}}, nil
+		},
+		OnCollection: func(context.Context, source.CollectionRequest) (*source.CollectionPage, error) {
+			return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "m", Title: "m"}}}, nil
+		},
+		OnRefresh: func(ctx context.Context, ids []string) ([]source.Card, error) {
+			entered <- "refresh"
+			if block.Load() {
+				<-ctx.Done()
+				<-release // comes back late, after the switch back
+				return nil, ctx.Err()
+			}
+			return []source.Card{{Kind: source.CardMedia, ID: "m", Image: "cover", Badges: []string{"全10集"}}}, nil
+		},
+	}
+	b := navSource("b", "b1")
+	app, run := cancelApp(t, a)
+	app.Sources.Add(b)
+	app.UseSource(a)
+	run(5 * time.Second)
+	app.Ensure(app.Col("a1"))
+	run(5 * time.Second)
+	waitCall(t, entered, "refresh")
+	app.SwitchSource(b)
+	block.Store(false)
+	app.SwitchSource(a)
+	close(release)
+	for run(300 * time.Millisecond) {
+	}
+	if it := app.Col("a1").Results.Items; len(it) != 1 || it[0].Image != "cover" {
+		t.Errorf("items = %+v", it)
+	}
+}

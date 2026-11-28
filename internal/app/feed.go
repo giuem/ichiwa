@@ -346,6 +346,9 @@ func (app *App) fill(ctx context.Context, f *Feed, fresh []Card) {
 		}
 		if ctx.Err() != nil {
 			f.unfilled = append(f.unfilled, ids...)
+			if app.Src == f.Src {
+				app.refill(f) // the source shows again already
+			}
 			return
 		}
 		if len(filled) == 0 {
