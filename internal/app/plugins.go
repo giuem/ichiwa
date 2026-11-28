@@ -247,10 +247,11 @@ func (app *App) LoadDev(dir string) error {
 	app.UnloadDev()
 	ctx, cancel := context.WithCancel(context.Background())
 	app.Dev.Dir, app.Dev.stop = dir, cancel
+	from := plugin.MarkFolder(dir) // before it reads: no change goes unseen
 	p, err := plugin.Open(dir, app.pluginOptions())
 	if err != nil {
 		app.Dev.Err = err.Error()
-		plugin.WatchFolder(ctx, dir, 0, func() {
+		plugin.WatchFolder(ctx, dir, from, 0, func() {
 			app.dispatch(func() {
 				if ctx.Err() != nil || app.Dev.Plugin != nil {
 					return
@@ -263,7 +264,7 @@ func (app *App) LoadDev(dir string) error {
 	}
 	app.Dev.Plugin, app.Dev.Err = p, ""
 	app.Sources.setDev(p)
-	go p.WatchDir(ctx, dir, 0, func(err error) {
+	p.WatchDir(ctx, dir, from, 0, func(err error) {
 		app.dispatch(func() {
 			if app.Dev.Plugin != p {
 				return
@@ -298,9 +299,11 @@ func (app *App) RetryDev() {
 }
 
 // useOnPage shows s afresh, staying on the app's page shown, as the
-// sources page the developer mode works from.
+// sources page the developer mode works from. The source shown before
+// keeps where the user left it.
 func (app *App) useOnPage(s source.Source) {
 	page := app.Page
+	app.stash()
 	app.UseSource(s)
 	if appPage(page) {
 		app.Page, app.Lib.Page = page, page
@@ -376,7 +379,15 @@ func (app *App) UnloadDev() {
 		if back == nil || !app.SourceOn(back.Info().ID) {
 			back = app.firstOn()
 		}
-		app.useOnPage(back)
+		// Another source shows where the user left it.
+		page := app.Page
+		app.SwitchSource(back)
+		if appPage(page) {
+			for len(app.Stack) > 0 {
+				app.CloseCollection()
+			}
+			app.Page, app.Lib.Page = page, page
+		}
 	}
 	delete(app.kept, p.Info().ID)
 }
@@ -386,6 +397,7 @@ func (app *App) UnloadDev() {
 // the player open.
 func (app *App) refreshSource() {
 	app.leaveSource()
+	app.eachFeed((*Feed).reset) // what comes back for the pages dropped is dropped
 	app.cols = map[string]*Collection{}
 	app.Search = &searchState{}
 	app.Stack = nil

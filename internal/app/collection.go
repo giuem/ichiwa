@@ -142,6 +142,7 @@ func (app *App) Ensure(cs *Collection) {
 		r.onPage = cs.applyPage
 		r.More = !r.Loaded
 	}
+	r.hurry()
 	if !r.Loaded && !r.Loading && r.Err == "" {
 		app.LoadMore(r) // also a load canceled as the page was left
 	}

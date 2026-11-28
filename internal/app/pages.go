@@ -32,6 +32,10 @@ type searchState struct {
 	Hot     []Section
 	HotErr  string
 	hotBusy bool
+	// hotGen counts the loads of the search home, and hotAhead cancels
+	// the one under way when it was made ahead of need.
+	hotGen   int
+	hotAhead context.CancelFunc
 	// hotFeeds are the sections of the search home that name their
 	// collection, by its ID.
 	HotFeeds map[string]*Feed
@@ -126,19 +130,31 @@ func (app *App) loadHot(show bool) {
 		return
 	}
 	s := app.Search
+	if show && s.hotBusy && s.hotAhead != nil {
+		// Warming: asked again as the user's, not to wait behind others.
+		s.hotAhead()
+		s.hotBusy, s.hotAhead = false, nil
+	}
 	if s.Hot != nil || s.hotBusy || s.HotErr != "" {
 		return
 	}
 	s.hotBusy = true
-	src := app.Src
-	ctx := app.srcContext()
+	s.hotGen++
+	src, gen := app.Src, s.hotGen
+	ctx, cancel := context.WithCancel(app.srcContext())
+	s.hotAhead = nil
 	if !show {
 		ctx = source.Background(ctx) // warm asks ahead of need
+		s.hotAhead = cancel
 	}
 	async(app, func() (*source.CollectionPage, error) {
 		return src.SearchHome(ctx)
 	}, func(p *source.CollectionPage, err error) {
-		s.hotBusy = false // s is kept with its source when it is left
+		defer cancel()
+		if s.hotGen != gen {
+			return // asked again
+		}
+		s.hotBusy, s.hotAhead = false, nil // s is kept with its source when it is left
 		if ctx.Err() != nil {
 			return // canceled as the source was left: loads again when shown
 		}

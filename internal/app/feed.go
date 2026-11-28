@@ -60,6 +60,11 @@ type Feed struct {
 	UI     any
 	gen    int // bumped by reset, so results of earlier loads are dropped
 	stalls int // pages in a row that brought nothing new
+	// loads counts the loads started, so that the result of one asked
+	// again is dropped; ahead cancels the load under way when it was
+	// made ahead of need (source.Background).
+	loads int
+	ahead func()
 	// retryAt is when a source that limited the rate lets the feed ask
 	// again (protocol §10); the error stays until then.
 	RetryAt time.Time
@@ -173,9 +178,14 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 		return false
 	}
 	f.Loading, f.Err = true, ""
-	src, fetch, cursor, gen := f.Src, f.fetch, f.cursor, f.gen
+	f.loads++
+	src, fetch, cursor, gen, n := f.Src, f.fetch, f.cursor, f.gen, f.loads
 	wait := time.Duration(f.stalls) * stallWait
 	ctx, done := f.context(ctx)
+	f.ahead = nil
+	if source.IsBackground(ctx) {
+		f.ahead = done
+	}
 	async(app, func() (feedPage, error) {
 		select {
 		case <-time.After(wait):
@@ -188,10 +198,10 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 		if then != nil {
 			defer then()
 		}
-		if f.gen != gen {
+		if f.gen != gen || f.loads != n {
 			return
 		}
-		f.Loading = false
+		f.Loading, f.ahead = false, nil
 		if ctx.Err() != nil {
 			return // canceled by the app: not an error, and dropped
 		}
@@ -224,6 +234,16 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 		app.warm()
 	})
 	return true
+}
+
+// hurry cancels the load of f under way when it was made ahead of need,
+// as the page warms, so that it is asked for again as the user's: a
+// source may keep a call made ahead of need waiting behind others.
+func (f *Feed) hurry() {
+	if f.ahead != nil {
+		f.ahead()
+		f.ahead, f.Loading = nil, false
+	}
 }
 
 // retryWait is how many Seconds the feed still waits to ask again.
@@ -326,6 +346,9 @@ func (app *App) fill(ctx context.Context, f *Feed, fresh []Card) {
 		}
 		if ctx.Err() != nil {
 			f.unfilled = append(f.unfilled, ids...)
+			if app.Src == f.Src {
+				app.refill(f) // the source shows again already
+			}
 			return
 		}
 		if len(filled) == 0 {
@@ -582,20 +605,29 @@ func (app *App) warm() {
 	app.warmNext(source.Background(app.srcContext()), feeds)
 }
 
-// warmNext warms feeds one after the other, then the search home.
+// warmNext warms feeds one after the other, then the search home. A
+// source that limits the rate stops it: what is left loads when shown.
 func (app *App) warmNext(ctx context.Context, feeds []*Feed) {
 	for ; len(feeds) > 0; feeds = feeds[1:] {
 		if ctx.Err() != nil {
 			return // the source was left
 		}
 		f, gen := feeds[0], feeds[0].gen
+		if f.Loaded {
+			continue // the user asked for it meanwhile
+		}
 		rest := feeds[1:]
+		var n int // the warm's load, not one the user asked for again
 		if app.load(ctx, f, func() {
-			if f.gen == gen && f.Err != "" {
+			if f.gen == gen && f.loads == n && f.Err != "" {
 				f.Err, f.Loaded, f.More = "", false, true
+			}
+			if f.RetryWait() > 0 {
+				return
 			}
 			app.warmNext(ctx, rest)
 		}) {
+			n = f.loads
 			return
 		}
 	}
