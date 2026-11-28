@@ -108,19 +108,27 @@ func TestWarmIsLimited(t *testing.T) {
 
 // A page opened while it warms asks again as the user's, rather than wait
 // for the call made ahead of need, which a source may keep queued; so
-// does the search home.
+// does the search home. The warm call canceled, coming back before the
+// user's, changes nothing: the page and the search home stay loading,
+// and opening them again asks nothing more.
 func TestOpeningWarmingPageAsksAsUser(t *testing.T) {
 	entered := make(chan string, 8)
+	pageGate, homeGate := make(chan struct{}), make(chan struct{}) // hold the user's calls
+	var pages, homes atomic.Int32
 	src := &sourcetest.Source{
 		InfoData: source.Info{ID: "a", Capabilities: []source.Capability{source.CapSearch, source.CapSearchHome}},
 		OnNavigation: func(context.Context) ([]source.NavItem, error) {
 			return []source.NavItem{{ID: "n1", Title: "n1"}, {ID: "n2", Title: "n2"}}, nil
 		},
 		OnCollection: func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
-			if r.ID != "n1" && source.IsBackground(ctx) {
-				entered <- r.ID
-				<-ctx.Done() // queued behind the user's calls
-				return nil, ctx.Err()
+			if r.ID != "n1" {
+				if source.IsBackground(ctx) {
+					entered <- r.ID
+					<-ctx.Done() // queued behind the user's calls
+					return nil, ctx.Err()
+				}
+				pages.Add(1)
+				<-pageGate
 			}
 			return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: r.ID, Title: r.ID}}}, nil
 		},
@@ -130,6 +138,8 @@ func TestOpeningWarmingPageAsksAsUser(t *testing.T) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
+			homes.Add(1)
+			<-homeGate
 			return &source.CollectionPage{Sections: []source.Section{{Title: "热搜"}}}, nil
 		},
 	}
@@ -144,24 +154,89 @@ func TestOpeningWarmingPageAsksAsUser(t *testing.T) {
 	app.Go("n2")
 	cs := app.Col("n2")
 	app.Ensure(cs)
+	// The warm call of n2, canceled, comes back and goes on to warm the
+	// search home.
+	for i := 0; len(entered) == 0 && i < 500; i++ {
+		run(10 * time.Millisecond)
+	}
+	waitCall(t, entered, "home")
+	if !cs.Results.Loading {
+		t.Fatal("the warm call canceled ended the user's load")
+	}
+	app.Ensure(cs)
+	if n := pages.Load(); n != 1 {
+		t.Fatalf("the user asked for the page %d times", n)
+	}
+	close(pageGate)
 	for len(cs.Results.Items) == 0 && run(time.Second) {
 	}
 	if len(cs.Results.Items) != 1 || cs.Results.Loading {
-		t.Fatalf("opened while warming, the page has %d items, loading %v", len(cs.Results.Items), cs.Results.Loading)
+		t.Errorf("opened while warming, the page has %d items, loading %v", len(cs.Results.Items), cs.Results.Loading)
 	}
-	waitCall(t, entered, "home")
+
 	app.Go(PageSearch)
 	app.ShowSearch()
+	for run(300 * time.Millisecond) {
+	}
+	if !app.Search.hotBusy {
+		t.Fatal("the warm call canceled ended the user's load of the search home")
+	}
+	app.ShowSearch()
+	if n := homes.Load(); n != 1 {
+		t.Fatalf("the user asked for the search home %d times", n)
+	}
+	close(homeGate)
 	for app.Search.Hot == nil && run(time.Second) {
 	}
 	if app.Search.Hot == nil || app.Search.hotBusy {
-		t.Fatalf("opened while warming, the search home: hot %v, busy %v", app.Search.Hot, app.Search.hotBusy)
+		t.Errorf("opened while warming, the search home: hot %v, busy %v", app.Search.Hot, app.Search.hotBusy)
 	}
-	// What the warm call brings back, canceled, changes nothing.
+}
+
+// The error of the user's load of a page opened while it warms stays when
+// the warm call canceled comes back after it.
+func TestWarmCallBackLateKeepsUsersError(t *testing.T) {
+	entered := make(chan string, 8)
+	late := make(chan struct{}) // holds the warm call canceled
+	src := &sourcetest.Source{
+		InfoData: source.Info{ID: "a"},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "n1", Title: "n1"}, {ID: "n2", Title: "n2"}}, nil
+		},
+		OnCollection: func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+			switch {
+			case r.ID == "n1":
+				return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "x", Title: "x"}}}, nil
+			case source.IsBackground(ctx):
+				entered <- r.ID
+				<-ctx.Done()
+				<-late
+				return nil, ctx.Err()
+			}
+			return nil, source.NewError(source.ErrNetwork, "网络不好", nil)
+		},
+	}
+	app, run := cancelApp(t, src)
+	app.warmed = false
+	app.UseSource(src)
+	run(5 * time.Second)
+	app.Ensure(app.Col(app.Page))
+	run(5 * time.Second)
+	waitCall(t, entered, "n2")
+
+	app.Go("n2")
+	cs := app.Col("n2")
+	app.Ensure(cs)
+	for cs.Results.Err == "" && run(time.Second) {
+	}
+	if cs.Results.Err == "" {
+		t.Fatal("the user's load never failed")
+	}
+	close(late)
 	for run(300 * time.Millisecond) {
 	}
-	if len(cs.Results.Items) != 1 || cs.Results.Loading || app.Search.Hot == nil || app.Search.hotBusy {
-		t.Errorf("after the warm calls came back: items %d, loading %v, hot %v", len(cs.Results.Items), cs.Results.Loading, app.Search.Hot)
+	if cs.Results.Err == "" || !cs.Results.Loaded {
+		t.Errorf("after the warm call came back: err %q, loaded %v", cs.Results.Err, cs.Results.Loaded)
 	}
 }
 
