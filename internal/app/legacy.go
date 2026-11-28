@@ -35,21 +35,24 @@ func (app *App) LegacyMissing() bool {
 
 // InstallLegacy shows the install of the plugin the records of the
 // versions before plugins are of, for the user to agree to.
-func (app *App) InstallLegacy() {
+func (app *App) InstallLegacy() { app.installLegacy(false) }
+
+func (app *App) installLegacy(quiet bool) {
 	repo := plugin.ReservedIDs[library.LegacySource]
 	if app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
 		app.Plugins.Repo = repo
 	}
-	app.PrepareInstall(repo)
+	app.prepareInstall(repo, quiet)
 }
 
-// askLegacy asks, at the first launch after the update, to install the
-// plugin of the records of the versions before plugins.
+// askLegacy asks, at a launch after the update, to install the plugin of
+// the records of the versions before plugins, until the dialog showed
+// once. The guide tells when it can't.
 func (app *App) askLegacy() {
 	if app.Lib.LegacyAsked || !app.LegacyMissing() {
 		return
 	}
-	app.InstallLegacy()
+	app.installLegacy(true)
 }
 
 // InstallRepo is the repository the plugin id installs from: the one

@@ -243,7 +243,11 @@ type indexRead struct {
 // PrepareInstall downloads and checks the plugin of repo, and asks the
 // user to agree to install it. A plugin installed already shows where it
 // is listed.
-func (app *App) PrepareInstall(repo string) {
+func (app *App) PrepareInstall(repo string) { app.prepareInstall(repo, false) }
+
+// prepareInstall is PrepareInstall; quiet tells nothing of how it goes
+// but the dialog, as when the app asks by itself.
+func (app *App) prepareInstall(repo string, quiet bool) {
 	st := &app.Plugins
 	repo = strings.TrimSpace(repo)
 	repo = strings.TrimSuffix(strings.TrimPrefix(repo, "https://github.com/"), "/")
@@ -275,7 +279,9 @@ func (app *App) PrepareInstall(repo string) {
 		return
 	}
 	st.Preparing = repo
-	app.Toast = "正在检查 " + repo + "…"
+	if !quiet {
+		app.Toast = "正在检查 " + repo + "…"
+	}
 	async(app, func() (*plugin.Offer, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -289,7 +295,9 @@ func (app *App) PrepareInstall(repo string) {
 		st.Preparing = ""
 		if err != nil {
 			st.PrepareErr = installErrText(err)
-			app.Toast = "没装上：" + st.PrepareErr
+			if !quiet {
+				app.Toast = "没装上：" + st.PrepareErr
+			}
 			return
 		}
 		if st.Offer != nil || st.Installing {

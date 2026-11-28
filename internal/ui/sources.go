@@ -118,35 +118,34 @@ func (app *App) guidePage(c *ui.Context) {
 	}
 	app.tell(c, title)
 	ui.Box(c).Height(max(c.TitleBar().Height, 28) + 10).DragWindow()
-	ui.Scroll(c.Key("guide")).Grow(1).Children(func() {
-		ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
-			ui.Box(c).Size(64, 64).Radius(999).Background(p.surface).Center().Margin(0, 0, 6).Children(func() {
-				ui.Icon(c, iconFilm).Size(26, 26).TextColor(p.muted)
-			})
-			ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
-			ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
-			ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {
-				if legacy {
-					busy := st.Preparing != "" || st.Installing
-					app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(busy).OnClick(app.InstallLegacy)
-					app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
-				} else {
-					app.primary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
-				}
-			})
-			if legacy && st.PrepareErr != "" {
-				ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert).TextAlign(ui.Center).MaxWidth(420)
-			}
-			if none {
-				ui.Column(c).Gap(10).Margin(24, 0, 0).Width(520).MaxWidth(520).Children(func() {
-					ui.Text(c, ternary(legacy, "或者从插件列表安装别的片源", "从插件列表安装")).FontSize(13).FontWeight(600).TextColor(p.text)
-					app.indexList(c, 5)
-					if !legacy && st.PrepareErr != "" {
-						ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
-					}
-				})
+	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
+		ui.Box(c).Size(64, 64).Radius(999).Background(p.surface).Center().Margin(0, 0, 6).Children(func() {
+			ui.Icon(c, iconFilm).Size(26, 26).TextColor(p.muted)
+		})
+		ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
+		ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
+		ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {
+			if legacy {
+				busy := st.Preparing != "" || st.Installing
+				app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(busy).OnClick(app.InstallLegacy)
+				app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+			} else {
+				app.primary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 			}
 		})
+		// Without the index, the list below tells so, and how to try again.
+		if legacy && st.PrepareErr != "" && st.Index != nil {
+			ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert).TextAlign(ui.Center).MaxWidth(420)
+		}
+		if none {
+			ui.Column(c).Gap(10).Margin(24, 0, 0).Width(520).MaxWidth(520).Children(func() {
+				ui.Text(c, "从插件列表安装").FontSize(13).FontWeight(600).TextColor(p.text)
+				app.indexList(c, 5)
+				if !legacy && st.PrepareErr != "" {
+					ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+				}
+			})
+		}
 	})
 }
 

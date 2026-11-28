@@ -33,6 +33,27 @@ func (app *App) tour() {
 			fmt.Fprintln(os.Stderr, "shot", name)
 		}
 		goTo := func(page string) { app.win.Update(func() { app.Go(page) }) }
+		// Without a source the app shows the guide, and to a user of the
+		// versions with Hongguo built in, the install of its plugin.
+		var none bool
+		mygo.RunOnMain(func() { none = app.Src == nil })
+		if none {
+			shot("01-guide", 8*time.Second)
+			app.win.Update(func() { app.Plugins.OfferOpen = false; app.CancelOffer() })
+			shot("02-guide-no-dialog", 2*time.Second)
+			goTo(core.PageHistory)
+			shot("03-history", 2*time.Second)
+			app.win.Update(func() {
+				if recs := app.Lib.Recent(); len(recs) > 0 {
+					app.Open(recs[0].Source, recs[0].Card, -1)
+				}
+			})
+			shot("04-record", 2*time.Second)
+			app.win.Update(func() { app.Unavailable = nil; app.Go(core.PageSources) })
+			shot("05-sources", 3*time.Second)
+			mygo.RunOnMain(func() { mygo.App.Quit() })
+			return
+		}
 		// What the tour changes of the settings goes back as it was.
 		var danmaku bool
 		var off map[string]bool
