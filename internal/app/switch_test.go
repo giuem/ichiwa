@@ -140,6 +140,24 @@ func TestSourceOffKeepsNextPlace(t *testing.T) {
 	}
 }
 
+// Turning the shown source off on the sources page stays on that page,
+// even when the next source had a collection open.
+func TestSourceOffStaysOnSourcesPage(t *testing.T) {
+	a, b := navSource("a", "a1"), navSource("b", "b1")
+	app, run := cancelApp(t, a)
+	app.Sources.Add(b)
+	app.UseSource(b)
+	run(5 * time.Second)
+	app.OpenCollection(Card{Kind: source.CardCollection, ID: "p", Title: "人"})
+	app.SwitchSource(a)
+	run(5 * time.Second)
+	app.Go(PageSources)
+	app.SetSourceOn("a", false)
+	if app.Src != b || app.Page != PageSources || len(app.Stack) != 0 {
+		t.Fatalf("shown %v on %q with %d collections open", app.Src, app.Page, len(app.Stack))
+	}
+}
+
 // Covers still coming when the user switches away come when the source
 // shows again.
 func TestCoversCompleteAfterSwitch(t *testing.T) {

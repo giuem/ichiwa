@@ -67,7 +67,12 @@ func (app *App) SetSourceOn(id string, on bool) {
 	case !on && app.Src != nil && app.Src.Info().ID == id:
 		app.SwitchSource(app.firstOn())
 		delete(app.kept, id)
-		app.Page, app.Lib.Page = PageSources, PageSources // the page that turned it off stays
+		// The page that turned it off stays, over no collection the next
+		// source had open.
+		for len(app.Stack) > 0 {
+			app.CloseCollection()
+		}
+		app.Page, app.Lib.Page = PageSources, PageSources
 	case on && app.Src == nil:
 		page := app.Page
 		app.UseSource(app.Sources.Get(id))
