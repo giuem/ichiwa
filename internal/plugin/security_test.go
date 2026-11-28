@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -497,5 +499,78 @@ func TestCompileMemoryIsBounded(t *testing.T) {
 	}
 	if took := heapAllocs() - start; took > 2*CompileMemory {
 		t.Errorf("the compile took %d MiB", took>>20)
+	}
+}
+
+// chainZip is a small zip of a plugin whose entry is one long chain of
+// an operator, as the review found: 1**1**…**1 of 800,000 terms
+// overflowed the stack of the compiler, and a||a||… took a gigabyte.
+func chainZip(t *testing.T, first, op string, n int) []byte {
+	t.Helper()
+	src := "export const x = " + first + strings.Repeat(op+first, n) + ";\n" + stubJS
+	return makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: src})
+}
+
+// TestCheckSurvivesHostileCode checks those packages in a child process:
+// the check fails, and this process lives on.
+func TestCheckSurvivesHostileCode(t *testing.T) {
+	for _, c := range []struct {
+		name, first, op string
+		n               int
+	}{
+		{"power", "1", "**", 800_000},
+		{"or", "a", "||", 1_200_000},
+		{"nullish", "a", "??", 1_200_000},
+	} {
+		zip := chainZip(t, c.first, c.op, c.n)
+		if len(zip) > 64<<10 {
+			t.Fatalf("%s: the zip has %d bytes", c.name, len(zip))
+		}
+		start := time.Now()
+		_, err := CheckZip(zip, "")
+		if err == nil {
+			t.Errorf("%s: checked", c.name)
+			continue
+		}
+		t.Logf("%s (%d bytes of zip): %v in %v", c.name, len(zip), err, time.Since(start))
+	}
+	// A real package still passes.
+	if _, err := CheckZip(makeZip(t, goodEntries()...), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Code over MaxCodeBytes is refused before anything compiles.
+func TestCodeLimit(t *testing.T) {
+	big := makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: stubJS},
+		zipEntry{name: "lib.js", body: "//" + strings.Repeat("x", MaxCodeBytes)})
+	if _, err := ReadZip(big, ""); err == nil || !strings.Contains(err.Error(), "JavaScript") {
+		t.Fatalf("over the limit: %v", err)
+	}
+}
+
+// The child's watchdog goes off once the process maps more than its
+// limit, stacks included.
+func TestWatchMemory(t *testing.T) {
+	over := make(chan struct{})
+	go watchMemory(1<<20, func() { close(over) })
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watchdog did not go off")
+	}
+}
+
+// A plugin closed for an uninstall writes its storage no more, though
+// calls under way still set it.
+func TestClosedPluginDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	p := open(t, "example", Options{DataDir: dir})
+	p.Close()
+	if err := p.storage.Set("k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "example", "storage.json")); err == nil {
+		t.Fatal("written after Close")
 	}
 }

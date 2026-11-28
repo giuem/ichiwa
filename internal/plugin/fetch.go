@@ -13,8 +13,8 @@ import (
 )
 
 // IndexURL is the plugin index on the website, which the app reads
-// (§13). ICHIWA_PLUGIN_INDEX replaces it in development: a URL, or the
-// path of a file.
+// (§13). In a development build ICHIWA_PLUGIN_INDEX replaces it (see
+// DevIndex): a URL, or the path of a file.
 const IndexURL = "https://ichiwa.giuem.com/plugins.json"
 
 // githubURL is where releases are downloaded from.
@@ -26,11 +26,20 @@ const githubURL = "https://github.com"
 type Fetcher struct {
 	// Client makes the requests; nil is a client with a timeout.
 	Client *http.Client
-	// Index is the index's URL or file path; "" is IndexURL, or
-	// ICHIWA_PLUGIN_INDEX when set.
+	// Index is the index's URL or file path; "" is IndexURL.
 	Index string
 	// GitHub replaces https://github.com, for tests.
 	GitHub string
+}
+
+// DevIndex is where a development build of version appVersion reads the
+// index from instead of IndexURL: ICHIWA_PLUGIN_INDEX, "" when unset or
+// in a release.
+func DevIndex(appVersion string) string {
+	if appVerPattern.MatchString(appVersion) {
+		return ""
+	}
+	return os.Getenv("ICHIWA_PLUGIN_INDEX")
 }
 
 // fetchTimeout bounds one download.
@@ -47,9 +56,6 @@ func (f *Fetcher) github() string {
 func (f *Fetcher) IndexLocation() string {
 	if f != nil && f.Index != "" {
 		return f.Index
-	}
-	if env := os.Getenv("ICHIWA_PLUGIN_INDEX"); env != "" {
-		return env
 	}
 	return IndexURL
 }
@@ -127,11 +133,23 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("下载失败（HTTP %d）", e.Code)
 }
 
+// NetworkError is a download that did not get through; what the user
+// reads of it is short, the cause goes to the log.
+type NetworkError struct{ Err error }
+
+func (e *NetworkError) Error() string {
+	if errors.Is(e.Err, context.DeadlineExceeded) {
+		return "连接超时，稍后再试"
+	}
+	return "网络连接失败，稍后再试"
+}
+func (e *NetworkError) Unwrap() error { return e.Err }
+
 func errNetwork(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	return fmt.Errorf("网络错误：%w", err)
+	return &NetworkError{Err: err}
 }
 
 // FetchIndex reads the index.

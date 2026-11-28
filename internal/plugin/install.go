@@ -22,6 +22,20 @@ var (
 	ErrNotRunnable = errors.New("需要更新一集才能安装这个插件")
 )
 
+// ReservedIDs are ids bound to their repository by the app itself, as
+// the index's registry binds them (§13), so that they stay bound when
+// the index lacks them or cannot be read: the records moved over from
+// the built-in Hongguo are of its id.
+var ReservedIDs = map[string]string{"hongguo": "giuem/ichiwa-hongguo"}
+
+// checkReserved refuses a reserved id from another repository.
+func checkReserved(id, repo string) error {
+	if owner, ok := ReservedIDs[id]; ok && !SameRepo(owner, repo) {
+		return fmt.Errorf("id 为 %s 的插件只能来自 %s，不能安装 %s 的", id, owner, repo)
+	}
+	return nil
+}
+
 // RiskNote is what the user is told before installing a plugin (§11).
 const RiskNote = "插件能把你搜的词和在看的内容发给它要访问的网站，可能返回误导性的内容，也会消耗流量。它看不到你的观看记录、电脑上的文件和其他插件的数据。只装信得过的插件。"
 
@@ -39,10 +53,16 @@ type Offer struct {
 	Stale bool
 	// Installed is the version installed now, "" for a new install;
 	// Added the hosts the update reaches that the installed version
-	// does not.
+	// does not. Reinstall tells the version installed is this one,
+	// which does not load.
 	Installed string
 	Added     []string
+	Reinstall bool
 }
+
+// Blocked tells idx blocks the plugin offered, by its repository or its
+// id.
+func (o *Offer) Blocked(idx *Index) bool { return idx.Blocks(o.Repo, o.Manifest().ID) }
 
 // Manifest is the offered plugin's manifest.
 func (o *Offer) Manifest() *Manifest { return o.Package.Manifest }
@@ -90,12 +110,19 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 	if err != nil {
 		return nil, err
 	}
+	if o.Blocked(idx) {
+		return nil, ErrBlocked
+	}
+	if err := checkReserved(o.Manifest().ID, o.Repo); err != nil {
+		return nil, err
+	}
 	o.Stale = stale
 	if rec, ok := in.Store.Get(o.Manifest().ID); ok {
 		if !SameRepo(rec.Repo, o.Repo) {
 			return nil, fmt.Errorf("已经从 %s 装了 id 为 %s 的插件，不能再装 %s 的", rec.Repo, rec.ID, o.Repo)
 		}
 		o.Installed = rec.Version
+		o.Reinstall = rec.Version == o.Manifest().Version
 		o.Added = AddedHosts(rec.Network, o.Manifest().Network)
 	}
 	return o, nil
@@ -205,13 +232,20 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 	if o.Manifest().ID != rec.ID {
 		return nil, fmt.Errorf("新版本的插件 id 变成了 %s", o.Manifest().ID)
 	}
+	if o.Blocked(idx) {
+		return nil, ErrBlocked
+	}
+	if err := checkReserved(rec.ID, rec.Repo); err != nil {
+		return nil, err
+	}
 	o.Repo = rec.Repo
 	o.Installed = rec.Version
 	o.Added = AddedHosts(rec.Network, o.Manifest().Network)
 	return o, nil
 }
 
-// Install installs the plugin offered.
+// Install installs the plugin offered, only while the version it was
+// offered against is still the one installed (ErrChanged otherwise).
 func (in *Installer) Install(o *Offer) error {
-	return in.Store.Put(o.Record(), o.Zip)
+	return in.Store.PutIf(o.Record(), o.Zip, o.Installed)
 }

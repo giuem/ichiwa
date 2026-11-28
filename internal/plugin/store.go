@@ -59,6 +59,14 @@ func OpenStorage(path string) *Storage {
 	return s
 }
 
+// Detach stops saving the storage: a plugin uninstalled keeps running the
+// calls under way, which must not write its data again.
+func (s *Storage) Detach() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.path = ""
+}
+
 func (s *Storage) Get(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

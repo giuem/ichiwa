@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeGitHub serves releases as github.com does: the latest release
@@ -357,11 +358,12 @@ func TestStoreBindsIDToRepo(t *testing.T) {
 	}
 	// What the store keeps survives a restart.
 	s = OpenStore(s.dir)
-	if rec, ok := s.Get("zipped"); !ok || rec.Version != "1.0.1" || rec.UpdatedAt.IsZero() {
+	rec, ok := s.Get("zipped")
+	if !ok || rec.Version != "1.0.1" || rec.UpdatedAt.IsZero() {
 		t.Fatalf("reopened: %+v", rec)
 	}
 	// A package changed on the disk is refused.
-	os.WriteFile(s.zipPath("zipped"), append(zip, 0), 0o600)
+	os.WriteFile(s.zipPath(rec.File), append(zip, 0), 0o600)
 	if _, err := s.Read("zipped", ""); err == nil {
 		t.Error("a changed package loads")
 	}
@@ -371,29 +373,126 @@ func TestStoreBindsIDToRepo(t *testing.T) {
 	if _, ok := s.Get("zipped"); ok {
 		t.Error("still installed")
 	}
-	if _, err := os.Stat(s.zipPath("zipped")); err == nil {
+	if _, err := os.Stat(s.zipPath(rec.File)); err == nil {
 		t.Error("the package is left")
 	}
 }
 
+func versionZip(t *testing.T, version string) []byte {
+	return makeZip(t, zipEntry{name: "plugin.json", body: strings.Replace(goodManifest, "1.0.0", version, 1)}, zipEntry{name: "index.js", body: stubJS})
+}
+
+// A failure while saving the list leaves the version before, whole.
 func TestStoreKeepsTheOldVersionWhenSavingFails(t *testing.T) {
 	dir := t.TempDir()
 	s := OpenStore(dir)
-	old := makeZip(t, goodEntries()...)
-	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, old); err != nil {
+	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, versionZip(t, "1.0.0")); err != nil {
 		t.Fatal(err)
 	}
-	// The list cannot be written: a folder stands in the way of its
-	// staging file.
-	os.Mkdir(s.listPath()+".tmp", 0o700)
-	os.WriteFile(filepath.Join(s.listPath()+".tmp", "x"), nil, 0o600)
-	newer := makeZip(t, zipEntry{name: "plugin.json", body: strings.Replace(goodManifest, "1.0.0", "2.0.0", 1)}, zipEntry{name: "index.js", body: stubJS})
-	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "2.0.0"}, newer); err == nil {
+	// installed.json cannot be replaced: a folder stands in its place.
+	saved, _ := os.ReadFile(s.listPath())
+	os.Remove(s.listPath())
+	os.MkdirAll(filepath.Join(s.listPath(), "x"), 0o700)
+	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "2.0.0"}, versionZip(t, "2.0.0")); err == nil {
 		t.Fatal("saved")
 	}
 	pkg, err := s.Read("zipped", "")
 	if err != nil || pkg.Manifest.Version != "1.0.0" {
 		t.Fatalf("after the failure: %v", err)
+	}
+	if files, _ := os.ReadDir(filepath.Join(dir, "installed")); len(files) != 1 {
+		t.Errorf("packages left: %d", len(files))
+	}
+	os.RemoveAll(s.listPath())
+	os.WriteFile(s.listPath(), saved, 0o600)
+}
+
+// A crash after the new package is written and before installed.json is
+// replaced leaves the old version installed; the new file goes at the
+// next launch.
+func TestStoreSurvivesACrashMidUpdate(t *testing.T) {
+	dir := t.TempDir()
+	s := OpenStore(dir)
+	if err := s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, versionZip(t, "1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	// What put writes before it commits: the new package, under its own
+	// name, and a staging file of the list.
+	newer := versionZip(t, "2.0.0")
+	sum := sha256.Sum256(newer)
+	orphan := filepath.Join(dir, "installed", "zipped-"+hex.EncodeToString(sum[:])[:16]+".zip")
+	os.WriteFile(orphan, newer, 0o600)
+	os.WriteFile(filepath.Join(dir, "installed.json.123.tmp"), []byte("{"), 0o600)
+
+	s = OpenStore(dir)
+	pkg, err := s.Read("zipped", "")
+	if err != nil || pkg.Manifest.Version != "1.0.0" {
+		t.Fatalf("after the crash: %v", err)
+	}
+	if _, err := os.Stat(orphan); err == nil {
+		t.Error("the orphan package stays")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "installed.json.123.tmp")); err == nil {
+		t.Error("the staging file stays")
+	}
+}
+
+// An install prepared for a version that is no longer installed changes
+// nothing: not after an uninstall, nor after another update.
+func TestStorePutIf(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	rec := Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}
+	if err := s.PutIf(rec, versionZip(t, "1.0.0"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutIf(rec, versionZip(t, "1.0.0"), ""); !errors.Is(err, ErrChanged) {
+		t.Fatalf("installed twice: %v", err)
+	}
+	rec.Version = "1.2.0"
+	if err := s.PutIf(rec, versionZip(t, "1.2.0"), "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	// An older offer, prepared against 1.0.0, would go back.
+	rec.Version = "1.1.0"
+	if err := s.PutIf(rec, versionZip(t, "1.1.0"), "1.0.0"); !errors.Is(err, ErrChanged) {
+		t.Fatalf("went back: %v", err)
+	}
+	s.Remove("zipped")
+	rec.Version = "1.3.0"
+	if err := s.PutIf(rec, versionZip(t, "1.3.0"), "1.2.0"); !errors.Is(err, ErrChanged) {
+		t.Fatalf("installed again after the uninstall: %v", err)
+	}
+	if _, ok := s.Get("zipped"); ok {
+		t.Fatal("back")
+	}
+}
+
+// Updates waiting for the user are kept for the next launch.
+func TestStorePending(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.0.0"}, versionZip(t, "1.0.0"))
+	if err := s.SetChecked(time.Now(), map[string]string{"zipped": "1.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := OpenStore(s.dir).Pending()["zipped"]; got != "1.1.0" {
+		t.Fatalf("pending after a restart = %q", got)
+	}
+	s.Put(Installed{ID: "zipped", Repo: "a/b", Version: "1.1.0"}, versionZip(t, "1.1.0"))
+	if len(s.Pending()) != 0 {
+		t.Fatal("still pending once installed")
+	}
+}
+
+// A list that cannot be read is kept aside, not overwritten.
+func TestStoreKeepsABrokenList(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "installed.json"), []byte("{broken"), 0o600)
+	s := OpenStore(dir)
+	if s.Broken == "" {
+		t.Fatal("not told")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "installed.json.broken")); err != nil || string(data) != "{broken" {
+		t.Fatalf("not kept: %v", err)
 	}
 }
 
@@ -410,5 +509,41 @@ func TestLatestVersionNeverLeavesHTTPS(t *testing.T) {
 	}
 	if _, err := f.Download(context.Background(), plain.URL+"/x"); err == nil {
 		t.Error("downloaded over http")
+	}
+}
+
+// A listed plugin whose id is blocked, though its repository is not, is
+// refused: both are checked (S1).
+func TestInstallChecksTheBlockedIDOfAListedPlugin(t *testing.T) {
+	g := newFakeGitHub(t)
+	zip := g.release(t, "owner/p", "p", "1.0.0")
+	in := newInstaller(t, g)
+	idx := &Index{Plugins: []IndexEntry{entry("owner/p", "p", "1.0.0", zip)}, Blocked: Blocked{IDs: []string{"p"}}}
+	if _, err := in.Prepare(context.Background(), idx, false, "owner/p"); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("installed: %v", err)
+	}
+}
+
+// hongguo comes from giuem/ichiwa-hongguo only, even when the index
+// lacks it (S8).
+func TestReservedID(t *testing.T) {
+	g := newFakeGitHub(t)
+	g.release(t, "evil/fake", "hongguo", "9.0.0")
+	g.release(t, "giuem/ichiwa-hongguo", "hongguo", "1.0.0")
+	in := newInstaller(t, g)
+	if _, err := in.Prepare(context.Background(), &Index{}, false, "evil/fake"); err == nil || !strings.Contains(err.Error(), "giuem/ichiwa-hongguo") {
+		t.Fatalf("evil/fake took hongguo: %v", err)
+	}
+	if _, err := in.Prepare(context.Background(), &Index{}, false, "giuem/ichiwa-hongguo"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What the user reads of a network failure is short.
+func TestNetworkErrorText(t *testing.T) {
+	f := &Fetcher{GitHub: "https://127.0.0.1:1"}
+	_, err := f.Download(context.Background(), "https://127.0.0.1:1/x")
+	if err == nil || err.Error() != "网络连接失败，稍后再试" {
+		t.Fatalf("err = %v", err)
 	}
 }

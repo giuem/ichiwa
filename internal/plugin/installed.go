@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,6 +21,8 @@ type Installed struct {
 	Repo    string `json:"repo"` // bound to the id: updates come from it only
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"` // of its plugin.zip
+	// File is the name of its package in the folder of packages.
+	File string `json:"file"`
 	// Network is the hosts the user agreed to, which an update may not
 	// add to without asking.
 	Network     []string  `json:"network"`
@@ -28,39 +31,77 @@ type Installed struct {
 }
 
 // Store keeps the installed plugins: their packages as downloaded, in
-// <dir>/installed/<id>.zip, and what is known of them in
-// <dir>/installed.json. Every change is written to a staging file first
-// and renamed into place, so a failure leaves what was there. It is safe
-// for concurrent use.
+// <dir>/installed/<id>-<digest>.zip, and what is known of them in
+// <dir>/installed.json. A package is written under a name of its own,
+// and only the rename of installed.json over the old one makes it the
+// installed version: a failure or a crash at any point leaves the old
+// version whole. It is safe for concurrent use.
 type Store struct {
 	dir string
 	mu  sync.Mutex
 	st  storeFile
+	// Broken is why installed.json could not be read, "" when it was;
+	// the file was kept beside, as installed.json.broken.
+	Broken string
 }
 
 type storeFile struct {
 	Plugins []Installed `json:"plugins"`
 	// Checked is when updates were last looked for.
 	Checked time.Time `json:"checked,omitzero"`
+	// Pending are the versions found that reach new hosts, by id, which
+	// wait for the user and are looked for again at the next launch.
+	Pending map[string]string `json:"pending,omitempty"`
 }
+
+// ErrChanged is an install of a plugin whose installed version changed
+// since the install was prepared: uninstalled, or updated meanwhile.
+var ErrChanged = errors.New("这个片源刚刚被更新或卸载了，请重新操作")
 
 // OpenStore opens the store in dir, creating nothing until it changes.
 func OpenStore(dir string) *Store {
 	s := &Store{dir: dir}
 	if data, err := os.ReadFile(s.listPath()); err == nil {
-		_ = json.Unmarshal(data, &s.st)
-	}
-	// Staging files a crash left behind.
-	if names, err := filepath.Glob(filepath.Join(dir, "installed", "*.tmp")); err == nil {
-		for _, n := range names {
-			_ = os.Remove(n)
+		if err := json.Unmarshal(data, &s.st); err != nil {
+			// Kept for the user, not overwritten by the next change.
+			_ = os.Rename(s.listPath(), s.listPath()+".broken")
+			s.Broken = err.Error()
+			s.st = storeFile{}
 		}
 	}
+	s.sweep()
 	return s
 }
 
-func (s *Store) listPath() string         { return filepath.Join(s.dir, "installed.json") }
-func (s *Store) zipPath(id string) string { return filepath.Join(s.dir, "installed", id+".zip") }
+// sweep removes the staging files and the packages no record names,
+// which a crash or a failed install left behind.
+func (s *Store) sweep() {
+	if tops, err := os.ReadDir(s.dir); err == nil {
+		for _, e := range tops {
+			if isStoreTemp(e.Name()) {
+				_ = os.Remove(filepath.Join(s.dir, e.Name()))
+			}
+		}
+	}
+	names, err := os.ReadDir(filepath.Join(s.dir, "installed"))
+	if err != nil {
+		return
+	}
+	keep := map[string]bool{}
+	for _, p := range s.st.Plugins {
+		keep[p.File] = true
+	}
+	for _, e := range names {
+		if !keep[e.Name()] {
+			_ = os.Remove(filepath.Join(s.dir, "installed", e.Name()))
+		}
+	}
+}
+
+func (s *Store) listPath() string { return filepath.Join(s.dir, "installed.json") }
+func (s *Store) zipPath(file string) string {
+	return filepath.Join(s.dir, "installed", file)
+}
 
 // List returns the installed plugins, by id.
 func (s *Store) List() []Installed {
@@ -73,6 +114,10 @@ func (s *Store) List() []Installed {
 func (s *Store) Get(id string) (Installed, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.getLocked(id)
+}
+
+func (s *Store) getLocked(id string) (Installed, bool) {
 	for _, p := range s.st.Plugins {
 		if p.ID == id {
 			return p, true
@@ -100,14 +145,26 @@ func (s *Store) Checked() time.Time {
 	return s.st.Checked
 }
 
-// SetChecked notes updates were looked for at t.
-func (s *Store) SetChecked(t time.Time) error {
+// Pending are the updates waiting for the user, version by id.
+func (s *Store) Pending() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	prev := s.st.Checked
-	s.st.Checked = t
+	out := map[string]string{}
+	for id, v := range s.st.Pending {
+		out[id] = v
+	}
+	return out
+}
+
+// SetChecked notes updates were looked for at t, and the updates that
+// wait for the user.
+func (s *Store) SetChecked(t time.Time, pending map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.st
+	s.st.Checked, s.st.Pending = t, pending
 	if err := s.saveLocked(); err != nil {
-		s.st.Checked = prev
+		s.st = prev
 		return err
 	}
 	return nil
@@ -120,9 +177,9 @@ func (s *Store) Read(id, appVersion string) (*Package, error) {
 	if !ok {
 		return nil, fmt.Errorf("插件 %s 没有安装", id)
 	}
-	data, err := readFileMax(s.zipPath(id), MaxZipBytes)
+	data, err := readFileMax(s.zipPath(rec.File), MaxZipBytes)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("插件文件不见了，请重新安装")
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != rec.SHA256 {
 		return nil, errors.New("插件文件被改动过，请重新安装")
@@ -137,74 +194,106 @@ func (s *Store) Read(id, appVersion string) (*Package, error) {
 	return pkg, nil
 }
 
-// Put installs zip as the plugin rec, replacing the version installed
-// before only once the new one is written, and putting it back when the
-// list cannot be saved. The id stays bound to the repository it was
-// first installed from.
+// Put installs zip as the plugin rec, binding its id to rec.Repo.
 func (s *Store) Put(rec Installed, zip []byte) error {
+	return s.put(rec, zip, false, "")
+}
+
+// PutIf installs zip as the plugin rec only while the version installed
+// is still was ("" for none): an install prepared before an uninstall or
+// another update of the same plugin is ErrChanged, and changes nothing.
+func (s *Store) PutIf(rec Installed, zip []byte, was string) error {
+	return s.put(rec, zip, true, was)
+}
+
+func (s *Store) put(rec Installed, zip []byte, check bool, was string) error {
 	sum := sha256.Sum256(zip)
 	rec.SHA256 = hex.EncodeToString(sum[:])
+	rec.File = rec.ID + "-" + rec.SHA256[:16] + ".zip"
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.st.Plugins, func(p Installed) bool { return p.ID == rec.ID })
-	if i >= 0 && !SameRepo(s.st.Plugins[i].Repo, rec.Repo) {
-		return fmt.Errorf("插件 %s 已经从 %s 安装，不能用 %s 的替换", rec.ID, s.st.Plugins[i].Repo, rec.Repo)
+	old, had := s.getLocked(rec.ID)
+	if had && !SameRepo(old.Repo, rec.Repo) {
+		return fmt.Errorf("插件 %s 已经从 %s 安装，不能用 %s 的替换", rec.ID, old.Repo, rec.Repo)
+	}
+	if check && (had != (was != "") || had && old.Version != was) {
+		return ErrChanged
 	}
 	if err := os.MkdirAll(filepath.Join(s.dir, "installed"), 0o700); err != nil {
 		return err
 	}
-	path := s.zipPath(rec.ID)
-	tmp := path + ".tmp"
-	if err := writeSynced(tmp, zip); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	path := s.zipPath(rec.File)
+	same := had && old.File == rec.File
+	if !same {
+		tmp := path + ".tmp"
+		if err := writeSynced(tmp, zip); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
 	}
-	// The version before, to put back.
-	var old []byte
-	if i >= 0 {
-		old, _ = os.ReadFile(path)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	prev := slices.Clone(s.st.Plugins)
-	if i >= 0 {
-		rec.InstalledAt, rec.UpdatedAt = s.st.Plugins[i].InstalledAt, time.Now().UTC()
-		s.st.Plugins[i] = rec
+	prev := s.st
+	s.st.Plugins = slices.Clone(s.st.Plugins)
+	now := time.Now().UTC()
+	if had {
+		rec.InstalledAt, rec.UpdatedAt = old.InstalledAt, now
+		for i := range s.st.Plugins {
+			if s.st.Plugins[i].ID == rec.ID {
+				s.st.Plugins[i] = rec
+			}
+		}
 	} else {
-		rec.InstalledAt = time.Now().UTC()
+		rec.InstalledAt = now
 		s.st.Plugins = append(s.st.Plugins, rec)
 		sort.Slice(s.st.Plugins, func(a, b int) bool { return s.st.Plugins[a].ID < s.st.Plugins[b].ID })
 	}
+	if v, ok := s.st.Pending[rec.ID]; ok && CompareVersions(v, rec.Version) <= 0 {
+		s.st.Pending = clonePending(s.st.Pending)
+		delete(s.st.Pending, rec.ID)
+	}
 	if err := s.saveLocked(); err != nil {
-		s.st.Plugins = prev
-		if old != nil {
-			_ = writeSynced(tmp, old)
-			_ = os.Rename(tmp, path)
-		} else {
+		s.st = prev
+		if !same {
 			_ = os.Remove(path)
 		}
 		return err
 	}
+	if had && !same {
+		_ = os.Remove(s.zipPath(old.File))
+	}
 	return nil
+}
+
+func clonePending(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // Remove uninstalls the plugin id.
 func (s *Store) Remove(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.st.Plugins, func(p Installed) bool { return p.ID == id })
-	if i < 0 {
+	old, had := s.getLocked(id)
+	if !had {
 		return nil
 	}
-	prev := slices.Clone(s.st.Plugins)
-	s.st.Plugins = slices.Delete(s.st.Plugins, i, i+1)
+	prev := s.st
+	s.st.Plugins = slices.DeleteFunc(slices.Clone(s.st.Plugins), func(p Installed) bool { return p.ID == id })
+	if _, ok := s.st.Pending[id]; ok {
+		s.st.Pending = clonePending(s.st.Pending)
+		delete(s.st.Pending, id)
+	}
 	if err := s.saveLocked(); err != nil {
-		s.st.Plugins = prev
+		s.st = prev
 		return err
 	}
-	_ = os.Remove(s.zipPath(id))
+	_ = os.Remove(s.zipPath(old.File))
 	return nil
 }
 
@@ -216,16 +305,25 @@ func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	tmp := s.listPath() + ".tmp"
-	if err := writeSynced(tmp, data); err != nil {
-		_ = os.Remove(tmp)
+	f, err := os.CreateTemp(s.dir, "installed.json.*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.listPath()); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
 	}
-	return nil
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, s.listPath())
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // writeSynced writes data to path and flushes it to the disk, so that a
@@ -243,4 +341,9 @@ func writeSynced(path string, data []byte) error {
 		err = cerr
 	}
 	return err
+}
+
+// isStoreTemp tells a file of dir is a staging file of installed.json.
+func isStoreTemp(name string) bool {
+	return strings.HasPrefix(name, "installed.json.") && strings.HasSuffix(name, ".tmp")
 }

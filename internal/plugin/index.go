@@ -125,6 +125,13 @@ func ParseIndex(data []byte) (*Index, error) {
 		if e.Network == nil {
 			e.Network = []string{}
 		}
+		// Shown as text of a third party (§13).
+		e.Name = CleanText(e.Name, maxName)
+		e.Description = CleanText(e.Description, maxDescription)
+		e.License = CleanText(e.License, maxLicense)
+		if len(e.Capabilities) > maxCapabilities {
+			e.Capabilities = nil
+		}
 		idx.Plugins = append(idx.Plugins, e)
 	}
 	return idx, nil
@@ -132,8 +139,8 @@ func ParseIndex(data []byte) (*Index, error) {
 
 // valid tells the entry has what installing it needs, in the right form.
 func (e *IndexEntry) valid() bool {
-	return idPattern.MatchString(e.ID) && e.Name != "" && ValidRepo(e.Repo) &&
-		semverPattern.MatchString(e.Version) && e.URL == ReleaseURL(e.Repo, e.Version) &&
+	return idPattern.MatchString(e.ID) && e.Name != "" && ValidRepo(e.Repo) && len(e.Network) <= maxHosts &&
+		len(e.Version) <= maxVersion && semverPattern.MatchString(e.Version) && e.URL == ReleaseURL(e.Repo, e.Version) &&
 		sha256Pattern.MatchString(e.SHA256) && e.Size > 0 && e.Size <= MaxZipBytes
 }
 
