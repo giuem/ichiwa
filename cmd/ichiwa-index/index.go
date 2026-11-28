@@ -40,6 +40,14 @@ const (
 	maxIconPNGBytes = 256 << 10
 )
 
+// Bounds of what the index holds (B3 of the review of #37): an entry
+// larger than maxEntryBytes is left out, and entries go, the largest
+// first, until the index fits in maxIndexBytes, which the app reads.
+var (
+	maxEntryBytes = 32 << 10
+	maxIndexBytes = plugin.MaxIndexBytes
+)
+
 // presetRegistry is what the registry starts with: the records the app
 // moved over from its built-in source are of this id.
 var presetRegistry = map[string]string{"hongguo": "giuem/ichiwa-hongguo"}
@@ -169,9 +177,35 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 		}
 	}
 
+	// What is blocked is neither downloaded nor registered: a blocked
+	// repository must not take a new id.
+	blocked := plugin.Blocked{Repos: []string{}, IDs: []string{}}
+	for _, b := range bl.Repos {
+		blocked.Repos = append(blocked.Repos, strings.ToLower(b.Repo))
+	}
+	for _, b := range bl.IDs {
+		blocked.IDs = append(blocked.IDs, b.ID)
+		if repo, ok := registry[b.ID]; ok {
+			blocked.Repos = append(blocked.Repos, strings.ToLower(repo))
+		}
+	}
+	slices.Sort(blocked.Repos)
+	blocked.Repos = slices.Compact(blocked.Repos)
+	slices.Sort(blocked.IDs)
+	blocked.IDs = slices.Compact(blocked.IDs)
+	idx := &plugin.Index{Version: plugin.IndexVersion, Blocked: blocked}
+	isBlocked := func(e plugin.IndexEntry) bool { return idx.Blocks(e.Repo, e.ID) }
+
 	results := map[string]*result{}
 	for _, key := range slices.Sorted(maps.Keys(found)) {
+		if idx.Blocks(key, "") {
+			ix.Log("%s: blocked, skipped", found[key].FullName)
+			continue
+		}
 		r := ix.release(ctx, found[key])
+		if r.err == nil && idx.Blocks(key, r.entry.ID) {
+			r.err = fmt.Errorf("the id %s is blocked", r.entry.ID)
+		}
 		if r.err != nil {
 			if isTransient(r.err) {
 				ix.complete = false
@@ -180,7 +214,6 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 		}
 		results[key] = r
 	}
-
 	// New ids: the earliest repository to claim one gets it.
 	claims := map[string][]*result{}
 	for _, r := range results {
@@ -202,23 +235,6 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 		ix.Log("registered %s → %s", id, rs[0].info.FullName)
 	}
 
-	blocked := plugin.Blocked{Repos: []string{}, IDs: []string{}}
-	for _, b := range bl.Repos {
-		blocked.Repos = append(blocked.Repos, strings.ToLower(b.Repo))
-	}
-	for _, b := range bl.IDs {
-		blocked.IDs = append(blocked.IDs, b.ID)
-		if repo, ok := registry[b.ID]; ok {
-			blocked.Repos = append(blocked.Repos, strings.ToLower(repo))
-		}
-	}
-	slices.Sort(blocked.Repos)
-	blocked.Repos = slices.Compact(blocked.Repos)
-	slices.Sort(blocked.IDs)
-	blocked.IDs = slices.Compact(blocked.IDs)
-	idx := &plugin.Index{Version: plugin.IndexVersion, Blocked: blocked}
-	isBlocked := func(e plugin.IndexEntry) bool { return idx.Blocks(e.Repo, e.ID) }
-
 	// The entries: what passed this run, else what the index had.
 	oldByRepo := map[string]plugin.IndexEntry{}
 	for _, e := range old.Plugins {
@@ -228,6 +244,10 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 	byID := map[string]plugin.IndexEntry{}
 	add := func(e plugin.IndexEntry) {
 		if isBlocked(e) || !plugin.SameRepo(registry[e.ID], e.Repo) {
+			return
+		}
+		if data, err := json.Marshal(e); err != nil || len(data) > maxEntryBytes {
+			ix.Log("%s: the entry is over %d KiB, left out", e.Repo, maxEntryBytes>>10)
 			return
 		}
 		if _, taken := byID[e.ID]; !taken {
@@ -280,6 +300,31 @@ func (ix *indexer) run(ctx context.Context) (string, error) {
 	}
 	if idx.Plugins == nil {
 		idx.Plugins = []plugin.IndexEntry{}
+	}
+	// The index must stay readable, its blocklist above all.
+	for {
+		data, err := marshal(idx)
+		if err != nil {
+			return "", err
+		}
+		if len(data) <= maxIndexBytes {
+			break
+		}
+		if len(idx.Plugins) == 0 {
+			return "", fmt.Errorf("the index is over %d bytes with no plugin", maxIndexBytes)
+		}
+		big := 0
+		for i := range idx.Plugins {
+			a, _ := json.Marshal(idx.Plugins[i])
+			b, _ := json.Marshal(idx.Plugins[big])
+			if len(a) > len(b) {
+				big = i
+			}
+		}
+		e := idx.Plugins[big]
+		ix.Log("%s: left out, the index is over %d bytes", e.Repo, maxIndexBytes)
+		delete(byID, e.ID)
+		idx.Plugins = slices.Delete(idx.Plugins, big, big+1)
 	}
 	// Icons of plugins no longer listed.
 	if names, err := filepath.Glob(filepath.Join(ix.iconDir(), "*.png")); err == nil {
@@ -361,7 +406,7 @@ func (ix *indexer) get(ctx context.Context, path string, out any) error {
 	case res.StatusCode == http.StatusNotFound:
 		return errNotFound
 	case res.StatusCode == http.StatusTooManyRequests, res.StatusCode >= 500,
-		res.StatusCode == http.StatusForbidden && res.Header.Get("X-RateLimit-Remaining") == "0":
+		res.StatusCode == http.StatusForbidden && (res.Header.Get("X-RateLimit-Remaining") == "0" || res.Header.Get("Retry-After") != ""):
 		return transient{fmt.Errorf("GET %s: %s", path, res.Status)}
 	case res.StatusCode != http.StatusOK:
 		return fmt.Errorf("GET %s: %s", path, res.Status)
@@ -531,10 +576,13 @@ func rawCapabilities(manifest []byte) []string {
 	if json.Unmarshal(manifest, &m) != nil {
 		return nil
 	}
+	if len(m.Capabilities) > 32 {
+		return nil
+	}
 	var out []string
 	for _, c := range m.Capabilities {
-		if s, ok := c.(string); ok && !slices.Contains(out, s) {
-			out = append(out, s)
+		if s, ok := c.(string); ok && len(s) <= 64 && !slices.Contains(out, s) {
+			out = append(out, plugin.CleanText(s, 64))
 		}
 	}
 	return out

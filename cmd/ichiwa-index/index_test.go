@@ -33,6 +33,8 @@ type fakeRepo struct {
 	topic   bool
 	gone    bool
 	failing bool // its release answers 502
+	limited bool // its release answers 403 with Retry-After
+	fetched int  // downloads of its plugin.zip
 	version string
 	zip     []byte
 }
@@ -66,6 +68,11 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if fr.limited && len(parts) > 2 {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "secondary rate limit", http.StatusForbidden)
+			return
+		}
 		if len(parts) == 2 {
 			topics := []string{}
 			if fr.topic {
@@ -78,6 +85,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 			return
 		}
+
 		if fr.zip == nil {
 			http.NotFound(w, r)
 			return
@@ -91,6 +99,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 6 && parts[5] == "plugin.zip" {
 		if fr := g.repos[parts[0]+"/"+parts[1]]; fr != nil && "v"+fr.version == parts[4] {
+			fr.fetched++
 			w.Write(fr.zip)
 			return
 		}
@@ -290,4 +299,97 @@ func TestWebsiteIcon(t *testing.T) {
 			t.Errorf("%s taken", name)
 		}
 	}
+}
+
+// A repository blocked is not downloaded, and cannot take a new id; a
+// package that would overflow the compiler's stack does not take the
+// generator down (B1).
+func TestIndexSkipsBlockedAndSurvivesHostileCode(t *testing.T) {
+	e := newEnv(t)
+	e.publish("bad/repo", "newid", "1.0.0", 1, nil)
+	e.publish("a/good", "good", "1.0.0", 2, nil)
+	hostile := pluginZipWith(t, "boom", "1.0.0", "export const x = 1"+strings.Repeat("**1", 800_000)+";\n"+stubJS)
+	e.g.repos["c/boom"] = &fakeRepo{created: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), topic: true, version: "1.0.0", zip: hostile}
+	os.WriteFile(e.cfg.Blocklist, []byte(`{"repos":[{"repo":"bad/repo","reason":"x"}],"ids":[]}`), 0o644)
+	idx := e.run()
+	if got := ids(idx); got != "good@a/good@1.0.0" {
+		t.Fatalf("plugins = %s", got)
+	}
+	if e.g.repos["bad/repo"].fetched != 0 {
+		t.Error("a blocked repository was downloaded")
+	}
+	if _, ok := e.registry()["newid"]; ok {
+		t.Error("a blocked repository registered an id")
+	}
+	if _, ok := e.registry()["boom"]; ok {
+		t.Error("a package that does not check registered an id")
+	}
+}
+
+// A secondary rate limit (403 with Retry-After) is a failure of the
+// moment: the run is not complete, so a repository that seems gone
+// stays too.
+func TestIndexRetryAfterIsTransient(t *testing.T) {
+	e := newEnv(t)
+	e.publish("a/one", "one", "1.0.0", 1, nil)
+	e.publish("b/two", "two", "1.0.0", 2, nil)
+	e.run()
+	e.g.repos["a/one"].limited = true
+	e.g.repos["b/two"].gone = true
+	if idx := e.run(); ids(idx) != "one@a/one@1.0.0 two@b/two@1.0.0" {
+		t.Fatalf("plugins = %s", ids(idx))
+	}
+}
+
+// The index stays readable whatever the plugins hold (B3): it never
+// passes maxIndexBytes, the largest entries going first, and the
+// blocklist stays.
+func TestIndexSizeLimits(t *testing.T) {
+	e := newEnv(t)
+	defer func(n int) { maxIndexBytes = n }(maxIndexBytes)
+	maxIndexBytes = 2000
+	os.WriteFile(e.cfg.Blocklist, []byte(`{"repos":[{"repo":"x/y","reason":"x"}],"ids":[]}`), 0o644)
+	e.publish("a/small", "small", "1.0.0", 1, nil)
+	e.publish("b/big", "big", "1.0.0", 2, nil)
+	long := make([]string, 30)
+	for i := range long {
+		long[i] = fmt.Sprintf("host-%02d.a-rather-long-domain-name.example.com", i)
+	}
+	e.g.repos["b/big"].zip = pluginZipNetwork(t, "big", "1.0.0", long)
+	idx := e.run()
+	data, _ := os.ReadFile(filepath.Join(e.cfg.Website, "plugins.json"))
+	if len(data) > maxIndexBytes {
+		t.Fatalf("the index has %d bytes", len(data))
+	}
+	if ids(idx) != "small@a/small@1.0.0" || len(idx.Blocked.Repos) != 1 {
+		t.Fatalf("plugins = %s, blocked %v", ids(idx), idx.Blocked)
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.Website, "plugin-icons", "big.png")); err == nil {
+		t.Error("the icon of an entry left out stays")
+	}
+}
+
+func pluginZipWith(t *testing.T, id, version, js string) []byte {
+	man, _ := json.Marshal(map[string]any{"id": id, "name": id, "kind": "source", "version": version, "apiVersion": 1, "main": "index.js"})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string][]byte{"plugin.json": man, "index.js": []byte(js)} {
+		w, _ := zw.Create(name)
+		w.Write(body)
+	}
+	zw.Close()
+	return buf.Bytes()
+}
+
+func pluginZipNetwork(t *testing.T, id, version string, hosts []string) []byte {
+	man, _ := json.Marshal(map[string]any{"id": id, "name": id, "kind": "source", "version": version, "apiVersion": 1, "main": "index.js",
+		"permissions": map[string]any{"network": hosts}})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string][]byte{"plugin.json": man, "index.js": []byte(stubJS)} {
+		w, _ := zw.Create(name)
+		w.Write(body)
+	}
+	zw.Close()
+	return buf.Bytes()
 }
