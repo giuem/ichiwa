@@ -249,6 +249,9 @@ if (host.cache.add("register-lock", token, 5)) {
 | `host.cache` | 总量 4 MiB（每项另计 64 字节），单项 256 KiB，最多 4096 项；满了先丢最早写入的 |
 | 插件包 | zip 不超过 8 MiB，解压后不超过 32 MiB；路径不能有 `..`、反斜杠、控制字符、符号链接，只差大小写的文件名算冲突 |
 | 导入 | 只能用 `./`、`../` 相对导入包里的文件 |
+| 代码 | 包里的 `.js`、`.mjs` 总共不超过 4 MiB；太长的表达式（比如几十万项的 `a || b || …`）检查不了 |
+| 清单 | `name` 32 字，`description` 200 字，`license` 64 字，`permissions.network` 最多 64 项，`capabilities` 最多 32 项；文字里的换行和看不见的字符会被去掉 |
+| 图标 | PNG、JPEG 或 WebP，正方形，边长 128–4096，不超过 1 MiB |
 
 要用 npm 包，先用打包工具打成一个文件，比如：
 
@@ -293,7 +296,7 @@ ichiwa-plugin pack ./hello -o plugin.zip
        uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
    ```
 
-   插件要先构建时，在 `uses:` 下面加上 `with:`，填 `node-version: "22"` 和 `build: npm ci && npm run build`；插件不在仓库根目录时填 `directory`。
+   插件要先构建时，在 `uses:` 下面加上 `with:`，填 `node-version: "22"` 和 `build: npm ci && npm run build`；插件不在仓库根目录时填 `directory`。要固定一集的版本，把 `@main` 和 `ichiwa-ref` 一起改成同一个标签或提交。
 3. 改好 `plugin.json` 的 `version`，打标签 `v<version>` 并推送（`git tag v1.2.0 && git push origin v1.2.0`）。workflow 检查、打包，核对标签和 `version`，发布 Release，附上 `plugin.zip` 和 `SHA256SUMS`。
 
 插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。

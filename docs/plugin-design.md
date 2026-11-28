@@ -76,7 +76,7 @@ plugin.zip
 ├── plugin.json
 ├── index.js        # main 指向的入口
 ├── lib/*.js        # 只能用 ./ 或 ../ 相对导入，不能导入包外的模块
-├── icon.png        # 可选，正方形 PNG/JPEG/WebP，至少 128×128
+├── icon.png        # 可选，正方形 PNG/JPEG/WebP，边长 128–4096，不超过 1 MiB
 └── LICENSE
 ```
 
@@ -447,7 +447,7 @@ jobs:
     uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
 ```
 
-要先构建的插件用输入 `node-version`、`build`（比如 `npm ci && npm run build`），插件不在仓库根目录时用 `directory`。
+要先构建的插件用输入 `node-version`、`build`（比如 `npm ci && npm run build`），插件不在仓库根目录时用 `directory`。要固定一集的版本，把 `uses:` 后面的 `@main` 和输入 `ichiwa-ref` 一起改成同一个标签或提交。构建和打包在只读权限的 job 里做，检出不保留凭据；发布是另一个 job，只下载打好的包，再检查一遍后发布，插件的构建命令拿不到能写仓库的 token。
 
 发现：
 
@@ -508,6 +508,9 @@ jobs:
   - 同一次运行里有几个仓库第一次用同一个 `id` 时，登记创建时间（GitHub 的 `created_at`）最早的那个，一样早时按 `owner/repo` 的小写字母序取第一个；其余的本次不收。
 - **保留旧版本**：只有确定变了才改动一个插件。新 Release 校验没通过（标签和清单对不上、包不合格、没有 `plugin.zip`），或者这次没拿到结果（搜索结果不完整、请求超时、5xx、被限流），都保留上一次收录的条目和图标；从来没有通过的不进索引。只有本次运行完整成功，并且确认仓库已经不存在（404）、改成私有或去掉了 topic `ichiwa-plugin`，才把它移出索引，同时删掉它的图标。
 - 读者忽略不认识的字段；`kind` 或 `apiVersion` 不支持的插件照常列出，但不给安装入口。以后要加字段只加不减，不升 `version`。
+- 清单的文字字段有长度上限（`name` 32 字、`description` 200 字、`license` 64 字），`permissions.network` 最多 64 项，`capabilities` 最多 32 项；显示前按下面官网的规则清理。生成器还限制每个条目不超过 32 KiB，整个索引不超过一集读取的上限 4 MiB（超出时去掉最大的条目，屏蔽名单总是保留）。已屏蔽的仓库不下载，也不能登记新 `id`。
+- 检查第三方插件包时，编译在子进程里做（限制栈 64 MiB、内存 512 MiB、时间），通过后才在一集或生成器的进程里编译：编译器递归处理运算符，几 KB 的 `1**1**…` 就能让 Go 运行时栈溢出，这种错误恢复不了。插件包里的 JavaScript 总共不超过 4 MiB，图标不超过 1 MiB、边长不超过 4096。
+- `hongguo` 这个 `id` 一集自己也绑定到 `giuem/ichiwa-hongguo`，索引里没有它或读不到索引时也一样；装好的插件替代同 `id` 的内置片源时，确认框会写明。
 - 一集安装时仍然按第 1 步自己检查下载的包：`url` 不是上面的格式、`sha256` 对不上、清单的 `id` 或 `version` 和索引不同，都拒绝安装，提示“插件包和列表里的不一致，稍后再试”。索引只是目录，不是信任的来源。
 - 官网插件页把这些文字都当作第三方内容：只以纯文本显示；换行和控制字符换成空格，双向控制、零宽空格、标签字符这类看不见的格式字符直接删掉（保留 emoji 和一些文字要用的 ZWJ、ZWNJ）；链接只指向 `https://github.com/<repo>`；图标只接受 `plugin-icons/<id>.png` 和作者的 GitHub 头像。`network` 的每一项都照原文列出：页面按一集的规则（`internal/netguard` 的 `ValidPattern`，公共后缀那一条除外）认不出的项排在最前面并标出“无法识别”，不会隐藏，也不会因此显示成“不访问网络”；`network` 不是数组时不给安装入口。
 
@@ -562,7 +565,7 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 - 被屏蔽的插件（索引的 `blocked`）不再更新，见上面的“屏蔽”。
 - 先写到暂存位置，检查通过再替换；失败保留旧版本。
 - 插件可以停用、卸载。卸载删掉插件包和它的 `host.storage`；观看记录和追剧保留，片源显示不可用，重新安装后接上。
-- 一集读索引的地址是 `https://ichiwa.giuem.com/plugins.json`（`internal/plugin.IndexURL`），开发时可以用环境变量 `ICHIWA_PLUGIN_INDEX` 换成别的地址或本地文件。从索引和 Release 下载只走 HTTPS，一集不调 GitHub API：不在索引里的插件，最新版本从 `https://github.com/<repo>/releases/latest` 跳转到的标签得知。
+- 一集读索引的地址是 `https://ichiwa.giuem.com/plugins.json`（`internal/plugin.IndexURL`），开发版（版本号不是 `YYYY.MDD.N` 时）可以用环境变量 `ICHIWA_PLUGIN_INDEX` 换成别的地址或本地文件，发布版不认这个变量。从索引和 Release 下载只走 HTTPS，一集不调 GitHub API：不在索引里的插件，最新版本从 `https://github.com/<repo>/releases/latest` 跳转到的标签得知。
 
 开发：
 
