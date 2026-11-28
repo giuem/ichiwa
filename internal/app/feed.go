@@ -613,6 +613,9 @@ func (app *App) warmNext(ctx context.Context, feeds []*Feed) {
 			return // the source was left
 		}
 		f, gen := feeds[0], feeds[0].gen
+		if f.Loaded {
+			continue // the user asked for it meanwhile
+		}
 		rest := feeds[1:]
 		var n int // the warm's load, not one the user asked for again
 		if app.load(ctx, f, func() {

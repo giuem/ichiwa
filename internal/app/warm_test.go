@@ -289,3 +289,57 @@ func TestWarmStopsWhenRateLimited(t *testing.T) {
 		t.Errorf("the page limited: err %q, wait %d", cs.Results.Err, cs.Results.RetryWait())
 	}
 }
+
+// A page whose load the user asked for and that failed is not warmed
+// after it: the warm would clear the error, and opening the page again
+// would cancel the warm and leave it with neither cards nor "重试".
+func TestWarmSkipsPageUserLoaded(t *testing.T) {
+	entered := make(chan string, 8)
+	release := make(chan struct{}) // holds the warm of n2
+	src := &sourcetest.Source{
+		InfoData: source.Info{ID: "a"},
+		OnNavigation: func(context.Context) ([]source.NavItem, error) {
+			return []source.NavItem{{ID: "n1", Title: "n1"}, {ID: "n2", Title: "n2"}, {ID: "n3", Title: "n3"}}, nil
+		},
+		OnCollection: func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+			switch {
+			case r.ID == "n1":
+				return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "x", Title: "x"}}}, nil
+			case source.IsBackground(ctx) && r.ID == "n2":
+				entered <- r.ID
+				<-release
+				return &source.CollectionPage{Items: []source.Card{{Kind: source.CardMedia, ID: "y", Title: "y"}}}, nil
+			case source.IsBackground(ctx):
+				entered <- r.ID
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return nil, source.NewError(source.ErrNetwork, "网络不好", nil)
+		},
+	}
+	app, run := cancelApp(t, src)
+	app.warmed = false
+	app.UseSource(src)
+	run(5 * time.Second)
+	app.Ensure(app.Col(app.Page))
+	run(5 * time.Second)
+	waitCall(t, entered, "n2")
+
+	app.Go("n3")
+	cs := app.Col("n3")
+	app.Ensure(cs)
+	for cs.Results.Err == "" && run(time.Second) {
+	}
+	if cs.Results.Err == "" {
+		t.Fatal("the user's load never failed")
+	}
+	close(release)
+	for run(300 * time.Millisecond) {
+	}
+	app.Ensure(cs)
+	for run(300 * time.Millisecond) {
+	}
+	if r := &cs.Results; r.Err == "" && len(r.Items) == 0 {
+		t.Errorf("n3 shows neither cards nor an error: loaded %v, loading %v", r.Loaded, r.Loading)
+	}
+}
