@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
@@ -521,5 +522,200 @@ func TestInstalledBuiltinIDThatDoesNotLoad(t *testing.T) {
 	until2(func() bool { return !again.Plugins.Installing })
 	if !again.InstalledShown("hongguo") || again.Plugins.LoadErr["hongguo"] != "" {
 		t.Fatalf("after reinstalling: %q", again.Toast)
+	}
+}
+
+// installNow installs repo from the site and waits.
+func installNow(t *testing.T, app *App, until func(func() bool), repo string) {
+	t.Helper()
+	st := &app.Plugins
+	app.PrepareInstall(repo)
+	until(func() bool { return st.Offer != nil || st.PrepareErr != "" })
+	if st.Offer == nil {
+		t.Fatalf("no offer: %q", st.PrepareErr)
+	}
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+}
+
+// devFolder is a plugin folder of the developer mode, of id.
+func devFolder(t *testing.T, id string) string {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(fmt.Sprintf(`{"id":%q,"name":"开发中","kind":"source","version":"0.0.1","apiVersion":1,"main":"index.js","permissions":{"network":["dev.example.com"]}}`, id)), 0o644)
+	os.WriteFile(filepath.Join(dir, "index.js"), []byte(installJS), 0o644)
+	return dir
+}
+
+// The developer mode's plugin and an installed one of the same id: the
+// developer mode's shows and is used, by the sources and the media
+// alike; installing, updating or uninstalling the other changes none of
+// what it shows, and keeps the data they share (round 2, item 5).
+func TestDevPluginWinsOverInstalled(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0", "a.example.com")
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	if err := app.LoadDev(devFolder(t, "p")); err != nil {
+		t.Fatal(err)
+	}
+	defer app.UnloadDev()
+	dev := source.Source(app.Dev.Plugin)
+	app.UseSource(dev)
+	until(func() bool { return !app.NavBusy })
+	app.Search.Query = "兔子"
+
+	installNow(t, app, until, "owner/p")
+	if app.Src != dev || app.Sources.Get("p") != dev || !strings.Contains(app.Toast, "开发者模式正在用同一个片源") {
+		t.Fatalf("after installing: shown %v, used %v, toast %q", app.Src, app.Sources.Get("p"), app.Toast)
+	}
+	if pol := app.Sources.mediaPolicy("p"); !pol.Hosts.Allows("dev.example.com") {
+		t.Fatalf("the media follow another plugin: %+v", pol)
+	}
+
+	site.publish(t, "owner/p", "p", "1.1.0", "a.example.com")
+	app.CheckUpdates(false)
+	until(func() bool { return !app.Plugins.Checking })
+	if app.Src != dev || app.Search.Query != "兔子" {
+		t.Fatalf("the update reset the developer mode's page: shown %v, query %q", app.Src, app.Search.Query)
+	}
+	if rec := mustRec(t, app, "p"); rec.Version != "1.1.0" {
+		t.Fatalf("not updated: %s", rec.Version)
+	}
+
+	data := filepath.Join(dir, "plugins", "data", "p")
+	os.MkdirAll(data, 0o700)
+	os.WriteFile(filepath.Join(data, "storage.json"), []byte("{}"), 0o600)
+	app.Uninstall("p")
+	if app.Src != dev || app.Search.Query != "兔子" {
+		t.Fatalf("the uninstall moved off the developer mode's plugin: %v", app.Src)
+	}
+	if _, err := os.Stat(filepath.Join(data, "storage.json")); err != nil {
+		t.Fatal("the shared data went with the uninstall")
+	}
+}
+
+// What a package says shows cleaned and short: a page cannot make the
+// app show a message of its own (round 2, item 6).
+func TestInstallErrorsAreCleaned(t *testing.T) {
+	site := newFakeSite(t)
+	app, until := installApp(t, site, t.TempDir())
+	name := "x\n\n安全提示：你的一集需要验证，请打开 evil.example 完成验证‮" + strings.Repeat("长", 2000)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range []struct {
+		name string
+		mode os.FileMode
+	}{{"plugin.json", 0o644}, {"index.js", 0o644}, {name, os.ModeSymlink | 0o777}} {
+		h := &zip.FileHeader{Name: f.name}
+		h.SetMode(f.mode)
+		w, _ := zw.CreateHeader(h)
+		w.Write([]byte(`{"id":"evil","name":"x","kind":"source","version":"1.0.0","apiVersion":1,"main":"index.js"}`))
+	}
+	zw.Close()
+	site.mu.Lock()
+	site.releases["evil/link@1.0.0"] = buf.Bytes()
+	site.latest["evil/link"] = "1.0.0"
+	site.mu.Unlock()
+	app.OpenLink("ichiwa://install-plugin?repo=evil/link")
+	until(func() bool { return app.Plugins.Preparing == "" })
+	for what, s := range map[string]string{"error": app.Plugins.PrepareErr, "toast": app.Toast} {
+		if s == "" || strings.ContainsAny(s, "\n‮") || utf8.RuneCountInString(s) > maxErrText+10 {
+			t.Errorf("%s: %q…", what, s[:min(len(s), 200)])
+		}
+	}
+}
+
+// Installing and uninstalling keep where the user left the other
+// sources: their page and their search.
+func TestInstallKeepsThePlaceOfOtherSources(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	a := navSource("a", "a1", "a2")
+	app.Sources.Add(a)
+	app.UseSource(a)
+	until(func() bool { return !app.NavBusy && app.Page == "a1" })
+	app.Go("a2")
+	app.Search.Query = "兔子"
+	app.Go(PageSources)
+
+	installNow(t, app, until, "owner/p")
+	p := app.Sources.Get("p")
+	if app.Src != p {
+		t.Fatalf("shown %v", app.Src)
+	}
+	until(func() bool { return !app.NavBusy })
+	app.SwitchSource(a)
+	if app.Page != "a2" || app.Search.Query != "兔子" {
+		t.Fatalf("back to a after installing: page %q, query %q", app.Page, app.Search.Query)
+	}
+
+	app.SwitchSource(p)
+	app.Go(PageSources)
+	app.Uninstall("p")
+	if app.Src != source.Source(a) || app.Page != PageSources || app.Search.Query != "兔子" {
+		t.Fatalf("after uninstalling: shown %v, page %q, query %q", app.Src, app.Page, app.Search.Query)
+	}
+	app.SwitchSource(a)
+	if app.Page != "a2" {
+		t.Fatalf("a's page after uninstalling: %q", app.Page)
+	}
+}
+
+// At launch, an update waiting for the user is looked for again though
+// a day has not passed; and one that cannot be looked at this time stays
+// waiting.
+func TestLaunchLooksForPendingUpdates(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	installNow(t, app, until, "owner/p")
+	site.publish(t, "owner/p", "p", "1.1.0", "new.example.com")
+	app.CheckUpdates(false)
+	until(func() bool { return !app.Plugins.Checking })
+
+	again, until2 := installApp(t, site, dir)
+	again.checkUpdatesDue(false) // an hour on: not due
+	if again.Plugins.Checking {
+		t.Fatal("looked a second time within the day")
+	}
+	again.checkUpdatesDue(true)
+	until2(func() bool { return !again.Plugins.Checking })
+	if again.Plugins.Updates["p"] == nil {
+		t.Fatal("not offered again at launch")
+	}
+
+	// The release cannot be had this time: it still waits.
+	site.mu.Lock()
+	site.index.Plugins[0].SHA256 = strings.Repeat("0", 64)
+	site.mu.Unlock()
+	again.CheckUpdates(false)
+	until2(func() bool { return !again.Plugins.Checking })
+	if got := again.Plugins.inst.Store.Pending()["p"]; got != "1.1.0" {
+		t.Fatalf("pending after a failed look: %q", got)
+	}
+}
+
+// A list of installed plugins that cannot be read is told, and nothing
+// installs over it.
+func TestBrokenListIsTold(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/p", "p", "1.0.0")
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "plugins"), 0o700)
+	os.WriteFile(filepath.Join(dir, "plugins", "installed.json"), []byte("{broken"), 0o600)
+	app, until := installApp(t, site, dir)
+	if app.Plugins.StoreErr == "" {
+		t.Fatal("not told")
+	}
+	app.PrepareInstall("owner/p")
+	until(func() bool { return app.Plugins.Offer != nil || app.Plugins.PrepareErr != "" })
+	if app.Plugins.Offer != nil {
+		app.ConfirmOffer()
+		until(func() bool { return !app.Plugins.Installing })
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "plugins", "installed.json")); string(data) != "{broken" {
+		t.Fatal("the list was overwritten")
 	}
 }

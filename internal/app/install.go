@@ -62,6 +62,9 @@ type InstallState struct {
 	LoadErr map[string]string
 	// Checking tells updates are being looked for.
 	Checking bool
+	// StoreErr tells the list of installed plugins could not be read,
+	// and nothing installs or uninstalls meanwhile.
+	StoreErr string
 }
 
 func (app *App) indexPath() string { return filepath.Join(app.DataDir, "plugins", "index.json") }
@@ -73,9 +76,13 @@ func (app *App) initInstalled(f *plugin.Fetcher) {
 		f.Index = plugin.DevIndex(app.version)
 	}
 	st.inst = &plugin.Installer{Fetcher: f, Store: plugin.OpenStore(filepath.Join(app.DataDir, "plugins")), AppVersion: app.version}
-	if b := st.inst.Store.Broken; b != "" {
-		log.Printf("plugins: installed.json: %s", b)
-		app.Toast = "装好的片源列表读不出来，已另存为 installed.json.broken"
+	if store := st.inst.Store; store.Broken != "" {
+		log.Printf("plugins: installed.json: %s", store.Broken)
+		if store.ReadOnly() {
+			st.StoreErr = "装好的片源列表读不出来，暂时不能安装、更新或卸载。重启一集再试；还不行请到 GitHub 反馈。"
+		} else {
+			app.Toast = "装好的片源列表坏了，已从备份恢复"
+		}
 	}
 	st.Updates, st.Blocked, st.LoadErr = map[string]*plugin.Offer{}, map[string]bool{}, map[string]string{}
 	if data, err := os.ReadFile(app.indexPath()); err == nil {
@@ -91,7 +98,7 @@ func (app *App) initInstalled(f *plugin.Fetcher) {
 		}
 		if err != nil {
 			log.Printf("plugins: %s: %v", rec.ID, err)
-			st.LoadErr[rec.ID] = err.Error()
+			st.LoadErr[rec.ID] = installErrText(err)
 			continue
 		}
 		app.Sources.addInstalled(p)
@@ -304,6 +311,9 @@ func (app *App) PrepareInstall(repo string) {
 }
 
 // installErrText is what the user is told of a failed install.
+// Errors may hold what a plugin package says, file names included: they
+// show cleaned and short, on one line, so that no page can make the app
+// seem to say something.
 func installErrText(err error) string {
 	switch {
 	case errors.Is(err, plugin.ErrIndexVersion):
@@ -311,8 +321,11 @@ func installErrText(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "下载超时，稍后再试"
 	}
-	return err.Error()
+	return plugin.CleanText(err.Error(), maxErrText)
 }
+
+// maxErrText is how many characters of an error show.
+const maxErrText = 120
 
 // describe is an error with its cause, for the log.
 func describe(err error) string {
@@ -359,9 +372,11 @@ func (app *App) ConfirmOffer() {
 			return
 		}
 		app.applied(o, p)
-		if !loaded {
+		// A new source shows, unless the developer mode's plugin of its
+		// id stands in for it; the source left keeps where it was.
+		if !loaded && app.Sources.Get(p.Info().ID) == source.Source(p) {
 			app.SetSourceOn(p.Info().ID, true)
-			app.UseSource(p)
+			app.SwitchSource(p)
 		}
 	})
 }
@@ -414,14 +429,19 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 		app.Toast = p.Info().Name + "已更新到 " + p.Info().Version
 	}
 	app.markBlocked()
+	// The developer mode's plugin of the same id stays the one shown
+	// and used (§13): nothing it shows reloads.
+	if app.Sources.Get(id) != source.Source(p) {
+		app.Toast += "；开发者模式正在用同一个片源"
+		return
+	}
 	// What it showed loads again from the new code.
-	if app.Src != nil && app.Src.Info().ID == id {
-		if fresh {
-			app.useOnPage(p)
-		} else {
-			app.refreshSource()
-		}
-	} else {
+	switch {
+	case app.Src == source.Source(p):
+		app.refreshSource()
+	case fresh && app.Src != nil && app.Src.Info().ID == id:
+		app.useOnPage(p) // in place of the built-in source
+	default:
 		delete(app.kept, id)
 	}
 }
@@ -444,7 +464,7 @@ func (app *App) Uninstall(id string) {
 	}
 	name := app.SourceName(id)
 	if err := st.inst.Store.Remove(id); err != nil {
-		app.Toast = "卸载失败：" + err.Error()
+		app.Toast = "卸载失败：" + installErrText(err)
 		return
 	}
 	s := app.Sources.installedSource(id)
@@ -455,22 +475,38 @@ func (app *App) Uninstall(id string) {
 	delete(st.Updates, id)
 	delete(st.Blocked, id)
 	delete(st.LoadErr, id)
-	if app.DataDir != "" {
+	// The developer mode's plugin of the same id keeps its data, which
+	// it shares.
+	if app.DataDir != "" && !(app.Dev.Plugin != nil && app.Dev.Plugin.Info().ID == id) {
 		_ = os.RemoveAll(filepath.Join(app.DataDir, "plugins", "data", id))
 	}
 	if s != nil && app.Src == s {
-		// A source of its id that is left, or another.
+		// A source of its id that is left, or another, where the user
+		// left it.
 		back := app.Sources.Get(id)
 		if back == nil || !app.SourceOn(id) {
 			back = app.firstOn()
 		}
-		app.useOnPage(back)
+		app.switchOnPage(back)
 	}
 	delete(app.kept, id)
 	if st.Offer != nil && st.Offer.Manifest().ID == id && !st.Installing {
 		st.Offer, st.OfferOpen = nil, false
 	}
 	app.Toast = "已卸载" + name + "，观看记录还在"
+}
+
+// switchOnPage shows s where the user left it, staying on the app's page
+// shown, as the sources page an uninstall happens on.
+func (app *App) switchOnPage(s source.Source) {
+	page := app.Page
+	app.SwitchSource(s)
+	if appPage(page) {
+		for len(app.Stack) > 0 {
+			app.CloseCollection()
+		}
+		app.Page, app.Lib.Page = page, page
+	}
 }
 
 // CheckUpdates looks for updates of the installed plugins now: those
@@ -489,6 +525,9 @@ func (app *App) CheckUpdates(manual bool) {
 		idx, stale, err := app.readIndex(ctx)
 		app.dispatch(func() { app.setIndex(idx, stale, err) })
 		var found, failed int
+		// What waited stays waiting when its plugin cannot be looked at
+		// this time.
+		was := st.inst.Store.Pending()
 		pending := map[string]string{}
 		if idx != nil {
 			for _, rec := range recs {
@@ -498,6 +537,9 @@ func (app *App) CheckUpdates(manual bool) {
 				case err != nil:
 					// It is looked at again the next day, as the rest.
 					failed++
+					if v, ok := was[rec.ID]; ok {
+						pending[rec.ID] = v
+					}
 					log.Printf("plugins: update %s: %s", rec.ID, describe(err))
 				case o == nil:
 				case len(o.Added) > 0:
@@ -546,15 +588,19 @@ func (app *App) CheckUpdates(manual bool) {
 // at launch also when updates wait for the user, to offer them again.
 func (app *App) watchUpdates() {
 	time.Sleep(20 * time.Second)
-	store := app.Plugins.inst.Store
-	if len(store.Pending()) > 0 {
-		app.dispatch(func() { app.CheckUpdates(false) })
-	}
+	app.dispatch(func() { app.checkUpdatesDue(true) })
 	for {
-		if time.Since(store.Checked()) >= UpdateInterval {
-			app.dispatch(func() { app.CheckUpdates(false) })
-		}
 		time.Sleep(time.Hour)
+		app.dispatch(func() { app.checkUpdatesDue(false) })
+	}
+}
+
+// checkUpdatesDue looks for updates when a day passed since the last
+// look, or, at launch, when updates wait for the user.
+func (app *App) checkUpdatesDue(launch bool) {
+	store := app.Plugins.inst.Store
+	if time.Since(store.Checked()) >= UpdateInterval || launch && len(store.Pending()) > 0 {
+		app.CheckUpdates(false)
 	}
 }
 

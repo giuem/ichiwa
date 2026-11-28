@@ -380,14 +380,7 @@ func (app *App) UnloadDev() {
 			back = app.firstOn()
 		}
 		// Another source shows where the user left it.
-		page := app.Page
-		app.SwitchSource(back)
-		if appPage(page) {
-			for len(app.Stack) > 0 {
-				app.CloseCollection()
-			}
-			app.Page, app.Lib.Page = page, page
-		}
+		app.switchOnPage(back)
 	}
 	delete(app.kept, p.Info().ID)
 }
