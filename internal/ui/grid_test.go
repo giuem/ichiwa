@@ -39,7 +39,7 @@ func builtCards(tt *ui.Tester) int {
 
 func gridView(app *App, sc *ui.ScrollState, cards []Card) func(c *ui.Context) {
 	return func(c *ui.Context) {
-		ui.Scroll(c).TrackScroll(sc).Grow(1).Children(func() { app.grid(c, sc, cards, episodesExtras) })
+		ui.Scroll(c).TrackScroll(sc).Grow(1).Children(func() { app.grid(c, gridIn{sc: sc}, cards, episodesExtras) })
 	}
 }
 
@@ -119,7 +119,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeRecord] + rowGap)}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
-			app.grid(c, &sc, cards, recordsExtras(c, app, cols))
+			app.grid(c, gridIn{sc: &sc}, cards, recordsExtras(c, app, cols))
 		})
 	}, 1100, 700)
 	tt.Frame()
@@ -168,7 +168,7 @@ func TestGridRestoresItsPlace(t *testing.T) {
 			ui.Scroll(c).TrackScroll(sc).Grow(1).Children(func() {
 				ui.Box(c).Height(2000) // two screens and more
 				extras := recordsExtras(c, app, cols)
-				app.grid(c, sc, cards, func(i int, s Card) cardExtras {
+				app.grid(c, gridIn{sc: sc}, cards, func(i int, s Card) cardExtras {
 					x := extras(i, s)
 					// Its corner is drawn as the card is built.
 					x.corner = func() {
@@ -212,6 +212,74 @@ func TestGridRestoresItsPlace(t *testing.T) {
 	}
 }
 
+// Two grids in one scroll container, beginning with the same card, as a
+// section and the list of a collection's page may, each come back where
+// they were.
+func TestGridsRestoreTheirPlaces(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	section := manyCards(0, 40)
+	for i := range section {
+		section[i].Title = "甲" + section[i].Title
+	}
+	cards := manyCards(0, 600)
+	var sc ui.ScrollState
+	frames := 0
+	first := map[string]bool{} // the cards the first frame back built
+	extras := func(i int, s Card) cardExtras {
+		x := episodesExtras(i, s)
+		x.corner = func() {
+			if frames == 1 {
+				first[s.Title] = true
+			}
+		}
+		return x
+	}
+	page := func(c *ui.Context) {
+		frames++
+		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
+			ui.Box(c).Height(1500)
+			app.grid(c, gridIn{&sc, "section0"}, section, extras)
+			ui.Box(c).Height(1500)
+			app.grid(c, gridIn{&sc, "results"}, cards, extras)
+		})
+	}
+	tt := ui.NewTester(page, 1100, 700)
+	tt.Frame()
+	var marks []float32
+	var wants []map[string]ui.Rect
+	for _, to := range []float32{4000, 20000} {
+		for sc.Y < to {
+			sc.Y += 500
+			tt.Frame()
+		}
+		marks = append(marks, sc.Y)
+		wants = append(wants, shownCards(tt, 700))
+	}
+	for k, want := range wants {
+		if len(want) == 0 {
+			t.Fatalf("nothing shows scrolled to %v", marks[k])
+		}
+		app.cardGrid.rest = nil
+		sc.Y = marks[k]
+		frames = 0
+		clear(first)
+		tt2 := ui.NewTester(page, 1100, 700)
+		tt2.Frame()
+		for name, r := range want {
+			if !first[name] {
+				t.Errorf("%s isn't built in the first frame back to %v", name, marks[k])
+			}
+			got, ok := tt2.AccessByRole(ui.RoleButton, name)
+			if !ok {
+				t.Fatalf("%s doesn't show back at %v", name, marks[k])
+			}
+			if abs32(got.Bounds.Y-r.Y) > 1 || got.Bounds.X != r.X {
+				t.Errorf("%s is at %+v back at %v, was at %+v", name, got.Bounds, marks[k], r)
+			}
+		}
+	}
+}
+
 // The card with the keyboard focus keeps it scrolled away, and Tab goes on
 // from it to the next, in a row the grid had left unbuilt.
 func TestGridKeepsTheFocus(t *testing.T) {
@@ -221,7 +289,7 @@ func TestGridKeepsTheFocus(t *testing.T) {
 	var sc ui.ScrollState
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
-			app.grid(c, &sc, cards, func(i int, s Card) cardExtras {
+			app.grid(c, gridIn{sc: &sc}, cards, func(i int, s Card) cardExtras {
 				x := episodesExtras(i, s)
 				x.onClick = func() {} // a click only focuses the card
 				return x
