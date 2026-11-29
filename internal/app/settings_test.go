@@ -104,7 +104,7 @@ func TestSourceSettings(t *testing.T) {
 		t.Fatalf("settings.json: %v", err)
 	}
 	app.OpenSettings("s")
-	if st := app.Plugins; app.Page != PageSources || st.Marked != "s" || !st.Reveal || !st.FocusSetup || st.Tab != TabInstalled {
+	if st := app.Plugins; app.Page != PageSources || st.Marked != "s" || !st.MarkedDev || !st.Reveal || !st.FocusSetup || st.Tab != TabInstalled {
 		t.Errorf("OpenSettings: page %q, marked %q, reveal %v, focus %v", app.Page, st.Marked, st.Reveal, st.FocusSetup)
 	}
 	// The sources page reads the index, which it saves: before the

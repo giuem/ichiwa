@@ -79,6 +79,13 @@ func (app *App) Account(s source.Source) *source.Account {
 	return st.acct
 }
 
+// AccountKnown tells whether s said who is signed in, if anyone: until
+// it has, the app offers neither to sign in nor out.
+func (app *App) AccountKnown(s source.Source) bool {
+	st := app.accounts[s]
+	return st != nil && st.known
+}
+
 // loadAccount asks s for its account again: after it is turned on, a
 // sign-in or a sign-out. A source turned off, or whose required settings
 // are not filled in, is not asked (§14).

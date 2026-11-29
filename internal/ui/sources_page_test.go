@@ -115,6 +115,22 @@ func TestPluginCardSettings(t *testing.T) {
 		t.Errorf("the choice shows: %q", tt.Texts())
 	}
 
+	// What is typed is kept as the page is left without the focus
+	// leaving the field, as ⌘F leaves it.
+	full := ui.NewTester(app.view, 1100, 900)
+	full.Frame()
+	focusField(t, full, "API 密钥")
+	full.Type("2")
+	app.Go(core.PageSearch)
+	full.Frame()
+	if p.Setting("key") != "k12" {
+		t.Errorf("left with ⌘F: %q", p.Setting("key"))
+	}
+	if len(app.src.shown) != 0 {
+		t.Error("the page left, a password stays shown")
+	}
+	app.Go(core.PageSources)
+
 	// Turned off, the card has no settings.
 	app.SetSourceOn("userserver", false)
 	tt.Frame()
@@ -138,9 +154,7 @@ func TestOpenSettingsFocuses(t *testing.T) {
 	app.Go("")
 	tt.Frame()
 	// The sidebar marks it.
-	if _, ok := tt.Access(plugin.SetupMessage); !ok {
-		t.Error("the switcher does not mark a source not set up")
-	}
+	accessOf(t, tt, ui.RoleMenuButton, "片源：自己的服务器，"+plugin.SetupMessage)
 	if err := tt.Click("打开设置"); err != nil {
 		t.Fatal(err)
 	}
@@ -261,5 +275,36 @@ func TestBrokenCard(t *testing.T) {
 	tt.Frame()
 	if got := strings.Join(tt.Menu(), "|"); !strings.Contains(got, "重新安装") || !strings.Contains(got, "卸载…") {
 		t.Fatalf("menu = %q", got)
+	}
+}
+
+// In a narrow window the controls of a card go under its name, not the
+// name squeezed beside them; in a wide one, beside it.
+func TestCardControlsWrap(t *testing.T) {
+	app := viewApp(t, lightPalette(), settingsPlugin(t))
+	app.Go(core.PageSources)
+	for _, w := range []int{1200, sidebarWidth + 400} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				ui.Column(c).Width(sidebarWidth).Shrink(0)
+				ui.Column(c).Grow(1).Children(func() { app.content(c) })
+			})
+		}, w, 900)
+		tt.Frame()
+		// The note under the name, in the column of what is said.
+		note := accessOf(t, tt, ui.RoleAlert, plugin.SetupMessage).Bounds
+		sw := accessOf(t, tt, ui.RoleSwitch, "打开自己的服务器").Bounds
+		below := sw.Y >= note.Y+note.H
+		if below != (w < 1000) {
+			t.Errorf("at %d wide, the switch at %+v, the note at %+v", w, sw, note)
+		}
+		// The controls stay on one line.
+		more := accessOf(t, tt, ui.RoleMenuButton, "自己的服务器的更多操作").Bounds
+		if d := (more.Y + more.H/2) - (sw.Y + sw.H/2); d > sw.H/2 || d < -sw.H/2 {
+			t.Errorf("at %d wide, the menu at %+v, the switch at %+v", w, more, sw)
+		}
+		if note.H > 2*note.W {
+			t.Errorf("at %d wide, what is said is squeezed: %+v", w, note)
+		}
 	}
 }

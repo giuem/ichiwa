@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -27,17 +28,21 @@ type sourcesState struct {
 	// query is what is typed in Discover's search.
 	query string
 	// drafts are the values of the settings as typed, by plugin and
-	// key (settingKey); editing tells those that had the focus in the
-	// last frame, errs why a value was not saved, and shown the
-	// passwords shown.
+	// key (settingKey); editing are those that have the focus, built
+	// those built in this frame, errs why a value was not saved, and
+	// shown the passwords shown.
 	drafts  map[string]*string
-	editing map[string]bool
+	editing map[string]draftOf
+	built   map[string]bool
 	errs    map[string]string
 	shown   map[string]bool
 	// hosts are the plugins whose hosts are all listed.
 	hosts map[string]bool
 	// devOpen shows the dialog of the developer mode.
 	devOpen bool
+	// repoShown tells the dialog of a repository showed in the last
+	// frame, to tell it closed.
+	repoShown bool
 }
 
 // tileSize is the size of the icon at the start of a plugin's card.
@@ -155,8 +160,8 @@ func (app *App) installedTab(c *ui.Context) {
 		recs := app.InstalledList()
 		all := app.Sources.All()
 		if len(recs) > 0 || len(all) > 0 {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Margin(0, 0, 2).Children(func() {
-				ui.Text(c, "打开的片源会出现在侧栏顶部，可以随时切换。").FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(0)
+			ui.Row(c).GapX(12).GapY(8).AlignItems(ui.Center).Wrap().Margin(0, 0, 2).Children(func() {
+				ui.Text(c, "打开的片源会出现在侧栏顶部，可以随时切换。").FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(200)
 				if len(recs) > 0 {
 					app.secondary(c.Key("check"), iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
 						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
@@ -198,48 +203,47 @@ type cardNote struct {
 }
 
 // pluginCard is a plugin's card: in its head, its icon, what is said of
-// it and its controls at the end; under a hairline, body, if there is
+// it and its controls at the end, which go to a line of their own when
+// they leave it too little room; under a hairline, body, if there is
 // one, lined up with what is said. One turned off fades, but for its
-// controls. The one marked is ringed in the accent, and scrolled to as
-// it first shows.
-func (app *App) pluginCard(c *ui.Context, id, name string, on bool, tile, about, controls, body func()) {
+// controls. The one marked is ringed in the accent, and scrolled to as it
+// first shows, unless reveal leaves that to a part of its body.
+func (app *App) pluginCard(c *ui.Context, marked bool, name string, on, reveal bool, tile, about, controls, body func()) {
 	p := app.pal
 	st := &app.Plugins
 	fade := ternary[float32](on, 1, 0.5)
 	card := ui.Column(c).Radius(14).Background(p.bg).Role(ui.RoleGroup).Label(name)
-	marked := card.AnimateTo("marked", boolf(st.Marked == id), ui.Animation{Duration: 240 * time.Millisecond})
-	card.Border(1, p.hairline.Mix(p.accent, marked)).
+	ring := card.AnimateTo("marked", boolf(marked), ui.Animation{Duration: 240 * time.Millisecond})
+	card.Border(1, p.hairline.Mix(p.accent, ring)).
 		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04)).
-		Shadow(0, 0, 0, 3*marked, p.accent.Alpha(0.2*marked))
-	if st.Marked == id && st.Reveal {
+		Shadow(0, 0, 0, 3*ring, p.accent.Alpha(0.2*ring))
+	if marked && reveal && st.Reveal {
 		st.Reveal = false
-		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+		// Its start in view: a card taller than the page shows its head.
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart, Animation: &ui.Smooth})
 	}
-	// In a narrow window the controls go under what is said, and the
-	// body takes the width of the card.
-	narrow := app.contentWidth(c) < 460
+	inner := app.cardInner(c)
+	// In a narrow window the body takes the width of the card.
+	narrow := inner < 360
 	card.Children(func() {
-		head := func() {
+		ui.Row(c).Padding(14, 16).GapX(12).GapY(8).AlignItems(ui.Center).Wrap().MinHeight(tileSize + 28).Children(func() {
 			ui.Box(c).Shrink(0).Opacity(fade).Children(tile)
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Opacity(fade).Children(about)
-			if !narrow {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(controls)
-			}
-		}
-		if narrow {
-			ui.Column(c).Padding(14, 16, 10).Gap(8).Children(func() {
-				ui.Row(c).Gap(12).AlignItems(ui.Start).Children(head)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(controls)
-			})
-		} else {
-			ui.Row(c).Padding(14, 16).Gap(12).AlignItems(ui.Center).MinHeight(tileSize + 28).Children(head)
-		}
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(min(220, inner-tileSize-12)).Gap(3).Opacity(fade).Children(about)
+			// Alone on its line, it takes the line, its controls at the
+			// end; beside what is said, as little room as they need.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Grow(0.001).Children(controls)
+		})
 		if body == nil {
 			return
 		}
 		ui.Box(c).Height(1).Background(p.hairline)
 		ui.Column(c).Padding(14, 16, 16, ternary[float32](narrow, 16, 16+tileSize+12)).Gap(14).Children(body)
 	})
+}
+
+// cardInner is how wide the inside of a card is.
+func (app *App) cardInner(c *ui.Context) float32 {
+	return min(app.contentWidth(c), cardMaxW) - 32
 }
 
 // cardAbout is what a card says of its plugin: its name and version,
@@ -339,7 +343,7 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 	from, repo, badge := "", "", ""
 	switch {
 	case dev:
-		from, badge = "来自 "+shortPath(plugin.CleanText(app.Dev.Dir, 1024), 60), "开发者模式"
+		from, badge = "来自 "+app.devPath(c), "开发者模式"
 	case installed:
 		from, repo = rec.From(), rec.Repo
 	}
@@ -355,6 +359,7 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 	if acct != nil {
 		signedIn = "已登录：" + acct.Name
 	}
+	marked := st.Marked == id && st.MarkedDev == dev
 	var notes []cardNote
 	if on && app.NeedsSetup(s) {
 		notes = append(notes, cardNote{plugin.SetupMessage, true})
@@ -363,10 +368,18 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 		notes = append(notes, app.updateNotes(id)...)
 	}
 	var body func()
+	// The first required setting not filled in takes the focus, once,
+	// when the settings were asked for, and is scrolled to.
+	focus := ""
 	if on && plug != nil {
-		body = func() { app.cardBody(c, id, plug) }
+		if marked && st.FocusSetup {
+			if missing := plug.MissingSettings(); len(missing) > 0 {
+				focus = missing[0].Key
+			}
+		}
+		body = func() { app.cardBody(c, id, plug, focus) }
 	}
-	app.pluginCard(c, id, info.Name, on, func() {
+	app.pluginCard(c, marked, info.Name, on, focus == "", func() {
 		app.pluginTile(c, info, repo, tileSize)
 	}, func() {
 		app.cardAbout(c, info.Name, info.Version, badge, from, repo, signedIn, notes)
@@ -376,7 +389,8 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 			pillButton(c.Key("update"), nil, "更新到 "+v, app.pal.accent.Alpha(0.12), app.pal.accent).
 				Label("把" + info.Name + "更新到 " + v).Disabled(st.Busy()).OnClick(func() { app.ConfirmUpdate(id) })
 		}
-		if on && core.CanSignIn(s) && !app.NeedsSetup(s) {
+		// Neither until the source said who is signed in.
+		if on && core.CanSignIn(s) && !app.NeedsSetup(s) && app.AccountKnown(s) {
 			if acct != nil {
 				app.secondary(c.Key("signout"), nil, "退出登录").Label("退出" + info.Name + "的登录").OnClick(func() { app.SignOut(id) })
 			} else {
@@ -499,20 +513,26 @@ func (app *App) closeDev() {
 // and the ways to load it again or leave.
 func (app *App) devFailedCard(c *ui.Context) {
 	p := app.pal
-	dir := plugin.CleanText(app.Dev.Dir, 1024)
 	name := plugin.CleanText(filepath.Base(app.Dev.Dir), 64)
-	app.pluginCard(c, "", name, true, func() {
+	app.pluginCard(c, false, name, true, false, func() {
 		monogram(c, name, app.Dev.Dir, tileSize)
 	}, func() {
-		app.cardAbout(c, name, "", "开发者模式", "来自 "+shortPath(dir, 60), "", "", []cardNote{{"加载失败", true}})
+		app.cardAbout(c, name, "", "开发者模式", "来自 "+app.devPath(c), "", "", []cardNote{{"加载失败", true}})
 	}, func() {
 		app.cardMenu(c, name, func(m *ui.Menu) {
 			app.revealItem(m, app.Dev.Dir)
 			app.devItems(m)
 		})
 	}, func() {
-		ui.Text(c, app.Dev.Err).FontSize(12.5).TextColor(p.text).LineHeight(1.5).Selectable()
+		ui.Text(c, plugin.CleanText(app.Dev.Err, 600)).FontSize(12.5).TextColor(p.text).LineHeight(1.5).Selectable()
 	})
+}
+
+// devPath is the folder of the developer mode, cleaned, and shortened in
+// the middle to about the width of a card.
+func (app *App) devPath(c *ui.Context) string {
+	n := max(24, int((app.cardInner(c)-tileSize-12-40)/6.5))
+	return shortPath(plugin.CleanText(app.Dev.Dir, 1024), n)
 }
 
 // brokenCard is a plugin installed that does not show: one that does
@@ -532,7 +552,10 @@ func (app *App) brokenCard(c *ui.Context, rec plugin.Installed) {
 	if !loaded {
 		notes = append([]cardNote{{"加载失败", true}}, notes...)
 	}
-	app.pluginCard(c, id, name, loaded, func() {
+	// One that did not load does not fade: what it says is to be read.
+	// One behind the developer mode's is not in use, and fades.
+	marked := st.Marked == id && !st.MarkedDev
+	app.pluginCard(c, marked, name, !loaded, true, func() {
 		app.pluginTile(c, info, rec.Repo, tileSize)
 	}, func() {
 		app.cardAbout(c, name, rec.Version, "", rec.From(), rec.Repo, "", notes)
@@ -560,21 +583,13 @@ func (app *App) brokenCard(c *ui.Context, rec plugin.Installed) {
 }
 
 // cardBody is what a card of a plugin turned on shows under its head:
-// what it may reach, and its settings.
-func (app *App) cardBody(c *ui.Context, id string, plug *plugin.Plugin) {
+// what it may reach, and its settings; focus is the key of the setting
+// that takes the focus.
+func (app *App) cardBody(c *ui.Context, id string, plug *plugin.Plugin, focus string) {
 	m := plug.Manifest()
 	app.permissionLine(c.Key("perms"), id, m)
 	if len(m.Settings) == 0 {
 		return
-	}
-	// The first required setting not filled in takes the focus, once,
-	// when the settings were asked for.
-	focus := ""
-	if st := &app.Plugins; st.Marked == id && st.FocusSetup {
-		st.FocusSetup = false
-		if missing := plug.MissingSettings(); len(missing) > 0 {
-			focus = missing[0].Key
-		}
 	}
 	ui.Grid(c.Key("settings")).Columns(app.settingColumns(c)).GapX(24).GapY(16).Children(func() {
 		for _, s := range m.Settings {
@@ -638,58 +653,96 @@ func (app *App) settingColumns(c *ui.Context) int {
 func settingKey(id, key string) string { return id + "\x00" + key }
 
 // settingField is a setting of the plugin id: its label, its control,
-// its help and why a value was not kept. focus gives it the focus.
+// its help and why a value was not kept. focus gives it the focus, and
+// scrolls to it.
 func (app *App) settingField(c *ui.Context, id string, s plugin.Setting, focus bool) {
 	p := app.pal
 	k := settingKey(id, s.Key)
 	cur := app.Setting(id, s.Key)
 	ui.Column(c).Gap(6).MinWidth(0).Children(func() {
+		var control ui.Element
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(20).Children(func() {
 			ui.Text(c, s.Label).FontSize(12.5).FontWeight(600).TextColor(p.text).Shrink(1).MinWidth(0)
 			if s.Required {
 				ui.Text(c, "必填").FontSize(11).TextColor(p.faint).Shrink(0)
 			}
-			if s.Type != plugin.SettingBoolean {
-				return
-			}
-			ui.Spacer(c)
-			on := cur == "true"
-			sw := ui.Switch(c.Key("switch"), &on).Label(s.Label).OnClick(func() { app.saveSetting(id, s, ternary(on, "true", "false")) })
-			if focus {
-				sw.Focus()
+			switch s.Type {
+			case plugin.SettingBoolean:
+				ui.Spacer(c)
+				on := cur == "true"
+				control = ui.Switch(c.Key("switch"), &on).Label(s.Label).OnClick(func() { app.saveSetting(id, s, ternary(on, "true", "false")) })
+			case plugin.SettingPassword:
+				// Shown on the label's line, to leave the field its width.
+				ui.Spacer(c)
+				shown := app.src.shown[k]
+				b := ui.ButtonBase(c.Key("show")).Padding(0, 4).Radius(4).Label(ternary(shown, "隐藏", "显示") + s.Label)
+				b.Children(func() {
+					ui.Text(c, ternary(shown, "隐藏", "显示")).FontSize(12).TextColor(ternary(b.Hovered(), p.text, p.accent))
+				})
+				if b.Clicked() {
+					if app.src.shown == nil {
+						app.src.shown = map[string]bool{}
+					}
+					app.src.shown[k] = !shown
+				}
 			}
 		})
 		switch s.Type {
 		case plugin.SettingBoolean:
 		case plugin.SettingSelect:
-			app.selectSetting(c, id, s, cur, focus)
+			control = app.selectSetting(c, id, s, cur)
 		default:
-			app.textSetting(c, id, s, cur, focus)
+			control = app.textSetting(c, id, s, cur)
+		}
+		if s.Help != "" {
+			control.Description(s.Help)
+		}
+		if focus {
+			control.Focus()
+			control.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+			app.Plugins.FocusSetup, app.Plugins.Reveal = false, false
 		}
 		if s.Help != "" || s.Link != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Wrap().Children(func() {
 				if s.Help != "" {
-					ui.Text(c, s.Help).FontSize(12).TextColor(p.muted).LineHeight(1.4).Shrink(1).MinWidth(0)
+					ui.Text(c, s.Help).FontSize(12).TextColor(p.muted).LineHeight(1.4).Shrink(1).MinWidth(0).AccessHidden(true)
 				}
 				if s.Link != "" {
 					l := ui.Link(c, "获取", s.Link).FontSize(12).TextColor(p.accent).Label("获取" + s.Label)
-					tooltip(c, l, "在浏览器里打开")
+					tooltip(c, l, "在浏览器里打开 "+linkHost(s.Link))
 				}
 			})
 		}
 		if msg := app.src.errs[k]; msg != "" {
-			ui.Text(c, msg).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
+			control.ErrorMessage(ui.Text(c, msg).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert))
 		}
 	})
 }
 
+// linkHost is the host of a link, as its tooltip says where it goes.
+func linkHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
+// draftOf is what is known of a setting being typed in, to keep it
+// when its field goes without the focus leaving it.
+type draftOf struct {
+	id string
+	s  plugin.Setting
+}
+
 // textSetting is the field of a text, url or password setting: what is
-// typed is kept as Enter is pressed, or the focus leaves it.
-func (app *App) textSetting(c *ui.Context, id string, s plugin.Setting, cur string, focus bool) {
+// typed is kept as Enter is pressed, the focus leaves it, or the field
+// goes, as the page is left (keepDrafts).
+func (app *App) textSetting(c *ui.Context, id string, s plugin.Setting, cur string) ui.Element {
 	st := &app.src
 	k := settingKey(id, s.Key)
 	if st.drafts == nil {
-		st.drafts, st.editing, st.errs, st.shown = map[string]*string{}, map[string]bool{}, map[string]string{}, map[string]bool{}
+		st.drafts, st.editing, st.errs = map[string]*string{}, map[string]draftOf{}, map[string]string{}
+		st.built = map[string]bool{}
 	}
 	d := st.drafts[k]
 	if d == nil {
@@ -698,37 +751,75 @@ func (app *App) textSetting(c *ui.Context, id string, s plugin.Setting, cur stri
 	}
 	// Not being typed in, it shows the value kept, which another may
 	// have changed; but not over a value that was not kept, to fix.
-	if !st.editing[k] && st.errs[k] == "" {
+	_, editing := st.editing[k]
+	if !editing && st.errs[k] == "" {
 		*d = cur
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		in := ui.TextInput(c.Key("input"), d).Label(s.Label).Placeholder(s.Placeholder).Grow(1).MinWidth(0).
-			Invalid(st.errs[k] != "")
-		if s.Type == plugin.SettingPassword && !st.shown[k] {
-			in.Password()
+	in := ui.TextInput(c.Key("input"), d).Label(s.Label).Placeholder(s.Placeholder).MinWidth(0).
+		Invalid(st.errs[k] != "")
+	if s.Type == plugin.SettingPassword && !st.shown[settingKey(id, s.Key)] {
+		in.Password()
+	}
+	if in.Submitted() || in.FocusLeft() {
+		app.saveSetting(id, s, *d)
+	}
+	st.built[k] = true
+	if in.Focused() {
+		st.editing[k] = draftOf{id, s}
+	} else {
+		delete(st.editing, k)
+	}
+	return in
+}
+
+// keepDrafts keeps what was typed in a setting whose field went in this
+// frame with the focus, as the page left for another (⌘F, the menu
+// bar's search) or the plugin's card closed; and hides the passwords
+// shown once the page is left. It runs at the end of every frame.
+func (app *App) keepDrafts() {
+	st := &app.src
+	for k, f := range st.editing {
+		if st.built[k] {
+			continue
 		}
-		if focus {
-			in.Focus()
+		delete(st.editing, k)
+		if d := st.drafts[k]; d != nil {
+			app.saveSetting(f.id, f.s, *d)
 		}
-		if in.Submitted() || in.FocusLeft() {
-			app.saveSetting(id, s, *d)
-		}
-		st.editing[k] = in.Focused()
-		if s.Type == plugin.SettingPassword {
-			shown := st.shown[k]
-			app.secondary(c.Key("show"), nil, ternary(shown, "隐藏", "显示")).Label(ternary(shown, "隐藏", "显示") + s.Label).
-				OnClick(func() { st.shown[k] = !shown })
-		}
-	})
+	}
+	clear(st.built)
+	if app.Page != core.PageSources || app.LogOf != "" || app.Watch != nil {
+		clear(st.shown)
+	}
+}
+
+// forgetDrafts drops what the page keeps of the settings of the plugin
+// id, uninstalled.
+func (app *App) forgetDrafts(id string) {
+	st := &app.src
+	prefix := settingKey(id, "")
+	dropPrefix(st.drafts, prefix)
+	dropPrefix(st.errs, prefix)
+	dropPrefix(st.shown, prefix)
+	dropPrefix(st.editing, prefix)
+}
+
+// dropPrefix takes out of m the keys that start with prefix.
+func dropPrefix[V any](m map[string]V, prefix string) {
+	maps.DeleteFunc(m, func(k string, _ V) bool { return strings.HasPrefix(k, prefix) })
 }
 
 // selectSetting is the menu of a select setting, kept as it is chosen.
-func (app *App) selectSetting(c *ui.Context, id string, s plugin.Setting, cur string, focus bool) {
-	const none = "未选择"
+func (app *App) selectSetting(c *ui.Context, id string, s plugin.Setting, cur string) ui.Element {
+	// "Nothing chosen" is a choice, but for a required setting once one
+	// is, or among options that have one for no value. It is not named
+	// as an option is.
+	none := "未选择"
+	for slices.ContainsFunc(s.Options, func(o plugin.SettingOption) bool { return o.Label == none }) {
+		none = "（" + none + "）"
+	}
 	var labels []string
 	chosen := none
-	// "Nothing chosen" is a choice, but for a required setting once one
-	// is, or among options that have one for no value.
 	if (!s.Required || cur == "") && !slices.ContainsFunc(s.Options, func(o plugin.SettingOption) bool { return o.Value == "" }) {
 		labels = append(labels, none)
 	}
@@ -739,19 +830,16 @@ func (app *App) selectSetting(c *ui.Context, id string, s plugin.Setting, cur st
 		}
 	}
 	sel := ui.Select(c.Key("select"), &chosen, labels).Label(s.Label).MaxWidth(320)
-	if focus {
-		sel.Focus()
-	}
-	if !sel.Changed() {
-		return
-	}
-	v := ""
-	for _, o := range s.Options {
-		if o.Label == chosen {
-			v = o.Value
+	if sel.Changed() {
+		v := ""
+		for _, o := range s.Options {
+			if o.Label == chosen {
+				v = o.Value
+			}
 		}
+		app.saveSetting(id, s, v)
 	}
-	app.saveSetting(id, s, v)
+	return sel
 }
 
 // saveSetting keeps v for the setting s of the plugin id. A value not

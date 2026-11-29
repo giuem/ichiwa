@@ -102,6 +102,9 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	if acct != nil {
 		b.Height(44).Label("片源：" + name + "，已登录：" + acct.Name)
 	}
+	if app.NeedsSetup(app.Src) {
+		b.Label("片源：" + name + "，" + plugin.SetupMessage)
+	}
 	b.Children(func() {
 		app.sourceIcon(c, info, 24)
 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
@@ -109,7 +112,7 @@ func (app *App) sourceSwitch(c *ui.Context) {
 				ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Shrink(1).SingleLine()
 				// Its required settings are not filled in (§14).
 				if app.NeedsSetup(app.Src) {
-					ui.Box(c.Key("setup-dot")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent).Label(plugin.SetupMessage)
+					ui.Box(c.Key("setup-dot")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent)
 				}
 			})
 			// The account signed in, under the name (§14).

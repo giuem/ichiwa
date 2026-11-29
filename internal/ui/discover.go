@@ -162,8 +162,14 @@ func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32
 func (app *App) repoDialog(c *ui.Context) {
 	st := &app.Plugins
 	if !st.RepoOpen {
+		if app.src.repoShown {
+			// Closed with Esc or a click beside it: the check goes too.
+			app.src.repoShown = false
+			app.CloseRepoDialog()
+		}
 		return
 	}
+	app.src.repoShown = true
 	p := app.pal
 	busy := st.Preparing != ""
 	empty := strings.TrimSpace(st.Repo) == ""
@@ -188,7 +194,7 @@ func (app *App) repoDialog(c *ui.Context) {
 			in.ErrorMessage(ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert))
 		}
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, nil, "取消").OnClick(func() { st.RepoOpen = false })
+			app.secondary(c, nil, "取消").OnClick(app.CloseRepoDialog)
 			app.primary(c, nil, ternary(busy, "正在检查…", "安装")).Label("安装").Disabled(st.Busy() || empty).OnClick(install)
 		})
 	})

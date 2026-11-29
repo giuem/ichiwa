@@ -20,12 +20,6 @@ import (
 // before installing or updating, and the one that asks before
 // uninstalling.
 
-// normalizedRepo is a repository as typed, as PrepareInstall takes it.
-func normalizedRepo(s string) string {
-	s = strings.TrimSpace(s)
-	return strings.TrimSuffix(strings.TrimPrefix(s, "https://github.com/"), "/")
-}
-
 // indexList lists the plugins of the index, at most limit of them (0 for
 // all), and says when there is no index or it is not the latest.
 func (app *App) indexList(c *ui.Context, limit int) {
@@ -306,6 +300,7 @@ func (app *App) uninstallDialog(c *ui.Context) {
 			app.primary(c, nil, "卸载").OnClick(func() {
 				app.uninstallAsk, app.uninstallOpen = "", false
 				app.Uninstall(id)
+				app.forgetDrafts(id)
 			})
 		})
 	})

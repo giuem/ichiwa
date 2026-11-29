@@ -188,6 +188,7 @@ func (app *App) view(c *ui.Context) {
 	app.signInDialog(c)
 	if app.Watch != nil {
 		app.watchView(c)
+		app.keepDrafts()
 		return
 	}
 	if c.Vibrancy() {
@@ -206,6 +207,7 @@ func (app *App) view(c *ui.Context) {
 			app.content(c)
 		})
 	})
+	app.keepDrafts()
 	app.Lib.Flush()
 }
 

@@ -77,6 +77,12 @@ func TestSignInViews(t *testing.T) {
 	}
 	tt := ui.NewTester(view, 1000, 700)
 	tt.Frame()
+	// Neither sign in nor out until the source said who is signed in.
+	if _, ok := tt.AccessByRole(ui.RoleButton, "登录账号"); ok {
+		t.Error("sign-in offered before the account is known")
+	}
+	drain(func() bool { return app.AccountKnown(s) })
+	tt.Frame()
 	if err := tt.Click("登录账号"); err != nil {
 		t.Fatal(err)
 	}

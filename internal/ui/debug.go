@@ -198,33 +198,26 @@ func (app *App) tourSources(shot func(string, time.Duration)) {
 	shot("s05-repo-dialog", 2*time.Second)
 	do(func() { app.Plugins.RepoOpen = false; app.src.devOpen = true })
 	shot("s06-dev-dialog", 2*time.Second)
-	do(func() { app.src.devOpen = false; mygo.Theme.SetSource(mygo.ThemeDark) })
-	shot("s07-installed-dark", 3*time.Second)
-	do(func() { app.SetTab(core.TabDiscover) })
-	shot("s08-discover-dark", 3*time.Second)
-	do(func() {
-		if id := app.SourceID(); id != "" {
-			app.askUninstall(id)
+	do(func() { app.src.devOpen = false })
+	// Each width, in the light and the dark appearance.
+	for _, w := range []int{1280, 800, core.MinWindowWidth} {
+		for _, theme := range []mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark} {
+			do(func() {
+				app.win.SetSize(w, 820)
+				mygo.Theme.SetSource(theme)
+				app.SetTab(core.TabInstalled)
+			})
+			name := fmt.Sprintf("s2-%04d-%s", w, theme)
+			shot(name+"-installed", 3*time.Second)
+			do(func() { app.SetTab(core.TabDiscover) })
+			shot(name+"-discover", 3*time.Second)
 		}
-	})
-	shot("s09-uninstall-dark", 2*time.Second)
+	}
 	do(func() {
-		app.uninstallOpen = false
-		app.SetTab(core.TabInstalled)
-		app.win.SetSize(core.MinWindowWidth, 720)
+		app.Plugins.Offer = tourOffer()
+		app.Plugins.OfferOpen = true
 	})
-	shot("s10-narrow-dark", 3*time.Second)
-	do(func() { mygo.Theme.SetSource(mygo.ThemeLight) })
-	shot("s11-narrow", 3*time.Second)
-	do(func() { app.SetTab(core.TabDiscover) })
-	shot("s12-narrow-discover", 3*time.Second)
-	do(func() {
-		if es := app.SortedIndex(); len(es) > 0 {
-			app.Plugins.Offer = tourOffer()
-			app.Plugins.OfferOpen = true
-		}
-	})
-	shot("s13-narrow-offer", 2*time.Second)
+	shot("s30-narrow-offer", 2*time.Second)
 	do(func() { app.Plugins.Offer, app.Plugins.OfferOpen = nil, false; mygo.Theme.SetSource(mygo.ThemeSystem) })
 }
 

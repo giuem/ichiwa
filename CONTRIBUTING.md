@@ -36,6 +36,8 @@ ICHIWA_PLUGIN_INDEX=/tmp/index/plugins.json go tool mygo dev
 
 `ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。没有片源时它截引导页、继续观看、点开一条记录的对话框和片源页；数据目录里有以前版本留下的红果记录时，第一张还会有红果插件的安装确认框（全新的 `HOME` 里没有记录，不会出现）。加载了插件时它走一遍插件的各个页面。
 
+加上 `ICHIWA_TOUR_PART=sources` 时只走片源管理：从插件列表装第一个插件，截发现、确认框、已安装、设置、几个对话框，再在宽、中、窄三种窗口下各截深浅两种外观。配合 `ICHIWA_PLUGIN_DIR=internal/plugin/testdata/userserver` 能看到带设置的开发中插件。和上面一样要用临时 `HOME`。
+
 ## 写片源插件
 
 片源插件不在这个仓库里：每个插件是一个独立的 GitHub 仓库。怎么写、怎么调试、怎么发布见[插件开发指南](docs/plugin-development.md)，插件和一集之间的协议见 [docs/plugin-design.md](docs/plugin-design.md)。

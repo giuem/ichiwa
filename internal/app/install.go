@@ -47,6 +47,12 @@ type InstallState struct {
 	// none; PrepareErr is why it failed.
 	Preparing  string
 	PrepareErr string
+	// prepareGen counts the checks of repositories, prepareStop stops
+	// the one under way, and prepareDialog tells it shows in the dialog
+	// of a repository, which closed, gives it up.
+	prepareGen    int
+	prepareStop   context.CancelFunc
+	prepareDialog bool
 	// LocalBusy is the name of the folder or zip file from this
 	// computer being checked, "" for none; LocalErr is why it failed.
 	// They show where it was picked, apart from the repository's.
@@ -85,6 +91,9 @@ type InstallState struct {
 	Marked     string
 	Reveal     bool
 	FocusSetup bool
+	// MarkedDev tells the card marked is the developer mode's plugin's,
+	// not that of the installed one of the same id behind it.
+	MarkedDev bool
 	// Check is what checking one plugin for updates came to, by id.
 	Check map[string]CheckResult
 	// UpdateErr is why updating a plugin failed, by id.
@@ -131,6 +140,17 @@ func (app *App) ShowPlugin(id string, setup bool) {
 	st := &app.Plugins
 	st.Tab = TabInstalled
 	st.Marked, st.Reveal, st.FocusSetup = id, true, setup
+	st.MarkedDev = false
+}
+
+// OpenSettings goes to the settings of the source id on the sources page,
+// its card scrolled to and ringed, its first required setting not filled
+// in focused: where a setup error points (§10, §14). It is the card of
+// the plugin in use: the developer mode's, when it stands in for the
+// installed one.
+func (app *App) OpenSettings(id string) {
+	app.ShowPlugin(id, true)
+	app.Plugins.MarkedDev = app.Dev.Plugin != nil && app.Dev.Plugin.Info().ID == id
 }
 
 // PackagePath is where the package of the installed plugin id is, ""
@@ -332,8 +352,7 @@ func (app *App) PrepareInstall(repo string) { app.prepareInstall(repo, false) }
 // but the dialog, as when the app asks by itself.
 func (app *App) prepareInstall(repo string, quiet bool) {
 	st := &app.Plugins
-	repo = strings.TrimSpace(repo)
-	repo = strings.TrimSuffix(strings.TrimPrefix(repo, "https://github.com/"), "/")
+	repo = NormalizeRepo(repo)
 	if st.inst == nil {
 		return
 	}
@@ -368,8 +387,11 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 	if !quiet {
 		app.Toast = "正在检查 " + repo + "…"
 	}
+	st.prepareGen++
+	gen := st.prepareGen
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	st.prepareStop, st.prepareDialog = cancel, st.RepoOpen
 	async(app, func() (*plugin.Offer, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		idx, stale, err := app.readIndex(ctx)
 		app.dispatch(func() { app.setIndex(idx, stale, err) })
@@ -378,7 +400,10 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 		}
 		return st.inst.Prepare(ctx, idx, stale, repo)
 	}, func(o *plugin.Offer, err error) {
-		st.Preparing = ""
+		if st.prepareGen != gen {
+			return // given up
+		}
+		st.Preparing, st.prepareStop, st.prepareDialog = "", nil, false
 		if err != nil {
 			st.PrepareErr = installErrText(err)
 			if !quiet {
@@ -396,6 +421,32 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 			app.Lib.MarkDirty()
 		}
 	})
+}
+
+// NormalizeRepo is a repository as typed, as owner/repo: its address
+// on GitHub, with or without its scheme, a trailing "/" or ".git", is
+// taken too.
+func NormalizeRepo(s string) string {
+	s = strings.TrimSpace(s)
+	for _, prefix := range []string{"https://", "http://"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "www."), "github.com/")
+	s = strings.TrimSuffix(s, "/")
+	return strings.TrimSuffix(s, ".git")
+}
+
+// CloseRepoDialog closes the dialog of a repository, and gives up the
+// check it shows: no dialog to install comes of it.
+func (app *App) CloseRepoDialog() {
+	st := &app.Plugins
+	st.RepoOpen = false
+	if st.prepareDialog && st.Preparing != "" {
+		st.prepareStop()
+		st.prepareGen++
+		st.Preparing, st.prepareStop = "", nil
+	}
+	st.prepareDialog = false
 }
 
 // PrepareLocal reads and checks the plugin of the folder or zip file at
@@ -687,6 +738,13 @@ func (app *App) CheckUpdates(manual bool) {
 		return
 	}
 	st.Checking = true
+	// What one look at a plugin came to gives way to this one.
+	for id, r := range st.Check {
+		if r != CheckBusy {
+			delete(st.Check, id)
+		}
+	}
+	clear(st.UpdateErr)
 	recs := app.InstalledList()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -768,12 +826,16 @@ func (app *App) CheckUpdate(id string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		idx, stale, err := app.readIndex(ctx)
-		app.dispatch(func() { app.setIndex(idx, stale, err) })
+		idx, stale, indexErr := app.readIndex(ctx)
+		app.dispatch(func() { app.setIndex(idx, stale, indexErr) })
+		err := indexErr
 		var o *plugin.Offer
 		if idx != nil {
 			o, err = st.inst.CheckUpdate(ctx, idx, rec)
 		}
+		// A plugin of the index, looked at in an index not read now, may
+		// have a newer version the index read now would list.
+		unsure := stale && idx != nil && idx.ByRepo(rec.Repo) != nil
 		var p *plugin.Plugin
 		var applyErr error
 		if err == nil && o != nil && len(o.Added) == 0 {
@@ -786,6 +848,8 @@ func (app *App) CheckUpdate(id string) {
 				// The card tells it was taken off the index.
 			case err != nil:
 				log.Printf("plugins: update %s: %s", id, describe(err))
+				st.Check[id] = CheckFailed
+			case o == nil && unsure:
 				st.Check[id] = CheckFailed
 			case o == nil:
 				st.Check[id] = CheckLatest

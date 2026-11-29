@@ -118,8 +118,3 @@ func (app *App) NeedsSetup(s source.Source) bool {
 	p, ok := s.(*plugin.Plugin)
 	return ok && p.NeedsSetup()
 }
-
-// OpenSettings goes to the settings of the source id on the sources page,
-// its card scrolled to and ringed, its first required setting not filled
-// in focused: where a setup error points (§10, §14).
-func (app *App) OpenSettings(id string) { app.ShowPlugin(id, true) }

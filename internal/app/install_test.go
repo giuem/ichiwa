@@ -888,13 +888,40 @@ func TestCheckOneUpdate(t *testing.T) {
 	}
 
 	site.mu.Lock()
-	site.down = true
 	delete(site.releases, "owner/test@1.2.0")
 	site.mu.Unlock()
 	app.CheckUpdate("test")
 	until(func() bool { return st.Check["test"] != CheckBusy })
 	if st.Check["test"] != CheckFailed {
 		t.Fatalf("a check that fails: %v", st.Check["test"])
+	}
+
+	// The look at all of them starts afresh.
+	app.CheckUpdates(false)
+	if st.Check["test"] != 0 {
+		t.Fatalf("the look at all keeps %v", st.Check["test"])
+	}
+	until(func() bool { return !st.Checking })
+}
+
+// Offline, a plugin of the index looked at in the index saved is not
+// said to be up to date: the index read now may list a newer version.
+func TestCheckOneUpdateOffline(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0", "a.example.com")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	installNow(t, app, until, "owner/test")
+	site.mu.Lock()
+	site.down = true
+	site.mu.Unlock()
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckFailed {
+		t.Fatalf("offline: %v", st.Check["test"])
+	}
+	if !st.IndexStale || st.IndexErr == "" {
+		t.Fatalf("the index is not said to be old: stale %v, err %q", st.IndexStale, st.IndexErr)
 	}
 }
 
@@ -909,5 +936,41 @@ func TestInstalledRepoShowsItsCard(t *testing.T) {
 	app.PrepareInstall("owner/test")
 	if st := app.Plugins; app.Page != PageSources || st.Marked != "test" || st.RepoOpen || st.Preparing != "" {
 		t.Fatalf("page %q, marked %q, dialog %v", app.Page, st.Marked, st.RepoOpen)
+	}
+}
+
+// The dialog of a repository closed gives up its check: no dialog to
+// install comes of it, and another check can start.
+func TestCloseRepoDialogGivesUp(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.OpenLink("ichiwa://install-plugin?repo=owner%2Ftest")
+	if !st.RepoOpen || st.Preparing != "owner/test" {
+		t.Fatalf("the link: dialog %v, checking %q", st.RepoOpen, st.Preparing)
+	}
+	app.CloseRepoDialog()
+	if st.Preparing != "" {
+		t.Fatal("still checking")
+	}
+	until(func() bool { return true })
+	if st.Offer != nil || st.PrepareErr != "" {
+		t.Fatalf("given up, it comes: %+v, %q", st.Offer, st.PrepareErr)
+	}
+	// One not from the dialog goes on as it closes.
+	app.PrepareInstall("owner/test")
+	app.CloseRepoDialog()
+	until(func() bool { return st.Offer != nil || st.PrepareErr != "" })
+	if st.Offer == nil {
+		t.Fatalf("no offer: %q", st.PrepareErr)
+	}
+}
+
+func TestNormalizeRepo(t *testing.T) {
+	for _, in := range []string{"owner/repo", " https://github.com/owner/repo/ ", "github.com/owner/repo", "http://www.github.com/owner/repo.git", "owner/repo.git"} {
+		if got := NormalizeRepo(in); got != "owner/repo" {
+			t.Errorf("%q → %q", in, got)
+		}
 	}
 }
