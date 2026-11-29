@@ -149,7 +149,7 @@ func (app *App) rankExtras(c *ui.Context) func(i int, s Card) cardExtras {
 				}
 			})
 			return joinNonEmpty(fmt.Sprintf("第%d名", i+1), s.Note)
-		}}
+		}, shape: shapeRank}
 	}
 }
 

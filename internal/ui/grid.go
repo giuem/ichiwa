@@ -9,67 +9,90 @@ const (
 	rowGap = 28
 	// cover is the aspect ratio of a card's cover.
 	cover = 3.0 / 4
-	// bareRest is how much taller than its cover a card with nothing under
-	// its title is: the gap and the two lines of the title.
-	bareRest = 9 + 2*titleLine
-	// lineRest is a guess of it for a card with a line under its title,
-	// until one is measured.
-	lineRest = bareRest + 3 + 16
 )
 
+// cardShape is what a card draws under its title. A card's title takes two
+// lines whatever its length and the line under it one, so cards of a shape
+// are all as much taller than their covers.
+type cardShape string
+
+const (
+	shapeBare    cardShape = "bare"    // nothing
+	shapeNote    cardShape = "note"    // the note
+	shapeRank    cardShape = "rank"    // the place in a ranking, and the note
+	shapeRecord  cardShape = "record"  // the source of a record
+	shapeWatched cardShape = "watched" // how much was watched, and the source
+	shapeUnder   cardShape = "under"   // something else
+)
+
+// shapeRests is how much taller than its cover a card of each shape is, as
+// measured, for the shapes no card of has been built yet.
+var shapeRests = map[cardShape]float32{
+	shapeBare:    9 + 2*titleLine,
+	shapeNote:    61.543945,
+	shapeRank:    60.95508,
+	shapeRecord:  61.285065,
+	shapeWatched: 71.285065,
+	shapeUnder:   61.543945,
+}
+
+// shapeOf is the shape of a card with extras x.
+func shapeOf(s Card, x cardExtras) cardShape {
+	switch {
+	case x.shape != "":
+		return x.shape
+	case x.under != nil:
+		return shapeUnder
+	case s.Note != "":
+		return shapeNote
+	}
+	return shapeBare
+}
+
 // cardGrid is what the grids of cards keep between frames: how much taller
-// than its cover each card was, so that the rows a grid leaves unbuilt take
-// the room their cards would, and the card holding the keyboard focus,
-// whose row is built wherever it is.
+// than its cover a card of each shape was, so that the rows a grid leaves
+// unbuilt take the room their cards would; where each grid was in its
+// scroll container, to place its rows as it comes back; and the card
+// holding the keyboard focus, whose row and those beside it are built
+// wherever they are.
 type cardGrid struct {
-	// rest is how much taller than its cover a card was, by restKey, and
-	// usual the last measured of a card with nothing under its title and
-	// of one with a line there, for the cards not built yet.
-	rest    map[string]float32
-	usual   [2]float32
+	rest    map[cardShape]float32
+	places  map[gridPlace]*gridAt
 	focused string
 }
+
+// gridPlace tells a grid in a scroll container from the others there: by
+// the key of its first card.
+type gridPlace struct {
+	sc    *ui.ScrollState
+	first string
+}
+
+// gridAt is where a grid was: top is its top in the window, laid out
+// scrolled to y, which the last frame built it scrolled to.
+type gridAt struct{ top, y float32 }
 
 // cardKey tells a card from the others of a page.
 func cardKey(s Card, x cardExtras) string { return x.source + "\x00" + s.ID }
 
-// hasLine tells a card shows a line under its title.
-func hasLine(s Card, x cardExtras) bool { return x.under != nil || s.Note != "" }
-
-// restKey tells a card's rest apart from that of the same card on a page
-// drawing something else under its title.
-func restKey(s Card, x cardExtras) string {
-	if x.under != nil {
-		return cardKey(s, x) + "\x00under"
-	}
-	return cardKey(s, x)
-}
-
-// measured notes how tall the card in box was in the last frame.
-func (g *cardGrid) measured(box ui.Element, s Card, x cardExtras) {
+// measured notes how tall the card in box, of shape, was in the last frame.
+func (g *cardGrid) measured(box ui.Element, shape cardShape) {
 	b := box.LayoutBounds()
 	if b.W <= 0 || b.H <= 0 {
 		return
 	}
-	r := b.H - b.W/cover
-	if g.rest == nil || len(g.rest) > 20000 {
-		g.rest = map[string]float32{}
+	if g.rest == nil {
+		g.rest = map[cardShape]float32{}
 	}
-	g.rest[restKey(s, x)] = r
-	g.usual[b2i(hasLine(s, x))] = r
+	g.rest[shape] = b.H - b.W/cover
 }
 
-// restOf is how much taller than its cover a card is: as measured, or as
-// the others like it were.
-func (g *cardGrid) restOf(s Card, x cardExtras) float32 {
-	if r, ok := g.rest[restKey(s, x)]; ok {
+// restOf is how much taller than its cover a card of shape is.
+func (g *cardGrid) restOf(shape cardShape) float32 {
+	if r, ok := g.rest[shape]; ok {
 		return r
 	}
-	line := hasLine(s, x)
-	if u := g.usual[b2i(line)]; u > 0 {
-		return u
-	}
-	return ternary[float32](line, lineRest, bareRest)
+	return shapeRests[shape]
 }
 
 // focus notes whether the card key has the keyboard focus.
@@ -81,47 +104,72 @@ func (g *cardGrid) focus(key string, on bool) {
 	}
 }
 
-func b2i(b bool) int {
-	if b {
-		return 1
+// top returns where in the window the rows of a grid not laid out yet go,
+// built scrolled to sc, b being where the grid was in the last frame: as
+// the last frame laid it out, or, in its first frame, as far up as its
+// container scrolled from where the grid was last there.
+func (g *cardGrid) top(sc *ui.ScrollState, first string, b ui.Rect) float32 {
+	fresh := b.W == 0 && b.H == 0
+	if sc == nil {
+		return ternary[float32](fresh, 0, b.Y)
 	}
-	return 0
+	if g.places == nil {
+		g.places = map[gridPlace]*gridAt{}
+	}
+	k := gridPlace{sc, first}
+	at := g.places[k]
+	if at == nil {
+		if len(g.places) > 1000 {
+			clear(g.places)
+		}
+		at = &gridAt{}
+		g.places[k] = at
+	}
+	if !fresh {
+		at.top = b.Y + at.y
+	}
+	at.y = sc.Y
+	return at.top - sc.Y
 }
 
 // grid lays cards out in rows that fill the width. It builds only the rows
-// within a screen of the view, and the row of the card with the keyboard
-// focus, so that a long list builds as fast as a short one: the
+// within a screen of the view, and the rows of and beside the card with the
+// keyboard focus, so that a long list builds as fast as a short one: the
 // others are spaces as tall as their cards. sc is the scroll state of the
-// container the grid is in, or nil, which places the rows in the grid's
-// first frame, before it has been laid out.
+// container the grid is in, or nil, which with where the grid was in it
+// places the rows in the grid's first frame, before it has been laid out.
 func (app *App) grid(c *ui.Context, sc *ui.ScrollState, cards []Card, extras func(i int, s Card) cardExtras) {
 	n, w := columns(app.contentWidth(c))
 	_, h := c.Size()
 	g := &app.cardGrid
 	full := float32(n)*w + float32(n-1)*cardGap
 	col := ui.Column(c).Gap(rowGap)
-	// Where the rows not laid out yet go in the window, from where the
-	// grid was, or, in its first frame, as far up as its container
-	// scrolled.
-	b := col.LayoutBounds()
-	y := b.Y
-	if b.W == 0 && b.H == 0 {
-		y = 0
-		if sc != nil {
-			y = -sc.Y
+	if len(cards) == 0 {
+		return
+	}
+	y := g.top(sc, cardKey(cards[0], extras(0, cards[0])), col.LayoutBounds())
+	// The row of the card with the focus, and those beside it, which Tab
+	// and Shift+Tab go on to.
+	focus := -2
+	if g.focused != "" {
+		for i, s := range cards {
+			if cardKey(s, extras(i, s)) == g.focused {
+				focus = i / n
+				break
+			}
 		}
 	}
 	xs := make([]cardExtras, n)
 	col.Children(func() {
 		for start := 0; start < len(cards); start += n {
 			end := min(start+n, len(cards))
-			rest, focused := float32(0), false
+			rest := float32(0)
 			for i := start; i < end; i++ {
 				x := extras(i, cards[i])
 				xs[i-start] = x
-				rest = max(rest, g.restOf(cards[i], x))
-				focused = focused || g.focused != "" && g.focused == cardKey(cards[i], x)
+				rest = max(rest, g.restOf(shapeOf(cards[i], x)))
 			}
+			focused := start/n >= focus-1 && start/n <= focus+1
 			height := w/cover + rest
 			row := ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Start)
 			// InViewMargin builds the frame again as the row comes near.
@@ -136,6 +184,10 @@ func (app *App) grid(c *ui.Context, sc *ui.ScrollState, cards []Card, extras fun
 					}
 				})
 			} else {
+				// The cards of the rows left unbuilt are not in the
+				// accessibility tree either: assistive technology moving on
+				// from the last card built scrolls to it, which builds those
+				// after it.
 				row.Width(full).Height(height)
 			}
 			y += height + rowGap
