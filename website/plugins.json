@@ -1,9 +1,39 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-28T00:00:00Z",
+  "generatedAt": "2026-11-29T03:17:34Z",
   "blocked": {
     "repos": [],
     "ids": []
   },
-  "plugins": []
+  "plugins": [
+    {
+      "id": "hongguo",
+      "name": "红果短剧",
+      "description": "红果短剧片源插件，支持推荐、真人剧、漫剧、排行、筛选、搜索、详情、多季、演员主页、弹幕与播放。",
+      "kind": "source",
+      "icon": "plugin-icons/hongguo.png",
+      "repo": "giuem/ichiwa-hongguo",
+      "version": "1.0.0",
+      "publishedAt": "2026-11-28T13:33:23Z",
+      "license": "Apache-2.0",
+      "apiVersion": 1,
+      "capabilities": [
+        "search",
+        "search.suggest",
+        "search.home",
+        "danmaku",
+        "refresh"
+      ],
+      "network": [
+        "api5-normal-sinfonlinea.fqnovel.com",
+        "log5-applog-lq.fqnovel.com",
+        "*.fqnovelpic.com",
+        "*.byteimg.com",
+        "*.qznovelvod.com"
+      ],
+      "url": "https://github.com/giuem/ichiwa-hongguo/releases/download/v1.0.0/plugin.zip",
+      "sha256": "828978532dfba970fc8a5256219d84a226afc55783ae42ecbff9dc07bc1a992d",
+      "size": 116271
+    }
+  ]
 }
