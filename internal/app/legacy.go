@@ -39,17 +39,30 @@ func (app *App) InstallLegacy() { app.installLegacy(false) }
 
 func (app *App) installLegacy(quiet bool) {
 	repo := plugin.ReservedIDs[library.LegacySource]
-	if app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
+	// The app asking by itself leaves the field alone: the user may be
+	// typing in it.
+	if !quiet && app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
 		app.Plugins.Repo = repo
 	}
 	app.prepareInstall(repo, quiet)
 }
 
+// Launch takes the links the app was started with. A link asks for its
+// own plugin, which the plugin of the records of the versions before
+// plugins must not get ahead of; without one, AskLegacy.
+func (app *App) Launch(links []string) {
+	if len(links) == 0 {
+		app.AskLegacy()
+	}
+	for _, u := range links {
+		app.OpenLink(u)
+	}
+}
+
 // AskLegacy asks, at a launch after the update, to install the plugin of
 // the records of the versions before plugins, until the dialog showed
 // once; the index reading again after it could not asks again. The guide
-// tells when it can't. The window calls it at launch, unless a link
-// opened it, which asks for its own plugin.
+// tells when it can't.
 func (app *App) AskLegacy() {
 	if app.Lib.LegacyAsked || !app.LegacyMissing() || app.LegacyBlocked() {
 		return

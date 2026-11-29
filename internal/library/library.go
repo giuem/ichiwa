@@ -124,8 +124,12 @@ type Library struct {
 	// LegacyAsked tells the app asked once to install the plugin of
 	// LegacySource, for the records an earlier version left.
 	LegacyAsked bool
-	Autoplay    bool // an episode ending starts the next
-	Danmaku     bool // comments fly over the video
+	// BackupErr is why the copy of a schema 2 database could not be kept
+	// before it migrated (BackupSchema2), nil when it was or none was
+	// needed. The migration went on, and the copy is not tried again.
+	BackupErr error
+	Autoplay  bool // an episode ending starts the next
+	Danmaku   bool // comments fly over the video
 
 	// How the comments show: their opacity, from 0.1 to 1, and the steps
 	// of the danmaku settings for their speed, the room they take and the
@@ -270,7 +274,7 @@ func Load(dir string) *Library {
 func (l *Library) open(dir string) error {
 	ctx := context.Background()
 	path := filepath.Join(dir, "library.db")
-	backupSchema2(ctx, path)
+	l.BackupErr = backupSchema2(ctx, path)
 	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
 	if err != nil {
 		return err
@@ -340,14 +344,14 @@ const BackupSchema2 = "library.db.schema2-backup"
 // before it is opened, when it is of schema 2: with what its
 // write-ahead log holds, as one file. A copy there already is older (the
 // user put it back to use an older version) and is replaced. A copy that
-// fails is logged; the update goes on.
-func backupSchema2(ctx context.Context, path string) {
+// fails is logged and returned; the update goes on.
+func backupSchema2(ctx context.Context, path string) error {
 	backup := filepath.Join(filepath.Dir(path), BackupSchema2)
 	_, werr := os.Stat(path + "-wal")
 	// The header tells the version once the log went into the file; a
 	// log may hold a newer header, read from the copy.
 	if v := fileVersion(path); v != 2 && (werr != nil || v > 2 || v < 0) {
-		return
+		return nil
 	}
 	tmp := backup + ".tmp"
 	clean := func() {
@@ -383,6 +387,7 @@ func backupSchema2(ctx context.Context, path string) {
 	if err != nil {
 		log.Printf("library: keeping a copy before the update: %v", err)
 	}
+	return err
 }
 
 // fileVersion is the user_version in the header of the SQLite file path,

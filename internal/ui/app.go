@@ -373,6 +373,7 @@ func Run() {
 	if runtime.GOOS != "darwin" && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	left := fixDirs()
 	app := &App{}
 	// Links of the website, ichiwa://install-plugin?repo=…, the one the
 	// app was started with included.
@@ -456,17 +457,13 @@ func Run() {
 			}
 		}()
 		go app.watchUpdates()
-		// A link the app opened with asks for its own plugin; else the
-		// plugin of the records of the versions before plugins is asked
-		// for.
-		if len(app.links) == 0 {
-			app.AskLegacy()
-		}
-		for _, u := range app.links {
-			app.openLink(u)
-		}
+		app.Launch(app.links)
 		app.links = nil
+		app.Redraw()
 		app.tour()
+		if left != "" {
+			go tellLeft(app.win, dataDir, left)
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

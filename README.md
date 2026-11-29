@@ -89,17 +89,17 @@ Windows 和 Linux 上用 Ctrl 代替 ⌘。
 
 ### 数据存在哪里
 
-macOS 上，目录名跟着系统语言：中文系统是 `一集`，其他语言是 `Ichiwa`。下面写作 `<一集>`：
-
 | 内容 | 位置 |
 | --- | --- |
-| 观看进度、追剧、设置（`library.db`）、窗口位置 | `~/Library/Application Support/<一集>/` |
-| 装好的片源插件和它们保存的数据 | `~/Library/Application Support/<一集>/plugins/` |
-| 封面和剧集缓存（剧集最多 2 GB，旧的先清） | `~/Library/Caches/<一集>/` |
+| 观看进度、追剧、设置（`library.db`）、窗口位置 | `~/Library/Application Support/Ichiwa/` |
+| 装好的片源插件和它们保存的数据 | `~/Library/Application Support/Ichiwa/plugins/` |
+| 封面和剧集缓存（剧集最多 2 GB，旧的先清） | `~/Library/Caches/Ichiwa/` |
+
+2026.1129.1 和更早的版本在中文系统上用的是 `一集` 目录。新版本第一次打开时把 `Application Support/一集` 里的数据搬到 `Ichiwa`；两边都有数据时不覆盖，只提醒你，要用 `一集` 里那份的话，退出一集后自己替换。
 
 Windows 上是 `%AppData%\Ichiwa\` 和 `%LocalAppData%\Ichiwa\`，Linux 上是 `~/.config/Ichiwa/` 和 `~/.cache/Ichiwa/`。
 
-以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。升级时一集把旧的记录另存了一份 `library.db.schema2-backup`：要退回 2026.1127.1 或更早的版本，先用 ⌘Q 退出一集，把 `library.db` 和旁边的 `library.db-wal`、`library.db-shm`（不一定有）一起挪走，再把备份改名为 `library.db`，然后打开旧版本；升级之后的新记录不在备份里。确认不再退回的话，可以删掉它。
+以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。升级时一集把旧的记录另存了一份 `library.db.schema2-backup`：要退回 2026.1127.1 或更早的版本，先用 ⌘Q 退出一集，把 `library.db` 和旁边的 `library.db-wal`、`library.db-shm`（不一定有）一起挪走，再把备份改名为 `library.db`，然后打开旧版本；旧版本在中文系统上读的是 `~/Library/Application Support/一集/`，要先把文件放到那里；升级之后的新记录不在备份里。确认不再退回的话，可以删掉它。
 
 卸载时删掉 `/Applications/Ichiwa.app` 和上面两个目录。
 
