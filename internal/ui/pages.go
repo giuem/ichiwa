@@ -156,8 +156,12 @@ func (app *App) openFrom(sourceID string, s Card) {
 // click opens it.
 func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 	p := app.pal
-	ui.Box(c.Key(x.source + "\x00" + s.ID)).Width(width).Children(func() {
+	key := cardKey(s, x)
+	box := ui.Box(c.Key(key)).Width(width)
+	app.cardGrid.measured(box, s, x)
+	box.Children(func() {
 		b := ui.ButtonBase(c).Width(width).AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(s.Title)
+		app.cardGrid.focus(key, b.Focused())
 		hover := b.Hovered() || b.FocusVisible()
 		lift := b.AnimateTo("lift", boolf(hover), ui.Smooth)
 		b.AnimatePose(ui.Pose{Scale: 1 - 0.02*boolf(b.Pressed())}, ui.Snappy)
@@ -206,25 +210,11 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 	})
 }
 
-// grid lays cards out in rows that fill the width.
-func (app *App) grid(c *ui.Context, cards []Card, extras func(i int, s Card) cardExtras) {
-	n, w := columns(app.contentWidth(c))
-	ui.Column(c).Gap(28).Children(func() {
-		for start := 0; start < len(cards); start += n {
-			ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Start).Children(func() {
-				for i := start; i < min(start+n, len(cards)); i++ {
-					app.card(c, cards[i], w, extras(i, cards[i]))
-				}
-			})
-		}
-	})
-}
-
 // skeletonGrid stands in for a grid while it loads.
 func (app *App) skeletonGrid(c *ui.Context, rows int) {
 	s := app.shimmer(c)
 	n, w := columns(app.contentWidth(c))
-	ui.Column(c).Grow(1).Padding(4, pagePad, 0).Gap(28).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
+	ui.Column(c).Grow(1).Padding(4, pagePad, 0).Gap(rowGap).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
 		for r := range rows {
 			ui.Row(c.Key(r)).Gap(cardGap).Children(func() {
 				for i := range n {
@@ -326,7 +316,7 @@ func (app *App) searchPage(c *ui.Context) {
 	n, _ := columns(app.contentWidth(c))
 	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, pagePad, 0).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
-		app.cards(c, core.Visible(r, n), source.LayoutGrid)
+		app.cards(c, scrollOf(r), core.Visible(r, n), source.LayoutGrid)
 		app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
 	})
 	app.pump(c, r)
@@ -411,7 +401,7 @@ func (app *App) hotBoards(c *ui.Context) {
 				if b.Layout != source.SectionGrid && len(shown) > n {
 					shown = shown[:n]
 				}
-				app.cards(c, shown, source.LayoutGrid)
+				app.cards(c, nil, shown, source.LayoutGrid)
 			})
 		}
 	})
@@ -477,7 +467,7 @@ func (app *App) historyPage(c *ui.Context) {
 		cards[i] = w.Card
 	}
 	ui.Scroll(c.Key("history")).TrackScroll(&app.shelf).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, cards, func(i int, s Card) cardExtras {
+		app.grid(c, &app.shelf, cards, func(i int, s Card) cardExtras {
 			w := recent[i]
 			return cardExtras{
 				badge: watchBadge(w),
@@ -513,7 +503,7 @@ func (app *App) followsPage(c *ui.Context) {
 		cards[i] = fl.Card
 	}
 	ui.Scroll(c.Key("follows")).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, cards, func(i int, s Card) cardExtras {
+		app.grid(c, nil, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
 			w := app.Lib.History[fl.Ref()]
 			if w == nil {
