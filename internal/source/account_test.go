@@ -18,6 +18,10 @@ func TestDecodeAccount(t *testing.T) {
 	if err != nil || a.ID != "12" || len([]rune(a.Name)) != MaxAccountNameRunes || a.Image != "" {
 		t.Fatalf("account = %+v, %v", a, err)
 	}
+	a, err = DecodeAccount([]byte(`{"id":"1","name":"小\u202e明\u0085\u2066"}`), true, CleanOptions{})
+	if err != nil || a.Name != "小明" {
+		t.Fatalf("name = %q, %v", a.Name, err)
+	}
 	for _, raw := range []string{`{"name":"a"}`, `{"id":"a"}`, `{"id":"a","name":"  "}`, `[]`} {
 		if _, err := DecodeAccount([]byte(raw), true, CleanOptions{}); CodeOf(err) != ErrPlugin {
 			t.Errorf("%s: %v", raw, err)

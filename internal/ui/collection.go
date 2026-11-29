@@ -51,7 +51,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		switch {
 		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
 			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
-		case r.Err != "" && r.Code == source.ErrSignIn && core.CanSignIn(app.Src):
+		case r.Err != "" && app.signInFixes(r.Code):
 			app.signInNeeded(c, app.Src, "需要先登录", r.ErrText())
 		case r.Err != "":
 			app.centered(c, iconX, "加载失败", r.ErrText(), retry)
@@ -91,13 +91,13 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 				layout = cs.First.Layout
 			}
 			app.cards(c, core.Visible(r, n), layout)
-			app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
+			app.feedFooter(c, r.Loading, r.ErrText(), r.Code, r.More, retry)
 		case r.Err != "":
 			if !portrait || cs.First != nil {
-				app.feedFooter(c, false, r.ErrText(), true, retry)
+				app.feedFooter(c, false, r.ErrText(), r.Code, true, retry)
 			}
 		case r.Loading || !r.Loaded:
-			app.feedFooter(c, true, "", true, retry)
+			app.feedFooter(c, true, "", "", true, retry)
 		case len(cs.Rows) > 0 && !cs.Ranked():
 			ui.Text(c, "没有符合条件的内容，换个条件试试").FontSize(13).TextColor(p.muted).Padding(40, 0).AlignSelf(ui.Center)
 		case cs.First == nil || len(cs.First.Sections) == 0:
@@ -291,7 +291,7 @@ func (app *App) portraitHeader(c *ui.Context, cs *Collection, retry func()) {
 			case info == nil && cs.First == nil && r.Err != "":
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, r.ErrText()).FontSize(12.5).TextColor(p.muted).Role(ui.RoleAlert)
-					app.secondary(c, iconRefresh, "重试").OnClick(retry)
+					app.retryButton(c, r.Code, retry)
 				})
 			case info == nil && cs.First == nil:
 				ui.Box(c).Role(ui.RoleStatus).Label("加载中")
@@ -356,9 +356,9 @@ func (app *App) section(c *ui.Context, cs *Collection, sec Section, n int) {
 			}
 			app.cards(c, shown, layout)
 		case f != nil && f.Err != "":
-			app.feedFooter(c, false, f.ErrText(), true, func() { f.Err = ""; f.More = true; app.LoadMore(f) })
+			app.feedFooter(c, false, f.ErrText(), f.Code, true, func() { f.Err = ""; f.More = true; app.LoadMore(f) })
 		case f != nil && f.Loading:
-			app.feedFooter(c, true, "", true, nil)
+			app.feedFooter(c, true, "", "", true, nil)
 		}
 	})
 }

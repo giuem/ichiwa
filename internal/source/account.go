@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // Account is the account a source is signed in to (§8 登录).
@@ -93,20 +92,9 @@ func DecodeAccount(raw []byte, allowNull bool, opts CleanOptions) (*Account, err
 	if !ok {
 		return nil, NewError(ErrPlugin, "片源返回缺少必需字段", fmt.Errorf("missing or invalid required field %q", "id"))
 	}
-	name := truncateRunes(strings.TrimSpace(singleLine(rawOptString(top, "name"))), MaxAccountNameRunes)
+	name := truncateRunes(CleanText(rawOptString(top, "name"), 0), MaxAccountNameRunes)
 	if name == "" {
 		return nil, NewError(ErrPlugin, "片源返回缺少必需字段", fmt.Errorf("missing or invalid required field %q", "name"))
 	}
 	return &Account{ID: id, Name: name, Image: cleanURL(rawOptString(top, "image"), opts)}, nil
-}
-
-// singleLine replaces line breaks and other control characters with
-// spaces.
-func singleLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == ' ' || r == ' ' {
-			return ' '
-		}
-		return r
-	}, s)
 }

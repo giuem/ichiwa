@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,12 +84,19 @@ func TestSignInViews(t *testing.T) {
 	tt.Frame()
 	accessOf(t, tt, ui.RoleHeading, "登录账号")
 	accessOf(t, tt, ui.RoleImage, "登录二维码")
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
+	// A click beside the window keeps it; Esc gives up.
+	tt.ClickAt(5, 5)
+	tt.Frame()
+	tt.Frame()
+	if app.SigningIn == nil {
+		t.Fatal("a click beside the window canceled the sign-in")
 	}
+	accessOf(t, tt, ui.RoleHeading, "登录账号")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	tt.Frame()
 	if app.SigningIn != nil {
-		t.Fatal("still signing in")
+		t.Fatal("Esc did not cancel")
 	}
 
 	if err := tt.Click("登录账号"); err != nil {
@@ -101,4 +109,45 @@ func TestSignInViews(t *testing.T) {
 	side := ui.NewTester(app.sidebar, 220, 600)
 	side.Frame()
 	accessOf(t, side, ui.RoleMenuButton, "片源：账号，已登录：小明")
+}
+
+func TestWebSignInRules(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://passport.example.com/login?x=1": true,
+		"http://sso.example.com/":                true,
+		"file:///etc/passwd":                     false,
+		"ichiwa://install-plugin?repo=a/b":       false,
+		"javascript:alert(1)":                    false,
+		"about:blank":                            false,
+		"https:///nohost":                        false,
+	} {
+		if got := webSignInNavigable(raw); got != want {
+			t.Errorf("navigable(%q) = %v", raw, got)
+		}
+	}
+	sp := &signInPages{name: "示例", userAgent: "UA"}
+	if sp.popup(mygo.WindowOpenRequest{URL: "ichiwa://x"}, nil) != nil {
+		t.Error("a popup of another scheme opened")
+	}
+	o := sp.popup(mygo.WindowOpenRequest{URL: "https://sso.example.com/"}, nil)
+	if o == nil || !o.Page.Untrusted || o.Page.UserAgent != "UA" || o.Title != "登录示例 — sso.example.com" {
+		t.Fatalf("popup = %+v", o)
+	}
+	if got := signInTitle("示例", "not a url"); got != "登录示例" {
+		t.Errorf("title = %q", got)
+	}
+}
+
+func TestQRSide(t *testing.T) {
+	for _, n := range []int{23, 27, 59, 119} {
+		side := qrSide(n)
+		if side < qrMinSide || int(side)%n != 0 || int(side)/n < 2 {
+			t.Errorf("%d modules: side %v", n, side)
+		}
+	}
+	_, short := qrBitmap("https://e.test/1")
+	_, long := qrBitmap(strings.Repeat("x", 900))
+	if long <= short {
+		t.Errorf("a long text's code is %v, a short one's %v", long, short)
+	}
 }

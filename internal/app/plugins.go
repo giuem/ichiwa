@@ -383,6 +383,13 @@ func (app *App) reloadSource(first bool) {
 	app.Search = &searchState{}
 	app.Stack = nil
 	app.warmed = false
+	app.reloadNav(first)
+}
+
+// reloadNav loads the navigation of the source shown again, keeping the
+// page shown when the navigation still has it, or going to its first
+// item when first, showing nothing of the old one meanwhile.
+func (app *App) reloadNav(first bool) {
 	src, page := app.Src, app.Page
 	if first {
 		// Nothing of what it showed stays while it loads: its items
@@ -432,6 +439,7 @@ func (app *App) LoadNav() {
 	if src == nil {
 		return
 	}
+	app.retryAccount(src)
 	ctx := app.srcContext()
 	app.NavBusy = true
 	async(app, func() ([]source.NavItem, error) {

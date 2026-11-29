@@ -425,7 +425,7 @@ interface Host {
   error(code: ErrorCode, message?: string, extra?: { retryAfter?: number }): Error;
 
   setting(key: string): string | undefined;  // 用户填的设置，见第 4 节 settings；清单里没有的 key 返回 undefined
-  openURL(url: string): void;                // 在用户的浏览器里打开 https 网页；只在 signIn 里可用，别处调用抛错
+  openURL(url: string): void;                // 在用户的浏览器里打开 https 网页，主机在 permissions.network 内；只在 signIn 里可用，别处调用抛错
 
   // 以下只在 signIn 调用里可用，别处调用抛错。见下面的“登录”
   signInPrompt(o: { qr?: string; text?: string }): void;
@@ -449,9 +449,9 @@ signOut(): void              // 用户点了“退出登录”；插件清掉自
 
 `signIn` 的超时是 5 分钟，期间宿主显示登录窗口，有“取消”按钮。插件用下面三种办法之一让用户完成登录：
 
-- **扫码**：`host.signInPrompt({ qr, text })` 让登录窗口显示二维码（`qr` 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字，不能有换行和控制字符），然后插件自己轮询平台的扫码状态。可以多次调用来换码。超过限制时抛错。
-- **网页登录**：`host.webSignIn({ url, cookiesOf, until })` 在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内；写了 `*` 时也不能是 IP、`localhost` 或不带点的名字）。这个窗口的网页数据和别处隔离，关闭后丢弃。`until` 列出的 Cookie（1 到 16 个）全部出现后，窗口关闭，返回请求 `cookiesOf`（必须在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时以 `name` 为 `AbortError` 的错误拒绝，这次 `signIn` 算用户取消，不管插件怎么处理这个错误。同时只能开一个。
-- **浏览器跳转**（OAuth）：`host.waitForRedirect({ port, path })` 在 `127.0.0.1:<port>` 上等一次跳转，返回跳转地址的查询参数（每个参数取第一个值）；插件先用 `host.openURL` 打开授权页。`port` 在 1024 到 65535 之间；路径不是 `path` 的请求回 404，不算数；等到一次请求或 `signIn` 结束就关闭监听。
+- **扫码**：`host.signInPrompt({ qr, text })` 让登录窗口显示二维码（`qr` 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字；换行、控制字符、双向控制字符等看不见的字符去掉），然后插件自己轮询平台的扫码状态。可以多次调用来换码。超过限制时抛错。
+- **网页登录**：`host.webSignIn({ url, cookiesOf, until })` 在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内；写了 `*` 时也不能是 IP（包括 `127.1`、`0x7f.0.0.1` 这类写法）、`localhost`、`.local`、`.lan`、`.internal` 这类本机和局域网的名字，或不带点的名字）。这个窗口的网页数据和别处隔离，关闭后丢弃。页面不能调用一集的任何东西，可以跳转到任何 `http`、`https` 网页（登录常要经过别的域名），打开的新窗口用同一个会话、同样的规则，随登录窗口关闭；窗口标题写着当前网页的域名。登录窗口不经过第 11 节的网络检查：解析到内网的域名、跳转到内网的地址拦不住，所以宿主只对插件给的地址做上面的检查。`until` 列出的 Cookie（1 到 16 个）全部出现后，窗口关闭，返回请求 `cookiesOf`（必须在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时以 `name` 为 `AbortError` 的错误拒绝，这次 `signIn` 算用户取消，不管插件怎么处理这个错误：插件 1 秒内没结束就被中断。同时只能开一个。
+- **浏览器跳转**（OAuth）：`host.waitForRedirect({ port, path })` 在 `127.0.0.1:<port>` 上等一次跳转，返回跳转地址的查询参数（每个参数取第一个值）；插件先用 `host.openURL` 打开授权页。`port` 在 1024 到 65535 之间；路径不是 `path` 的请求回 404，不算数；等到一次请求或 `signIn` 结束就关闭监听。本机已经有程序在这个端口上（`127.0.0.1` 或 `::1`）时抛错，不替它接收；错误不带系统的原话。同时只能等一个，一次 `signIn` 最多 8 次；`host.openURL` 的主机也要在 `permissions.network` 内（规则同 `webSignIn` 的 `url`），一次 `signIn` 最多 8 次。插件要自己生成并比对 OAuth 的 `state`。
 
 必填设置没填时，宿主不调用这三个函数（第 14 节）。登录或退出登录后，宿主重新加载这个片源的页面，因为登录与否会改变插件返回的内容。
 

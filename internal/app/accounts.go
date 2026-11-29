@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 
 	"github.com/giuem/ichiwa/internal/source"
 )
@@ -19,7 +20,10 @@ type accountState struct {
 	acct    *source.Account
 	loading bool
 	known   bool
-	gen     int // counts the changes, to drop a stale answer
+	// failed is the last asking failed (offline, say): it is asked again
+	// as the navigation loads again or the source shows again.
+	failed bool
+	gen    int // counts the changes, to drop a stale answer
 }
 
 // SigningIn is a sign-in under way: the sign-in window shows it.
@@ -91,12 +95,30 @@ func (app *App) loadAccount(s source.Source) {
 			return
 		}
 		st.loading, st.known = false, true
+		st.failed = err != nil
 		if err != nil {
 			log.Printf("account of %s: %v", s.Info().ID, err)
 			return // what it knew stays
 		}
 		st.acct = a
 	})
+}
+
+// retryAccount asks s for its account again when the last asking
+// failed.
+func (app *App) retryAccount(s source.Source) {
+	if st := app.accounts[s]; st != nil && st.failed && !st.loading {
+		app.loadAccount(s)
+	}
+}
+
+// forgetAccount drops what the app knows of the account of s: it is
+// asked again when next shown.
+func (app *App) forgetAccount(s source.Source) {
+	if st := app.accounts[s]; st != nil {
+		st.gen++ // an answer under way is dropped
+	}
+	delete(app.accounts, s)
 }
 
 // loadAccounts asks every source turned on for its account.
@@ -113,7 +135,7 @@ func (app *App) setAccount(id string, a *source.Account) {
 	for _, s := range app.sourcesOf(id) {
 		st := app.accountOf(s)
 		st.gen++
-		st.acct, st.known, st.loading = a, true, false
+		st.acct, st.known, st.loading, st.failed = a, true, false, false
 	}
 }
 
@@ -147,12 +169,16 @@ func (app *App) SignIn(id string) {
 		if app.SigningIn != si {
 			return
 		}
-		if canceled {
-			app.SigningIn = nil
-			return
-		}
-		if err != nil {
-			si.Err, si.Web = errText(err), false
+		if canceled || err != nil {
+			if canceled {
+				app.SigningIn = nil
+			} else {
+				si.Err, si.Web = errText(err), false
+			}
+			// The plugin may have kept or dropped its credentials.
+			for _, s := range app.sourcesOf(id) {
+				app.loadAccount(s)
+			}
 			return
 		}
 		app.SigningIn = nil
@@ -197,26 +223,41 @@ func (app *App) SignOut(id string) {
 }
 
 // signedInOrOut loads again what the source id shows, now that who is
-// signed in changed: its pages, and the player page of one of its
-// dramas that wanted the user signed in.
+// signed in changed: what was kept of its pages goes, the lists kept for
+// the next launch included (they may be the account's own); the source
+// shown loads its navigation, search and pages again, staying on the
+// page shown and the collections opened; and the player page of one of
+// its dramas that wanted the user signed in opens again where it was.
 func (app *App) signedInOrOut(id string, in bool) {
-	delete(app.kept, id)
+	app.forgetCaches(id)
 	if app.Src != nil && app.Src.Info().ID == id {
-		if app.NavErr != "" {
-			app.NavErr, app.NavCode = "", ""
-			app.LoadNav()
-		}
-		// The pages load again as they show, the one opened included.
+		app.leavePage()
+		app.NavErr, app.NavCode = "", ""
+		app.reloadNav(false)
+		app.Search = &searchState{}
+		app.warmed = false
 		for _, cs := range app.cols {
-			cs.Refresh()
+			cs.forget()
 		}
 		for _, cs := range app.Stack {
-			cs.Refresh()
+			cs.forget()
+		}
+		if app.Page == PageSearch {
+			app.ShowSearch()
 		}
 	}
-	if w := app.Watch; in && w != nil && w.SourceID == id && w.wantsSignIn() {
-		app.openIn(w.SourceID, w.Show, w.Index, w.Seasons)
+	w := app.Watch
+	if !in || w == nil || w.SourceID != id || !w.wantsSignIn() {
+		return
 	}
+	if w.Detail == nil {
+		app.openIn(w.SourceID, w.Show, w.asked, w.Seasons)
+		return
+	}
+	// The episode shown, from where it was.
+	at := w.ResumeAt()
+	app.openIn(w.SourceID, w.Show, w.Index, w.Seasons)
+	app.Watch.startAt = at
 }
 
 // signInHost is the source.SignInHost of a sign-in: what the source asks
@@ -224,10 +265,28 @@ func (app *App) signedInOrOut(id string, in bool) {
 type signInHost struct {
 	app *App
 	si  *SigningIn
+
+	mu     sync.Mutex
+	prompt source.SignInPrompt
+	posted bool // a prompt waits for the UI thread
 }
 
+// Prompt keeps the latest prompt only: a plugin that prompts in a loop
+// posts at most one at a time to the UI thread.
 func (h *signInHost) Prompt(p source.SignInPrompt) {
+	h.mu.Lock()
+	h.prompt = p
+	posted := h.posted
+	h.posted = true
+	h.mu.Unlock()
+	if posted {
+		return
+	}
 	h.app.dispatch(func() {
+		h.mu.Lock()
+		p := h.prompt
+		h.posted = false
+		h.mu.Unlock()
 		if h.app.SigningIn == h.si {
 			h.si.Prompt = p
 		}

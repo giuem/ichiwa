@@ -157,8 +157,11 @@ type callState struct {
 	// in; signIn is what shows it, nil for nothing.
 	inSignIn bool
 	signIn   source.SignInHost
-	// webOpen is set while a page of host.webSignIn shows.
-	webOpen atomic.Bool
+	// webOpen is set while a page of host.webSignIn shows, listening
+	// while host.waitForRedirect listens; opened and redirects count
+	// the pages opened and the redirects waited for.
+	webOpen, listening atomic.Bool
+	opened, redirects  atomic.Int32
 }
 
 func (c *callState) str(v moejs.Value) string {

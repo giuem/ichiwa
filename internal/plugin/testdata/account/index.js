@@ -60,6 +60,30 @@ export async function signIn() {
       host.storage.set("code", q.code);
       break;
     }
+    case "webSwallow":
+      try {
+        await host.webSignIn({ url: "https://www.example.test/login", cookiesOf: "https://api.example.test/", until: ["SESSION"] });
+      } catch (e) {
+        if (host.storage.get("wait")) await new Promise((r) => setTimeout(r, 1e9));
+      }
+      break;
+    case "openOutside":
+      return { id: "x", name: tryIt(() => host.openURL("https://evil.test/")) };
+    case "openMany": {
+      let last = "ok";
+      for (let i = 0; i < 9; i++) last = tryIt(() => host.openURL("https://www.example.test/" + i));
+      return { id: "x", name: last };
+    }
+    case "twoRedirects": {
+      const port = Number(host.storage.get("port"));
+      host.waitForRedirect({ port }).catch(() => {});
+      return { id: "x", name: tryIt(() => host.waitForRedirect({ port: port + 1 })) };
+    }
+    case "busyPort":
+      return { id: "x", name: tryIt(() => host.waitForRedirect({ port: Number(host.storage.get("port")) })) };
+    case "bidi":
+      host.signInPrompt({ text: "扫码\u202e登录\u0085了\u2066" });
+      break;
     case "badPort":
       return { id: "x", name: tryIt(() => host.waitForRedirect({ port: 80 })) };
     case "hang":

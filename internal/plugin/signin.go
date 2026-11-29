@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -41,6 +40,13 @@ const (
 	maxRedirectQuery = 64
 	maxRedirectPath  = 1024
 	minRedirectPort  = 1024
+	// maxOpenURL and maxRedirects are how many times one signIn may open a
+	// page in the browser and listen for a redirect.
+	maxOpenURL   = 8
+	maxRedirects = 8
+	// closeGrace is how long a plugin has, once the user closed its
+	// sign-in page, to end signIn on its own before it is stopped.
+	closeGrace = time.Second
 )
 
 // errNotInSignIn is a sign-in host API called outside signIn.
@@ -81,15 +87,20 @@ func (p *Plugin) SignIn(ctx context.Context) (*source.Account, error) {
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
+	outer := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var closed atomic.Bool
 	if h := source.SignInHostOf(ctx); h != nil {
-		ctx = source.WithSignInHost(ctx, &watchedHost{SignInHost: h, closed: &closed})
+		ctx = source.WithSignInHost(ctx, &watchedHost{SignInHost: h, closed: &closed, stop: cancel})
 	}
 	raw, err := p.Call(ctx, "signIn", nil)
+	// Closed is given up, whatever the plugin made of it: an account it
+	// returned all the same included.
+	if closed.Load() && outer.Err() == nil {
+		return nil, context.Canceled
+	}
 	if err != nil {
-		if closed.Load() && ctx.Err() == nil {
-			return nil, context.Canceled
-		}
 		return nil, err
 	}
 	a, err := source.DecodeAccount(raw, false, p.clean())
@@ -110,16 +121,20 @@ func (p *Plugin) SignOut(ctx context.Context) error {
 	return err
 }
 
-// watchedHost notes the user closing a sign-in page.
+// watchedHost notes the user closing a sign-in page, and stops the call
+// a moment after: the plugin gets the AbortError to clean up, not to go
+// on waiting.
 type watchedHost struct {
 	source.SignInHost
 	closed *atomic.Bool
+	stop   context.CancelFunc
 }
 
 func (h *watchedHost) WebSignIn(ctx context.Context, o source.WebSignIn) (string, error) {
 	cookie, err := h.SignInHost.WebSignIn(ctx, o)
 	if errors.Is(err, source.ErrSignInClosed) {
 		h.closed.Store(true)
+		time.AfterFunc(closeGrace, h.stop)
 	}
 	return cookie, err
 }
@@ -180,12 +195,10 @@ func checkPrompt(qr, text string) (source.SignInPrompt, error) {
 	if len(qr) > source.MaxSignInQRBytes {
 		return source.SignInPrompt{}, fmt.Errorf("qr 超过了 %d 字节", source.MaxSignInQRBytes)
 	}
-	text = strings.TrimSpace(text)
+	// Line breaks, control and bidirectional characters go (§13).
+	text = source.CleanText(text, 0)
 	if utf8.RuneCountInString(text) > source.MaxSignInTextRunes {
 		return source.SignInPrompt{}, fmt.Errorf("text 超过了 %d 字", source.MaxSignInTextRunes)
-	}
-	if hasControl(text) {
-		return source.SignInPrompt{}, errors.New("text 不能有换行和控制字符")
 	}
 	return source.SignInPrompt{QR: qr, Text: text}, nil
 }
@@ -200,8 +213,15 @@ func (c *callState) openURL(_ *moejs.Realm, a []moejs.Value) (moejs.Value, error
 		return moejs.Undefined(), err
 	}
 	raw := c.str(moejs.Arg(a, 0))
-	if _, err := httpsURL(raw, "openURL 的地址"); err != nil {
+	u, err := httpsURL(raw, "openURL 的地址")
+	if err != nil {
 		return moejs.Undefined(), err
+	}
+	if !reaches(c.policy, u) {
+		return moejs.Undefined(), fmt.Errorf("openURL 的地址不在 permissions.network 里：%s", u.Hostname())
+	}
+	if c.opened.Add(1) > maxOpenURL {
+		return moejs.Undefined(), fmt.Errorf("一次 signIn 最多打开 %d 个网页", maxOpenURL)
 	}
 	return moejs.Undefined(), h.OpenURL(raw)
 }
@@ -262,9 +282,10 @@ func checkWebSignIn(o webSignInOptions, pol netguard.Policy) error {
 	return nil
 }
 
-// reaches is pol.AllowsURL, but a page of any host ("*") is never on
-// this machine or an address: the sign-in page is not fetched through
-// the guard.
+// reaches is pol.AllowsURL, but a page of any host ("*") must have the
+// name of a public site: the browser and the sign-in page are not behind
+// the guard. Where a name resolves to, and where a page redirects to,
+// is not checked (§8).
 func reaches(pol netguard.Policy, u *url.URL) bool {
 	if !pol.AllowsURL(u) {
 		return false
@@ -272,11 +293,7 @@ func reaches(pol netguard.Policy, u *url.URL) bool {
 	if _, ok := pol.ServerOf(u); ok || pol.Hosts.AllowsURL(u) {
 		return true
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if _, err := netip.ParseAddr(host); err == nil {
-		return false
-	}
-	return host != "localhost" && !strings.HasSuffix(host, ".localhost") && strings.Contains(host, ".")
+	return netguard.PublicName(u.Hostname())
 }
 
 // cookieName reports whether s is a cookie name (RFC 6265 token).
@@ -347,14 +364,22 @@ func (c *callState) waitForRedirect(_ *moejs.Realm, a []moejs.Value) (moejs.Valu
 	if o.Path != "" && (!strings.HasPrefix(o.Path, "/") || len(o.Path) > maxRedirectPath || hasControl(o.Path)) {
 		return moejs.Undefined(), errors.New("waitForRedirect 的 path 必须以 / 开头")
 	}
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if c.redirects.Add(1) > maxRedirects {
+		return moejs.Undefined(), fmt.Errorf("一次 signIn 最多等 %d 次跳转", maxRedirects)
+	}
+	if !c.listening.CompareAndSwap(false, true) {
+		return moejs.Undefined(), errors.New("已经在等一次跳转了")
+	}
+	l, err := listenRedirect(port)
 	if err != nil {
-		return moejs.Undefined(), fmt.Errorf("不能在端口 %d 上等待跳转：%v", port, err)
+		c.listening.Store(false)
+		return moejs.Undefined(), err
 	}
 	promise, settle := c.loop.NewPromise()
 	ctx := c.ctx
 	go func() {
 		q, err := awaitRedirect(ctx, l, o.Path)
+		c.listening.Store(false)
 		settle(func(rt *moejs.Runtime) (moejs.Value, error) {
 			if err != nil {
 				return moejs.Undefined(), err
@@ -363,6 +388,27 @@ func (c *callState) waitForRedirect(_ *moejs.Realm, a []moejs.Value) (moejs.Valu
 		})
 	}()
 	return promise, nil
+}
+
+// listenRedirect listens on 127.0.0.1:port for the redirect. A port that
+// something on this machine already serves, on 127.0.0.1 or ::1 (or on
+// every address, which a listener of 127.0.0.1 alone may still bind
+// beside on macOS), is refused, so as not to stand in for it; what the
+// system said is not told, so the plugin learns nothing more of the
+// machine's ports.
+func listenRedirect(port int) (net.Listener, error) {
+	busy := fmt.Errorf("端口 %d 已被占用，不能在上面等待跳转", port)
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		if conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 300*time.Millisecond); err == nil {
+			conn.Close()
+			return nil, busy
+		}
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return nil, busy
+	}
+	return l, nil
 }
 
 // awaitRedirect serves l until one request for path ("" for any) comes,

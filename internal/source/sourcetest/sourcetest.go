@@ -52,6 +52,14 @@ func (s *Source) record(name string) {
 	s.mu.Unlock()
 }
 
+// Recorded returns the calls made so far, as Calls, safe to read while
+// calls are made.
+func (s *Source) Recorded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.Calls...)
+}
+
 func (s *Source) Info() source.Info { return s.InfoData }
 
 func (s *Source) Navigation(ctx context.Context) ([]source.NavItem, error) {

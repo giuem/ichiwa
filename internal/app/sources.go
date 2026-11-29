@@ -163,6 +163,7 @@ func (app *App) show(s source.Source, b *browse) {
 	}
 	app.Lib.Source = s.Info().ID
 	app.Lib.MarkDirty()
+	app.retryAccount(s)
 	if app.Nav == nil || app.NavErr != "" {
 		app.NavErr, app.NavCode = "", ""
 		app.LoadNav()

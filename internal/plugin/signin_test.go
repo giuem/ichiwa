@@ -189,6 +189,10 @@ func TestWebSignInAnyHost(t *testing.T) {
 		"https://localhost/":         false,
 		"https://[::1]/":             false,
 		"https://intranet/":          false,
+		"https://127.1/":             false,
+		"https://0x7f.0.0.1/":        false,
+		"https://0177.0.0.1/":        false,
+		"https://router.local/":      false,
 	} {
 		err := checkWebSignIn(webSignInOptions{URL: raw, CookiesOf: "https://login.example.com/", Until: []string{"a"}}, pol)
 		if (err == nil) != want {
@@ -333,5 +337,110 @@ export function media() {} export function play() {}`,
 	}
 	if _, err := p.SignIn(context.Background()); !errors.Is(err, source.ErrUnsupported) {
 		t.Errorf("SignIn: %v", err)
+	}
+}
+
+func TestWebSignInClosedButSwallowed(t *testing.T) {
+	// The plugin catches the AbortError and returns an account all the same.
+	p := accountPlugin(t, "webSwallow")
+	_, err := p.SignIn(source.WithSignInHost(context.Background(), &fakeSignIn{webErr: source.ErrSignInClosed}))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("returned: %v", err)
+	}
+	// Or goes on waiting: it is stopped.
+	p = accountPlugin(t, "webSwallow")
+	p.storage.Set("wait", "1")
+	start := time.Now()
+	_, err = p.SignIn(source.WithSignInHost(context.Background(), &fakeSignIn{webErr: source.ErrSignInClosed}))
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
+		t.Fatalf("waited: %v after %v", err, time.Since(start))
+	}
+}
+
+func TestWebSignInOtherErrorRejects(t *testing.T) {
+	p := accountPlugin(t, "web")
+	_, err := p.SignIn(source.WithSignInHost(context.Background(), &fakeSignIn{webErr: errors.New("不能显示")}))
+	if code(err) != source.ErrPlugin {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenURLLimits(t *testing.T) {
+	p := accountPlugin(t, "openOutside")
+	h := &fakeSignIn{}
+	a, err := p.SignIn(source.WithSignInHost(context.Background(), h))
+	if err != nil || !strings.Contains(a.Name, "permissions") || len(h.opened) != 0 {
+		t.Fatalf("outside: %+v %v %v", a, err, h.opened)
+	}
+	p = accountPlugin(t, "openMany")
+	h = &fakeSignIn{}
+	a, err = p.SignIn(source.WithSignInHost(context.Background(), h))
+	if err != nil || !strings.Contains(a.Name, "最多") || len(h.opened) != maxOpenURL {
+		t.Fatalf("many: %+v %v %d", a, err, len(h.opened))
+	}
+}
+
+func TestWaitForRedirectOneAtATime(t *testing.T) {
+	p := accountPlugin(t, "twoRedirects")
+	p.storage.Set("port", fmt.Sprint(freePort(t)))
+	a, err := p.SignIn(source.WithSignInHost(context.Background(), &fakeSignIn{}))
+	if err != nil || !strings.Contains(a.Name, "已经在等") {
+		t.Fatalf("%+v, %v", a, err)
+	}
+}
+
+func TestWaitForRedirectBusyPort(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue // no IPv6 here
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		p := accountPlugin(t, "busyPort")
+		p.storage.Set("port", fmt.Sprint(port))
+		a, err := p.SignIn(source.WithSignInHost(context.Background(), &fakeSignIn{}))
+		l.Close()
+		if err != nil || !strings.Contains(a.Name, "已被占用") || strings.Contains(a.Name, "address") {
+			t.Errorf("%s: %+v, %v", addr, a, err)
+		}
+	}
+}
+
+func TestSignInPromptCleansText(t *testing.T) {
+	p := accountPlugin(t, "bidi")
+	h := &fakeSignIn{}
+	if _, err := p.SignIn(source.WithSignInHost(context.Background(), h)); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.prompts) != 1 || h.prompts[0].Text != "扫码登录 了" {
+		t.Fatalf("prompts = %+q", h.prompts)
+	}
+}
+
+func TestAccountNotCalledWithoutSetup(t *testing.T) {
+	dir := writeDir(t, map[string]string{
+		"plugin.json": `{"id":"needs","name":"n","kind":"source","version":"0.0.1","apiVersion":1,"main":"index.js","permissions":{"network":["{setting:server}"]},"settings":[{"key":"server","label":"服务器","type":"url","required":true}]}`,
+		"index.js": `export function navigation() { return { items: [] }; }
+export function collection() { return { items: [] }; } export function media() {} export function play() {}
+export function account() { console.log("called"); return null; }
+export function signIn() { console.log("called"); return { id: "1", name: "a" }; }
+export function signOut() { console.log("called"); }`,
+	})
+	p, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := source.WithSignInHost(context.Background(), &fakeSignIn{})
+	if _, err := p.Account(ctx); code(err) != source.ErrSetup {
+		t.Errorf("account: %v", err)
+	}
+	if _, err := p.SignIn(ctx); code(err) != source.ErrSetup {
+		t.Errorf("signIn: %v", err)
+	}
+	if err := p.SignOut(ctx); code(err) != source.ErrSetup {
+		t.Errorf("signOut: %v", err)
+	}
+	if strings.Contains(p.Logs().Text(), "called") {
+		t.Error("a function ran")
 	}
 }

@@ -3,7 +3,8 @@ package app
 import (
 	"context"
 	"errors"
-	"slices"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func runUntil(t *testing.T, run func(time.Duration) bool, ok func() bool) {
 
 func calls(s *sourcetest.Source, name string) int {
 	n := 0
-	for _, c := range slices.Clone(s.Calls) {
+	for _, c := range s.Recorded() {
 		if c == name {
 			n++
 		}
@@ -66,7 +67,7 @@ func TestSignInAndOut(t *testing.T) {
 	runUntil(t, run, func() bool { return app.accountOf(s).known })
 	app.Account(s)
 	if calls(s, "account") != 1 || app.Account(s) != nil {
-		t.Fatalf("calls %v", s.Calls)
+		t.Fatalf("calls %v", s.Recorded())
 	}
 
 	cs := app.Col("home")
@@ -100,7 +101,7 @@ func TestSignInAndOut(t *testing.T) {
 	app.SignOut("acc")
 	runUntil(t, run, func() bool { return calls(s, "account") == 3 && app.accountOf(s).known })
 	if app.Account(s) != nil || calls(s, "signOut") != 1 {
-		t.Fatalf("after sign-out: %+v, %v", app.Account(s), s.Calls)
+		t.Fatalf("after sign-out: %+v, %v", app.Account(s), s.Recorded())
 	}
 }
 
@@ -166,5 +167,150 @@ func TestSignInForLockedEpisode(t *testing.T) {
 	runUntil(t, run, func() bool { return app.Watch.Detail != nil })
 	if app.Watch.ErrCode != "" || app.Watch.Detail.Episodes[0].Lock != source.LockNone {
 		t.Fatalf("after sign-in: %q %q", app.Watch.Err, app.Watch.ErrCode)
+	}
+}
+
+// A drama that failed for want of a sign-in opens again where the user
+// left it: the episode and second of the record, or the episode shown.
+func TestSignInKeepsProgress(t *testing.T) {
+	s := accountSource()
+	signedIn := false
+	card := Card{Kind: source.CardMedia, ID: "m", Title: "剧"}
+	eps := func(lock source.Lock) []source.Episode {
+		return []source.Episode{{ID: "e1"}, {ID: "e2", Lock: lock}, {ID: "e3", Lock: lock}}
+	}
+	s.OnMedia = func(_ context.Context, id string) (*source.Media, error) {
+		if !signedIn {
+			return nil, source.NewError(source.ErrSignIn, "", nil)
+		}
+		return &source.Media{ID: id, Title: "剧", Episodes: eps("")}, nil
+	}
+	s.OnSignIn = func(context.Context) (*source.Account, error) {
+		signedIn = true
+		return &source.Account{ID: "u", Name: "小明"}, nil
+	}
+	app, run := cancelApp(t, s)
+	ref := source.Ref{Source: "acc", ID: "m"}
+	app.Lib.Progress("acc", card, "e3", 2, 3, 600, 1000)
+	app.Open("acc", card, -1)
+	runUntil(t, run, func() bool { return app.Watch.DetailErr != "" })
+	app.SignIn("acc")
+	runUntil(t, run, func() bool { return app.Watch.Detail != nil })
+	if app.Watch.Index != 2 || app.Lib.History[ref].Position != 600 {
+		t.Fatalf("after sign-in: episode %d at %v", app.Watch.Index, app.Lib.History[ref].Position)
+	}
+
+	// The episode shown, locked for those signed in, from where it was.
+	signedIn = true
+	s.OnMedia = func(_ context.Context, id string) (*source.Media, error) {
+		if !signedIn {
+			return &source.Media{ID: id, Title: "剧", Episodes: eps(source.LockLogin)}, nil
+		}
+		return &source.Media{ID: id, Title: "剧", Episodes: eps("")}, nil
+	}
+	signedIn = false
+	app.Open("acc", card, -1)
+	runUntil(t, run, func() bool { return app.Watch.Detail != nil })
+	if app.Watch.Index != 2 || app.Watch.ErrCode != source.ErrSignIn {
+		t.Fatalf("locked: episode %d, code %q", app.Watch.Index, app.Watch.ErrCode)
+	}
+	app.SignIn("acc")
+	runUntil(t, run, func() bool { return app.Watch.Detail != nil && app.Watch.ErrCode == "" && app.SigningIn == nil })
+	if app.Watch.Index != 2 || app.Lib.History[ref].Position != 600 {
+		t.Fatalf("after sign-in: episode %d at %v", app.Watch.Index, app.Lib.History[ref].Position)
+	}
+}
+
+// Signing in loads the source's navigation, search and pages again, from
+// nothing of what they showed, staying on the page shown; the lists kept
+// for the next launch go.
+func TestSignInReloadsTheSource(t *testing.T) {
+	s := accountSource()
+	signedIn := false
+	s.OnNavigation = func(context.Context) ([]source.NavItem, error) {
+		if signedIn {
+			return []source.NavItem{{ID: "home", Title: "首页"}, {ID: "mine", Title: "我的"}}, nil
+		}
+		return []source.NavItem{{ID: "home", Title: "首页"}}, nil
+	}
+	s.OnCollection = func(_ context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+		title := "访客"
+		if signedIn {
+			title = "会员"
+		}
+		return &source.CollectionPage{Header: &source.Header{Title: title}, Items: []source.Card{{Kind: source.CardMedia, ID: title, Title: title}}}, nil
+	}
+	s.OnSignIn = func(context.Context) (*source.Account, error) {
+		signedIn = true
+		return &source.Account{ID: "u", Name: "小明"}, nil
+	}
+	app, run := cancelApp(t, s)
+	app.CacheDir = t.TempDir()
+	app.LoadNav()
+	runUntil(t, run, func() bool { return !app.NavBusy })
+	app.Go("home")
+	cs := app.Col("home")
+	app.Ensure(cs)
+	runUntil(t, run, func() bool { return cs.Results.Loaded })
+	app.Search.Query = "兔"
+	cache := feedSourceDir(app.CacheDir, "acc")
+	os.MkdirAll(cache, 0o755)
+	os.WriteFile(filepath.Join(cache, "x.json"), []byte(`{}`), 0o644)
+
+	app.SignIn("acc")
+	runUntil(t, run, func() bool { return app.SigningIn == nil })
+	if cs.Header != nil || cs.First != nil || len(cs.Results.Items) != 0 || app.Search.Query != "" {
+		t.Fatalf("kept: header %v, first %v, items %v, query %q", cs.Header, cs.First, cs.Results.Items, app.Search.Query)
+	}
+	if _, err := os.Stat(cache); !os.IsNotExist(err) {
+		t.Error("the lists kept stayed")
+	}
+	runUntil(t, run, func() bool { return !app.NavBusy })
+	if len(app.Nav) != 2 || app.Page != "home" {
+		t.Fatalf("nav %v, page %q", app.Nav, app.Page)
+	}
+	app.Ensure(cs)
+	runUntil(t, run, func() bool { return cs.Results.Loaded })
+	if cs.Header == nil || cs.Header.Title != "会员" {
+		t.Fatalf("header %+v", cs.Header)
+	}
+}
+
+// An account that could not be asked for is asked again as the
+// navigation loads again; a second sign-in waits for the first.
+func TestAccountRetryAndOneSignIn(t *testing.T) {
+	s := accountSource()
+	fail := true
+	s.OnAccount = func(context.Context) (*source.Account, error) {
+		if fail {
+			return nil, source.NewError(source.ErrNetwork, "", nil)
+		}
+		return &source.Account{ID: "u", Name: "小明"}, nil
+	}
+	app, run := cancelApp(t, s)
+	app.Account(s)
+	runUntil(t, run, func() bool { return app.accountOf(s).known })
+	if app.Account(s) != nil || calls(s, "account") != 1 {
+		t.Fatalf("calls %v", s.Recorded())
+	}
+	fail = false
+	app.LoadNav()
+	runUntil(t, run, func() bool { return app.Account(s) != nil })
+
+	block := make(chan struct{})
+	s.OnSignIn = func(ctx context.Context) (*source.Account, error) {
+		<-block
+		return s.SignInAccount, nil
+	}
+	app.SignIn("acc")
+	first := app.SigningIn
+	app.SignIn("acc")
+	if app.SigningIn != first {
+		t.Fatal("a second sign-in replaced the first")
+	}
+	close(block)
+	runUntil(t, run, func() bool { return app.SigningIn == nil })
+	if calls(s, "signIn") != 1 {
+		t.Fatalf("calls %v", s.Recorded())
 	}
 }

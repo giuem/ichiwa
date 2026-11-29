@@ -320,10 +320,12 @@ export function signOut() {                 // 用户点了“退出登录”
 
 一集在打开片源、登录、退出登录后调用 `account()`，结果缓存起来，直到登录状态再次变化。`signIn` 最多运行 5 分钟，期间一集显示登录窗口，用户点“取消”时这次调用被中断。只有 `signIn` 里能用下面四个 API，别处调用会抛错：
 
-- `host.signInPrompt({ qr, text })`：登录窗口显示二维码（`qr` 是要编码的文本，不超过 1024 字节）和一句说明（不超过 80 字，不能换行）。可以多次调用来换码。
-- `host.webSignIn({ url, cookiesOf, until, userAgent? })`：在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内）。这个窗口的网页数据和别处隔离，关掉就丢弃。`until` 列出的 Cookie 全都有了以后，窗口关闭，返回 `{ cookie }`：请求 `cookiesOf`（也要在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时抛 `name` 为 `"AbortError"` 的错误，这次登录算取消。
-- `host.waitForRedirect({ port, path? })`：在 `127.0.0.1:<port>` 上等一次跳转（OAuth 的回调），返回跳转地址的查询参数。`port` 在 1024 到 65535 之间；收到一次请求或 `signIn` 结束时关闭监听。
-- `host.openURL(url)`：在用户的浏览器里打开 `https` 网页，比如授权页。先调用 `waitForRedirect`（不用 `await`），再 `openURL`。
+- `host.signInPrompt({ qr, text })`：登录窗口显示二维码（`qr` 是要编码的文本，不超过 1024 字节）和一句说明（不超过 80 字，换行和看不见的字符会被去掉）。可以多次调用来换码。
+- `host.webSignIn({ url, cookiesOf, until, userAgent? })`：在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内）。这个窗口的网页数据和别处隔离，关掉就丢弃；登录页可以跳转到别的网站，也可以开新窗口。`until` 列出的 Cookie 全都有了以后，窗口关闭，返回 `{ cookie }`：请求 `cookiesOf`（也要在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时抛 `name` 为 `"AbortError"` 的错误，这次登录算取消：接住它也没用，1 秒后调用被中断。
+- `host.waitForRedirect({ port, path? })`：在 `127.0.0.1:<port>` 上等一次跳转（OAuth 的回调），返回跳转地址的查询参数。`port` 在 1024 到 65535 之间，本机已经有程序在用时抛错；同时只能等一个；收到一次请求或 `signIn` 结束时关闭监听。
+- `host.openURL(url)`：在用户的浏览器里打开 `https` 网页，比如授权页，主机要在 `permissions.network` 内。先调用 `waitForRedirect`（不用 `await`），再 `openURL`。授权地址里带一个随机的 `state`（`host.crypto.uuid()`），跳转回来时比对，不一样就当作失败：本机别的程序也能往这个端口发请求。
+
+`openURL`、`waitForRedirect` 一次 `signIn` 各最多 8 次。
 
 登录后才能请求的数据，在请求时带上存着的令牌；令牌失效或者没登录时抛 `host.error("signIn", "登录后才能看")`，一集显示原因和“登录”按钮，登录后重新调用。需要登录才能看的集写 `lock: "login"`，用户点了会提示登录，登录后一集重新调用 `media`。图片和视频要带登录的 Cookie 或令牌时，用 `requestHeaders` 里的 `{storage:<key>}`。
 
