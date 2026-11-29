@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -276,6 +277,107 @@ func TestMigrateFromSchema2(t *testing.T) {
 	defer again.Close()
 	if !again.Watched(ref, "id0") || again.EpisodeStart(ref, "id1") != 25 || len(again.legacyEpisodes[ref]) != 0 {
 		t.Fatalf("after reload: episodes=%+v legacy=%+v", again.Episodes[ref], again.legacyEpisodes[ref])
+	}
+}
+
+// Before a schema 2 database migrates, a copy of it is kept, which a
+// version before plugins opens as it was; a later launch keeps it.
+func TestMigrateFromSchema2KeepsBackup(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(dir, "library.db"), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stmts []sqlite.Statement
+	for _, sql := range append(slices.Clone(migrations[0]), migrations[1]...) {
+		stmts = append(stmts, sqlite.Statement{SQL: sql})
+	}
+	stmts = append(stmts, sqlite.Statement{
+		SQL:  "INSERT INTO history (show_id, show, episode, position, duration, updated) VALUES (?, ?, ?, ?, ?, ?)",
+		Args: []any{"s2", `{"ID":"s2","Title":"二版剧"}`, 1, 25.0, 100.0, time.Now().UnixMilli()},
+	})
+	if _, err := db.Transaction(ctx, stmts); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	l := Load(dir)
+	if l.History[source.Ref{Source: LegacySource, ID: "s2"}] == nil {
+		t.Fatal("not migrated")
+	}
+	l.Close()
+	backup := filepath.Join(dir, BackupSchema2)
+	old, err := sqlite.Open(ctx, backup, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := old.Query(ctx, "PRAGMA user_version")
+	if err != nil || asInt(rows.Values[0][0]) != 2 {
+		t.Fatalf("backup version %v, %v", rows, err)
+	}
+	if rows, err := old.Query(ctx, "SELECT show_id, episode, position FROM history"); err != nil || len(rows.Values) != 1 || asString(rows.Values[0][0]) != "s2" {
+		t.Fatalf("backup history %v, %v", rows, err)
+	}
+	old.Close()
+
+	info, _ := os.Stat(backup)
+	again := Load(dir)
+	again.Close()
+	if after, err := os.Stat(backup); err != nil || !after.ModTime().Equal(info.ModTime()) {
+		t.Fatalf("the backup changed: %v", err)
+	}
+	// A new library keeps no backup.
+	fresh := t.TempDir()
+	Load(fresh).Close()
+	if _, err := os.Stat(filepath.Join(fresh, BackupSchema2)); !os.IsNotExist(err) {
+		t.Fatalf("a new library has a backup: %v", err)
+	}
+}
+
+// What a schema 2 database holds in its write-ahead log goes into the
+// copy, which is one file.
+func TestSchema2BackupTakesTheLog(t *testing.T) {
+	src, dir := t.TempDir(), t.TempDir()
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(src, "library.db"), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Query(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+		t.Fatal(err)
+	}
+	var stmts []sqlite.Statement
+	for _, sql := range append(slices.Clone(migrations[0]), migrations[1]...) {
+		stmts = append(stmts, sqlite.Statement{SQL: sql})
+	}
+	stmts = append(stmts, sqlite.Statement{
+		SQL:  "INSERT INTO history (show_id, show, episode, position, duration, updated) VALUES (?, ?, ?, ?, ?, ?)",
+		Args: []any{"w1", `{"ID":"w1","Title":"日志里的剧"}`, 0, 1.0, 2.0, time.Now().UnixMilli()},
+	})
+	if _, err := db.Transaction(ctx, stmts); err != nil {
+		t.Fatal(err)
+	}
+	// The files as a crash leaves them: the rows in the log.
+	for _, s := range []string{"", "-wal"} {
+		data, err := os.ReadFile(filepath.Join(src, "library.db"+s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, "library.db"+s), data, 0o644)
+	}
+	Load(dir).Close()
+	if _, err := os.Stat(filepath.Join(dir, BackupSchema2+"-wal")); !os.IsNotExist(err) {
+		t.Fatalf("the copy has a log: %v", err)
+	}
+	old, err := sqlite.Open(ctx, filepath.Join(dir, BackupSchema2), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if rows, err := old.Query(ctx, "SELECT show_id FROM history"); err != nil || len(rows.Values) != 1 || asString(rows.Values[0][0]) != "w1" {
+		t.Fatalf("backup history %v, %v", rows, err)
 	}
 }
 
