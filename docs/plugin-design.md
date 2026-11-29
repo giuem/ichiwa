@@ -96,7 +96,8 @@ plugin.zip
 
 - 擦掉的：类型标注、类型参数和类型实参、`as`、`satisfies`、`x!`、`interface`、`type`、`declare`、只含类型的 `namespace`、`import type`、`export type`，以及类成员的 `public`、`private`、`readonly` 等修饰符。只被当作类型用的导入随之去掉，和 tsc 一样。
 - 有运行时语义的 TypeScript 写法编译失败，报出所在行：`enum`、`const enum`、含值的 `namespace`、构造函数的参数属性（`constructor(private x: T)`）、`import x = require()`、`export =`。装饰器和 TSX 不支持。
-- `.ts` 模块导入时，`./util.ts` 按原样找；包里没有这个文件时，`./util.js` 找 `util.ts`（tsc 的写法），不带扩展名的 `./util` 依次找 `util.ts`、`util.js`。`.js` 模块只按写的文件名找。`.d.ts` 不能当 `main`。
+- `.ts` 模块导入时，写 `.js`（`.mjs`）的先找同名的 `.ts`（`.mts`），没有再找写的文件（`./util.js` 在 `util.ts`、`util.js` 都有时是 `util.ts`，和 tsc 一样）；别的写法先按写的找，没有再依次加上 `.ts`、`.js` 找（`./util` 找 `util.ts`，`./http.client` 找 `http.client.ts`）。`.js` 模块只按写的文件名找。
+- 和 tsc 不同、不支持的：导入目录（`./lib` 不会找 `lib/index.ts`，要写 `./lib/index.ts`）；只有 `.d.ts` 的模块（`types.d.ts` 只能用 `import type` 导入，被擦掉；`export * from "./types"` 这类留下来的导入找不到它，编译失败）。`.d.ts` 不能当 `main`。
 - `ichiwa-plugin check`、`call`、`pack`、开发者模式、发布 workflow 和插件索引都直接用 `.ts` 源码，和 `.js` 的规则一样。
 
 ### plugin.json
@@ -188,7 +189,7 @@ plugin.zip
 
 约定：时长和弹幕时间用秒，可以有小数；时间点用 Unix 秒；可选字段省略或给 `null` 都行；字符串首尾空白会被去掉；所有 URL 必须是 `http` 或 `https`，主机在 `permissions.network` 内。
 
-图片地址可以用 `{size}` 说明尺寸放在哪里，给能按尺寸出图的图片服务用：`https://img.example.com/cover.jpg?w={size}`、`https://img.example.com/{size}/cover.jpg`。宿主把它换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），查询串里被 `URL` 写成的 `%7Bsize%7D` 也算。宿主按片源和填好尺寸后的完整地址（含查询串）缓存图片。不用它时，尽量给 800 像素左右的图：宿主要下载并解码整张图。
+图片地址可以用 `{size}` 说明尺寸放在哪里，给能按尺寸出图的图片服务用：`https://img.example.com/cover.jpg?w={size}`、`https://img.example.com/{size}/cover.jpg`。宿主把它换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），查询串里被 `URL` 写成的 `%7Bsize%7D` 也算。宿主按片源和填好尺寸后的地址缓存图片：查询串保留，但去掉每次获取都变的签名参数（不分大小写：`x-expires`、`x-signature`、`expires`、`signature`、`key-pair-id`，和以 `x-amz-`、`x-goog-` 开头的）和 `#` 后面的部分，所以别用这些名字区分图片。内存里最多留 400 张，磁盘上最多 256 MiB，超出时先丢最久没用的；片源设置改了以后，这个片源内存里的图片（包括加载失败的）重新加载。不用它时，尽量给 800 像素左右的图：宿主要下载并解码整张图。
 
 ### 卡片
 

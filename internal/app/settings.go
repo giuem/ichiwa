@@ -71,11 +71,21 @@ func (app *App) SetSetting(id, key, value string) (string, error) {
 
 var errNoSource = errors.New("没有这个片源")
 
+// imageForgetter is a host that keeps images of the sources: it lets go
+// of those of a source whose settings changed.
+type imageForgetter interface {
+	ForgetImages(sourceID string)
+}
+
 // forgetPages drops what the app showed of the source id and kept of it
 // for the next launch, its lists and episodes; the HLS streams it plays
 // stop. The source shown loads again from its first page.
 func (app *App) forgetPages(id string) {
 	delete(app.kept, id)
+	// The images it showed, those that failed to load among them.
+	if h, ok := app.host.(imageForgetter); ok {
+		h.ForgetImages(id)
+	}
 	if app.Media != nil {
 		app.Media.ForgetSource(id)
 	}

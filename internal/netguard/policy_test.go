@@ -94,7 +94,7 @@ func TestServerBlocked(t *testing.T) {
 	for _, s := range []string{"169.254.169.254", "169.254.1.1", "100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fe80::1",
 		"::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::a9fe:a9fe", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "255.255.255.255",
 		"192.0.0.192", "fd20:ce::254", "fd00:ec2::23", "fd00:42::42", "64:ff9b:1::a9fe:a9fe", "64:ff9b:1::c0a8:10a",
-		"64:ff9b::c000:c0", "::ffff:192.0.0.192"} {
+		"64:ff9b::c000:c0", "::ffff:192.0.0.192", "169.254.170.23", "64:ff9b:1::1%en0", "fd00:ec2::254%en0"} {
 		if !serverBlocked(netip.MustParseAddr(s)) {
 			t.Errorf("%s is not blocked for a server", s)
 		}
@@ -213,6 +213,22 @@ func TestServerTransportRefusesMetadata(t *testing.T) {
 	}}
 	if _, err := g.serverDial(s)(context.Background(), "tcp", "10.0.0.1:8096"); !errors.Is(err, ErrDenied) {
 		t.Errorf("another address: %v", err)
+	}
+}
+
+// The metadata addresses, whatever form or zone they take, refuse a
+// name whole; a private address does not.
+func TestServerMetadata(t *testing.T) {
+	for _, a := range []string{"169.254.169.254", "169.254.170.23", "fd00:ec2::23", "fd00:ec2::254%en0", "fd20:ce::254%1",
+		"::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "64:ff9b:1::5", "2002:a9fe:a9fe::1"} {
+		if !serverMetadata(netip.MustParseAddr(a)) {
+			t.Errorf("%s is not a metadata address", a)
+		}
+	}
+	for _, a := range []string{"192.168.1.10", "fe80::1%en0", "fd12::5", "169.254.3.4", "127.0.0.1"} {
+		if serverMetadata(netip.MustParseAddr(a)) {
+			t.Errorf("%s is a metadata address", a)
+		}
 	}
 }
 

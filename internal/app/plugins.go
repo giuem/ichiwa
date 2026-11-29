@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,6 +37,23 @@ type registry struct {
 	// system resolver.
 	guard   *netguard.Guard
 	guarded *http.Client
+	// off are the sources turned off, a copy of Library.Off for the
+	// goroutines that download images.
+	off map[string]bool
+}
+
+// setOff keeps a copy of the sources turned off.
+func (r *registry) setOff(off map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.off = maps.Clone(off)
+}
+
+// isOff reports whether the source id is turned off.
+func (r *registry) isOff(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.off[id]
 }
 
 func (r *registry) Get(id string) source.Source {
@@ -125,9 +143,9 @@ func (r *registry) mediaPolicy(id string) media.Policy {
 // the guard without any plugin's headers: to any host, but never to this
 // machine or its network, every redirect included. An image is never
 // sent with the headers or the servers of another plugin than the one
-// that gave it.
+// that gave it, nor of a source turned off.
 func (r *registry) ImageRoute(sourceID, raw string) *http.Client {
-	if p, ok := r.Get(sourceID).(*plugin.Plugin); ok && sourceID != "" {
+	if p, ok := r.Get(sourceID).(*plugin.Plugin); ok && sourceID != "" && !r.isOff(sourceID) {
 		if u, err := url.Parse(raw); err == nil && p.Policy().AllowsURL(u) {
 			return p.ImageClient()
 		}

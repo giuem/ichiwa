@@ -65,6 +65,7 @@ func (app *App) SetSourceOn(id string, on bool) {
 		app.Lib.Off[id] = true
 		delete(app.kept, id)
 	}
+	app.Sources.setOff(app.Lib.Off)
 	app.Lib.MarkDirty()
 	switch {
 	case !on && app.Src != nil && app.Src.Info().ID == id:

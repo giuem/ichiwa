@@ -111,3 +111,21 @@ func TestSourceSettings(t *testing.T) {
 	// folders go.
 	until(func() bool { return !app.Plugins.IndexBusy })
 }
+
+// forgetHost is a host that keeps images, as the window does.
+type forgetHost struct {
+	testHost
+	forgot *[]string
+}
+
+func (h forgetHost) ForgetImages(id string) { *h.forgot = append(*h.forgot, id) }
+
+// A change of a source's settings lets go of the images it showed.
+func TestForgetPagesForgetsImages(t *testing.T) {
+	var forgot []string
+	app := &App{Lib: testLibrary(t), Search: &searchState{}, CacheDir: t.TempDir(), host: forgetHost{testHost{done: make(chan func(), 8)}, &forgot}}
+	app.forgetPages("s")
+	if len(forgot) != 1 || forgot[0] != "s" {
+		t.Fatalf("forgot %v", forgot)
+	}
+}

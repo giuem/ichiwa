@@ -131,22 +131,23 @@ func IsCode(name string) bool {
 }
 
 // tsFile is the file a TypeScript module from imports as name, as tsc
-// finds it: name itself when the package has it, else name with its
-// ".js" as ".ts" (import "./util.js" of util.ts), else name with ".ts"
-// or ".js" added (import "./util"). A JavaScript module imports name
-// only.
+// finds it: for name ending in ".js" (".mjs"), the ".ts" (".mts") file of
+// that name first, then name itself (import "./util.js" of util.ts);
+// for any other name, name itself, then with ".ts" or ".js" added
+// (import "./util", import "./http.client" of http.client.ts). A
+// JavaScript module imports name only.
 func tsFile(files map[string][]byte, from, name string) string {
-	if _, ok := files[name]; ok || !IsTypeScript(from) {
+	if !IsTypeScript(from) {
 		return name
 	}
 	var try []string
 	switch {
 	case strings.HasSuffix(name, ".js"):
-		try = []string{strings.TrimSuffix(name, ".js") + ".ts"}
+		try = []string{strings.TrimSuffix(name, ".js") + ".ts", name}
 	case strings.HasSuffix(name, ".mjs"):
-		try = []string{strings.TrimSuffix(name, ".mjs") + ".mts"}
-	case path.Ext(name) == "":
-		try = []string{name + ".ts", name + ".js"}
+		try = []string{strings.TrimSuffix(name, ".mjs") + ".mts", name}
+	default:
+		try = []string{name, name + ".ts", name + ".js"}
 	}
 	for _, t := range try {
 		if _, ok := files[t]; ok {

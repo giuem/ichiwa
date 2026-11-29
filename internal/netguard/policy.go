@@ -152,7 +152,7 @@ func serverBlocked(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return true
 	}
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if v4, ok := embeddedV4(ip); ok {
 		return serverBlocked(v4)
 	}
@@ -178,7 +178,9 @@ func serverMetadata(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	ip = ip.Unmap()
+	// A zone (fd00:ec2::254%en0) does not change the address; a prefix
+	// contains no address with one.
+	ip = ip.WithZone("").Unmap()
 	if v4, ok := embeddedV4(ip); ok {
 		return serverMetadata(v4)
 	}
@@ -222,11 +224,12 @@ var (
 	metadataPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("169.254.169.254/32"), // most clouds
 		netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS
+		netip.MustParsePrefix("169.254.170.23/32"),  // AWS EKS Pod Identity
 		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud
 		netip.MustParsePrefix("168.63.129.16/32"),   // Azure
 		netip.MustParsePrefix("192.0.0.192/32"),     // Oracle Cloud
 		netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS
-		netip.MustParsePrefix("fd00:ec2::23/128"),   // AWS DNS
+		netip.MustParsePrefix("fd00:ec2::23/128"),   // AWS EKS Pod Identity
 		netip.MustParsePrefix("fd20:ce::254/128"),   // Google Cloud
 		netip.MustParsePrefix("fd00:42::42/128"),    // Scaleway
 		netip.MustParsePrefix("64:ff9b:1::/48"),     // may carry any of them

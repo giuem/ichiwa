@@ -178,6 +178,7 @@ func New(cfg Config) *App {
 			delete(app.Lib.Off, shown)
 		}
 	}
+	app.Sources.setOff(app.Lib.Off)
 	app.start(shown)
 	if app.host != nil {
 		go app.watchUpdates()

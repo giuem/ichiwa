@@ -53,6 +53,9 @@ type Manager struct {
 
 type fetchJob struct {
 	source string
+	// forgot tells ForgetSource canceled the job: its waiters get
+	// errSourceChanged. Guarded by Manager.mu.
+	forgot bool
 	done   chan struct{}
 	item   Item
 	err    error
@@ -223,6 +226,7 @@ func (m *Manager) ForgetSource(sourceID string) {
 	for k, job := range m.inflight {
 		if job.source == sourceID {
 			delete(m.inflight, k)
+			job.forgot = true
 			job.cancel()
 		}
 	}
@@ -338,8 +342,16 @@ func (m *Manager) runSingle(ctx context.Context, sourceID, key string, work func
 		m.inflight[key] = job
 		go func() {
 			defer cancel()
-			job.item, job.err = work(jobCtx)
+			item, err := work(jobCtx)
 			m.mu.Lock()
+			if job.forgot {
+				// Whatever it got is of the settings before.
+				if item.Path != "" {
+					_ = os.Remove(item.Path)
+				}
+				item, err = Item{}, errSourceChanged
+			}
+			job.item, job.err = item, err
 			if m.inflight[key] == job {
 				delete(m.inflight, key)
 			}

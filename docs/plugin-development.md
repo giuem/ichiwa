@@ -137,7 +137,8 @@ export async function collection(req: CollectionRequest): Promise<CollectionPage
 // media、play 同上，加上类型即可。
 ```
 
-- `.ts` 和 `.js` 可以混用。`.ts` 文件导入别的模块时，可以写 `./lib/api.ts`、`./lib/api.js`（找 `api.ts`，tsc 的写法）或不带扩展名的 `./lib/api`（依次找 `api.ts`、`api.js`）；`.js` 文件只按写的文件名找。
+- `.ts` 和 `.js` 可以混用。`.ts` 文件导入别的模块时，可以写 `./lib/api.ts`、`./lib/api.js`（先找 `api.ts`，tsc 的写法）或不带扩展名的 `./lib/api`（依次找 `api`、`api.ts`、`api.js`，所以 `./http.client` 能找到 `http.client.ts`）；`.js` 文件只按写的文件名找。
+- 和 tsc 不同的两处：不能导入目录（`./lib` 不会找 `lib/index.ts`，写全 `./lib/index.ts`）；只有 `.d.ts` 的模块只能 `import type`，`export * from "./types"`（只有 `types.d.ts`）这样的导入会编译失败，改成 `export type { … } from "./types"`。
 - 只用类型的导入会被去掉，和 tsc 一样；`import type` 也行。
 - 有运行时语义的 TypeScript 写法不支持，`check` 会报出所在行：`enum`、`const enum`、含值的 `namespace`、构造函数的参数属性（`constructor(private x: T)`）、`import x = require()`、`export =`，以及装饰器、TSX。用对象常量和普通的类字段代替。
 - `.d.ts` 不能当 `main`。在编辑器里做类型检查时，`tsconfig.json` 用 `"module": "esnext"`、`"moduleResolution": "bundler"`、`"allowImportingTsExtensions": true`、`"noEmit": true`。

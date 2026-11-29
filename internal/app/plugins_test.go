@@ -161,6 +161,32 @@ func TestImageRouteKeepsPluginsApart(t *testing.T) {
 	if g := got.Load().(string); g != "/admin/delete auth=Bearer SECRET" {
 		t.Errorf("the plugin's own image went as %q", g)
 	}
+	// A source turned off sends nothing of its own: not to its server,
+	// nor with its headers.
+	r.setOff(map[string]bool{"nas": true})
+	got.Store("")
+	if resp, err := r.ImageRoute("nas", img).Get(img); err == nil {
+		resp.Body.Close()
+	}
+	if g := got.Load().(string); g != "" {
+		t.Errorf("an image of a source turned off reached its server: %s", g)
+	}
+	if r.ImageRoute("nas", img) != r.guarded {
+		t.Error("an image of a source turned off went through the plugin")
+	}
+}
+
+// Turning a source off or on tells the images.
+func TestSourceOffReachesImages(t *testing.T) {
+	app := &App{Lib: testLibrary(t), Search: &searchState{}, post: func(fn func()) { fn() }}
+	app.SetSourceOn("x", false)
+	if !app.Sources.isOff("x") {
+		t.Fatal("turned off, the images do not know")
+	}
+	app.SetSourceOn("x", true)
+	if app.Sources.isOff("x") {
+		t.Fatal("turned on again, the images do not know")
+	}
 }
 
 // A flood of log lines redraws the log page a few times, not once a line.

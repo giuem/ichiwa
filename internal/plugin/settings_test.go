@@ -589,3 +589,34 @@ func TestSettingsSharedFile(t *testing.T) {
 		t.Fatalf("saved %v", got)
 	}
 }
+
+// host.storage is shared the same way: neither plugin of an id loses
+// what the other kept, nor brings back what the other deleted.
+func TestStorageSharedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s", "storage.json")
+	a, b := OpenStorage(path), OpenStorage(path)
+	if err := a.Set("token", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Set("user", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Set("other", "o"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Delete("token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Set("x", "1"); err != nil {
+		t.Fatal(err)
+	}
+	c := OpenStorage(path)
+	for k, want := range map[string]string{"user": "u", "other": "o", "x": "1"} {
+		if v, _ := c.Get(k); v != want {
+			t.Errorf("%s = %q, want %q", k, v, want)
+		}
+	}
+	if _, ok := c.Get("token"); ok {
+		t.Error("a deleted value came back")
+	}
+}

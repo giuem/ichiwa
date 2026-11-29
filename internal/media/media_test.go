@@ -451,3 +451,65 @@ func TestOpenTakesOverCanceledPreload(t *testing.T) {
 		t.Fatalf("Open = %+v; resolves %d, downloads %d", it, resolves.Load(), hits.Load())
 	}
 }
+
+// A change of the source's settings during a download stops it: who
+// waits for it learns why, and nothing of it is kept.
+func TestForgetSourceDuringDownload(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(mp4Bytes))
+	}))
+	defer srv.Close()
+	defer close(release)
+	mgr, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust(mgr)
+	resolve := func(context.Context, source.PlayPrefer) (*source.Playback, error) {
+		return &source.Playback{Streams: []source.Stream{{URL: srv.URL + "/v.mp4", Container: source.ContainerMP4}}}, nil
+	}
+	type result struct {
+		path string
+		err  error
+	}
+	done := make(chan result, 2)
+	go func() { p, err := mgr.Episode(context.Background(), "p", "m", "e", resolve); done <- result{p, err} }()
+	<-started
+	// A second caller joins the download.
+	go func() { p, err := mgr.Episode(context.Background(), "p", "m", "e", resolve); done <- result{p, err} }()
+	for joined := false; !joined; {
+		mgr.mu.Lock()
+		job := mgr.inflight[CacheKey("p", "m", "e")+":mp4"]
+		joined = job != nil && job.waiters == 2
+		mgr.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	mgr.ForgetSource("p")
+	for range 2 {
+		select {
+		case r := <-done:
+			if !errors.Is(r.err, errSourceChanged) || r.path != "" {
+				t.Errorf("Episode = %q, %v; want %v", r.path, r.err, errSourceChanged)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the download did not stop")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(mgr.sourceDir("p"), CacheKey("p", "m", "e")+".mp4")); !os.IsNotExist(err) {
+		t.Errorf("the episode was kept: %v", err)
+	}
+	mgr.mu.Lock()
+	n := len(mgr.inflight)
+	mgr.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d jobs left", n)
+	}
+}
