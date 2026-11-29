@@ -139,6 +139,21 @@ func TestActorOpensCollection(t *testing.T) {
 	if len(app.Stack) != 0 {
 		t.Fatal("back didn't close the actor's page")
 	}
+
+	// The Back key (a mouse's side button, a swipe on macOS) closes it too.
+	if err := tt.Click("李柯以"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if len(app.Stack) != 1 {
+		t.Fatalf("stack = %+v", app.Stack)
+	}
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if len(app.Stack) != 0 {
+		t.Fatal("the Back key didn't close the actor's page")
+	}
 }
 
 // An opened collection whose first page failed shows the card's name with

@@ -238,11 +238,13 @@ func (app *App) logPage(c *ui.Context, id string) {
 	}
 	_ = app.Dev.LogGen // it changes as lines come, redrawing them
 	name := app.SourceName(id)
-	c.OnShortcut(0, ui.KeyEscape, func() { app.LogOf = "" })
+	closeLog := func() { app.LogOf = "" }
+	c.OnShortcut(0, ui.KeyEscape, closeLog)
+	c.OnShortcut(0, ui.KeyBack, closeLog)
 	bar := c.TitleBar()
 	app.tell(c, name+"的日志")
 	ui.Row(c).Padding(max(bar.Height, 28)+4, pagePad-8, 6).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
-		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(func() { app.LogOf = "" })
+		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
 		ui.Text(c, name+"的日志").FontSize(20).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 	})
 	if len(lines) == 0 {
