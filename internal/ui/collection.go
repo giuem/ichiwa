@@ -25,6 +25,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 	portrait := opened && (cs.Header != nil && cs.Header.Image != "" || cs.Card != nil && cs.Card.Image != "")
 	if opened {
 		c.OnShortcut(0, ui.KeyEscape, app.CloseCollection)
+		c.OnShortcut(0, ui.KeyBack, app.CloseCollection)
 		bar := c.TitleBar()
 		app.tell(c, cs.PageTitle())
 		ui.Row(c).Padding(max(bar.Height, 28)+4, pagePad-8, 6).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {

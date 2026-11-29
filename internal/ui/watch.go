@@ -227,6 +227,16 @@ func (app *App) watchView(c *ui.Context) {
 		}
 		app.CloseWatch()
 	})
+	// Back (a mouse's side button, a two-finger swipe on macOS) goes back
+	// as the back button does, closing the episode drawer on top first.
+	// Unlike Escape it leaves full screen alone: it leaves the page.
+	c.OnShortcut(0, ui.KeyBack, func() {
+		if w.Drawer {
+			w.Drawer = false
+			return
+		}
+		app.CloseWatch()
+	})
 
 	if news := w.News(); news != "" && news != uiOf(w).told {
 		uiOf(w).told = news
