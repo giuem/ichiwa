@@ -26,6 +26,7 @@ func TestFullTipWhenCut(t *testing.T) {
 		tt.Move(60, 48)
 		tt.Advance(time.Second)
 		tt.Frame()
+		// The title shows twice with its tip: once itself, once in the tip.
 		n := 0
 		for _, s := range tt.Texts() {
 			if s == tc.title {

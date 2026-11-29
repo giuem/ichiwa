@@ -127,8 +127,9 @@ func tooltip(c *ui.Context, anchor ui.Element, s string) {
 }
 
 // fullTip shows s, the text of t, in full as a tip while an ellipsis cuts
-// it (Truncated reads the previous frame). Screen readers read the whole
-// text already, so it is tooltip's rather than Tooltip's.
+// it (Truncated reads the previous frame). It uses tooltip rather than
+// Element.Tooltip, which would set s as t's Description: screen readers,
+// which read the whole text already, would read it all a second time.
 func fullTip(c *ui.Context, t ui.Element, s string) ui.Element {
 	if t.Truncated() {
 		tooltip(c, t, s)
