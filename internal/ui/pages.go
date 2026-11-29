@@ -86,7 +86,7 @@ func (app *App) contentWidth(c *ui.Context) float32 {
 // always beside the title, so assistive technology skips it.
 func (app *App) poster(c *ui.Context, url, title string, radius float32) ui.Element {
 	p := app.pal
-	box := ui.Box(c).AspectRatio(3.0 / 4).Radius(radius).Clip()
+	box := ui.Box(c).AspectRatio(cover).Radius(radius).Clip()
 	bmp := app.posters.Get(url)
 	in := artIn(box, bmp)
 	if in < 1 {
@@ -121,6 +121,9 @@ type cardExtras struct {
 	// under draws below the title, in place of the note, and returns what
 	// screen readers read of it.
 	under func() string
+	// shape says what under draws, which cards drawing the same are as
+	// tall as: see cardShape.
+	shape cardShape
 	// corner draws controls of their own at the card's bottom right, which
 	// a card, being one button, could not hold inside it.
 	corner func()
@@ -158,7 +161,7 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 	p := app.pal
 	key := cardKey(s, x)
 	box := ui.Box(c.Key(key)).Width(width)
-	app.cardGrid.measured(box, s, x)
+	app.cardGrid.measured(box, shapeOf(s, x))
 	box.Children(func() {
 		b := ui.ButtonBase(c).Width(width).AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(s.Title)
 		app.cardGrid.focus(key, b.Focused())
@@ -219,7 +222,7 @@ func (app *App) skeletonGrid(c *ui.Context, rows int) {
 			ui.Row(c.Key(r)).Gap(cardGap).Children(func() {
 				for i := range n {
 					ui.Column(c.Key(i)).Width(w).Gap(9).Children(func() {
-						s.bone(c, 10).AspectRatio(3.0 / 4)
+						s.bone(c, 10).AspectRatio(cover)
 						// Two title lines, as tall as a card's title.
 						ui.Column(c).Height(2*titleLine).Gap(5).Padding(2, 0).Children(func() {
 							s.bone(c, 4).Height(13).WidthPercent(92)
@@ -475,6 +478,7 @@ func (app *App) historyPage(c *ui.Context) {
 					app.watchBar(c, w)
 					return app.recordLine(c, w.Source, ago(w))
 				},
+				shape: shapeWatched,
 				corner: func() {
 					x := ui.ButtonBase(c.Key("forget")).Label("移除“" + s.Title + "”的记录")
 					x.Children(func() {
@@ -510,6 +514,7 @@ func (app *App) followsPage(c *ui.Context) {
 				return cardExtras{
 					badge:   cardBadge(s),
 					under:   func() string { return app.recordLine(c, fl.Source, "还没看") },
+					shape:   shapeRecord,
 					onClick: func() { app.Open(fl.Source, fl.Card, -1) },
 					source:  fl.Source,
 				}
@@ -520,6 +525,7 @@ func (app *App) followsPage(c *ui.Context) {
 					app.watchBar(c, w)
 					return app.recordLine(c, fl.Source, ago(w))
 				},
+				shape:   shapeWatched,
 				onClick: func() { app.Open(fl.Source, fl.Card, -1) },
 				source:  fl.Source,
 			}
