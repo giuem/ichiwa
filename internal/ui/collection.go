@@ -72,7 +72,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		app.filterRows(c, cs)
 		if f := cs.First; f != nil {
 			for i, sec := range f.Sections {
-				app.section(c.Key(fmt.Sprint("sec", i)), cs, sec, n)
+				app.section(c.Key(fmt.Sprint("sec", i)), cs, i, sec, n)
 			}
 		}
 		switch {
@@ -86,7 +86,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 			if cs.First != nil {
 				layout = cs.First.Layout
 			}
-			app.cards(c, scrollOf(r), core.Visible(r, n), layout)
+			app.cards(c, gridIn{scrollOf(r), "results"}, core.Visible(r, n), layout)
 			app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
 		case r.Err != "":
 			if !portrait || cs.First != nil {
@@ -105,7 +105,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 
 // cards draws the cards of a list as its layout says: a grid of covers,
 // a ranking, or a list of rows. People, round, go in rows of their own.
-func (app *App) cards(c *ui.Context, sc *ui.ScrollState, items []Card, layout source.Layout) {
+func (app *App) cards(c *ui.Context, in gridIn, items []Card, layout source.Layout) {
 	if len(items) == 0 {
 		return
 	}
@@ -115,11 +115,11 @@ func (app *App) cards(c *ui.Context, sc *ui.ScrollState, items []Card, layout so
 	}
 	switch layout {
 	case source.LayoutRanked:
-		app.grid(c, sc, items, app.rankExtras(c))
+		app.grid(c, in, items, app.rankExtras(c))
 	case source.LayoutList:
 		app.cardList(c, items)
 	default:
-		app.grid(c, sc, items, episodesExtras)
+		app.grid(c, in, items, episodesExtras)
 	}
 }
 
@@ -322,7 +322,7 @@ func (app *App) headerFacts(c *ui.Context, info *source.Header) {
 
 // section draws a section of a collection page: its cards, given or
 // loaded from its collection, in one row, a grid or a ranking.
-func (app *App) section(c *ui.Context, cs *Collection, sec Section, n int) {
+func (app *App) section(c *ui.Context, cs *Collection, i int, sec Section, n int) {
 	p := app.pal
 	items := sec.Items
 	var f *Feed
@@ -350,7 +350,7 @@ func (app *App) section(c *ui.Context, cs *Collection, sec Section, n int) {
 			if sec.Layout == source.SectionRanked {
 				layout = source.LayoutRanked
 			}
-			app.cards(c, scrollOf(&cs.Results), shown, layout)
+			app.cards(c, gridIn{scrollOf(&cs.Results), fmt.Sprint("section", i)}, shown, layout)
 		case f != nil && f.Err != "":
 			app.feedFooter(c, false, f.ErrText(), true, func() { f.Err = ""; f.More = true; app.LoadMore(f) })
 		case f != nil && f.Loading:

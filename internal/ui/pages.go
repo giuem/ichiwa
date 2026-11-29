@@ -319,7 +319,7 @@ func (app *App) searchPage(c *ui.Context) {
 	n, _ := columns(app.contentWidth(c))
 	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, pagePad, 0).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
-		app.cards(c, scrollOf(r), core.Visible(r, n), source.LayoutGrid)
+		app.cards(c, gridIn{scrollOf(r), "results"}, core.Visible(r, n), source.LayoutGrid)
 		app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
 	})
 	app.pump(c, r)
@@ -404,7 +404,7 @@ func (app *App) hotBoards(c *ui.Context) {
 				if b.Layout != source.SectionGrid && len(shown) > n {
 					shown = shown[:n]
 				}
-				app.cards(c, nil, shown, source.LayoutGrid)
+				app.cards(c, gridIn{}, shown, source.LayoutGrid)
 			})
 		}
 	})
@@ -470,7 +470,7 @@ func (app *App) historyPage(c *ui.Context) {
 		cards[i] = w.Card
 	}
 	ui.Scroll(c.Key("history")).TrackScroll(&app.shelf).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, &app.shelf, cards, func(i int, s Card) cardExtras {
+		app.grid(c, gridIn{&app.shelf, "history"}, cards, func(i int, s Card) cardExtras {
 			w := recent[i]
 			return cardExtras{
 				badge: watchBadge(w),
@@ -507,7 +507,7 @@ func (app *App) followsPage(c *ui.Context) {
 		cards[i] = fl.Card
 	}
 	ui.Scroll(c.Key("follows")).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, nil, cards, func(i int, s Card) cardExtras {
+		app.grid(c, gridIn{}, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
 			w := app.Lib.History[fl.Ref()]
 			if w == nil {

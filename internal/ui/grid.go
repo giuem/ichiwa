@@ -57,15 +57,15 @@ func shapeOf(s Card, x cardExtras) cardShape {
 // wherever they are.
 type cardGrid struct {
 	rest    map[cardShape]float32
-	places  map[gridPlace]*gridAt
+	places  map[gridIn]*gridAt
 	focused string
 }
 
-// gridPlace tells a grid in a scroll container from the others there: by
-// the key of its first card.
-type gridPlace struct {
-	sc    *ui.ScrollState
-	first string
+// gridIn is the scroll container a grid is in, by its scroll state, or
+// none, and a name telling the grid from the others in it.
+type gridIn struct {
+	sc   *ui.ScrollState
+	name string
 }
 
 // gridAt is where a grid was: top is its top in the window, laid out
@@ -104,26 +104,26 @@ func (g *cardGrid) focus(key string, on bool) {
 	}
 }
 
-// top returns where in the window the rows of a grid not laid out yet go,
-// built scrolled to sc, b being where the grid was in the last frame: as
-// the last frame laid it out, or, in its first frame, as far up as its
-// container scrolled from where the grid was last there.
-func (g *cardGrid) top(sc *ui.ScrollState, first string, b ui.Rect) float32 {
+// top returns where in the window the rows of a grid in in not laid out
+// yet go, b being where the grid was in the last frame: as the last frame
+// laid it out, or, in its first frame, as far up as its container scrolled
+// from where the grid was last there.
+func (g *cardGrid) top(in gridIn, b ui.Rect) float32 {
 	fresh := b.W == 0 && b.H == 0
+	sc := in.sc
 	if sc == nil {
 		return ternary[float32](fresh, 0, b.Y)
 	}
 	if g.places == nil {
-		g.places = map[gridPlace]*gridAt{}
+		g.places = map[gridIn]*gridAt{}
 	}
-	k := gridPlace{sc, first}
-	at := g.places[k]
+	at := g.places[in]
 	if at == nil {
 		if len(g.places) > 1000 {
 			clear(g.places)
 		}
-		at = &gridAt{}
-		g.places[k] = at
+		at = &gridAt{y: sc.Y}
+		g.places[in] = at
 	}
 	if !fresh {
 		at.top = b.Y + at.y
@@ -135,19 +135,19 @@ func (g *cardGrid) top(sc *ui.ScrollState, first string, b ui.Rect) float32 {
 // grid lays cards out in rows that fill the width. It builds only the rows
 // within a screen of the view, and the rows of and beside the card with the
 // keyboard focus, so that a long list builds as fast as a short one: the
-// others are spaces as tall as their cards. sc is the scroll state of the
-// container the grid is in, or nil, which with where the grid was in it
-// places the rows in the grid's first frame, before it has been laid out.
-func (app *App) grid(c *ui.Context, sc *ui.ScrollState, cards []Card, extras func(i int, s Card) cardExtras) {
+// others are spaces as tall as their cards. in is the scroll container the
+// grid is in, which with where the grid was in it places the rows in the
+// grid's first frame, before it has been laid out.
+func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, s Card) cardExtras) {
+	if len(cards) == 0 {
+		return
+	}
 	n, w := columns(app.contentWidth(c))
 	_, h := c.Size()
 	g := &app.cardGrid
 	full := float32(n)*w + float32(n-1)*cardGap
 	col := ui.Column(c).Gap(rowGap)
-	if len(cards) == 0 {
-		return
-	}
-	y := g.top(sc, cardKey(cards[0], extras(0, cards[0])), col.LayoutBounds())
+	y := g.top(in, col.LayoutBounds())
 	// The row of the card with the focus, and those beside it, which Tab
 	// and Shift+Tab go on to.
 	focus := -2
