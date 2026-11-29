@@ -138,14 +138,14 @@ func (app *App) rankExtras(c *ui.Context) func(i int, s Card) cardExtras {
 	return func(i int, s Card) cardExtras {
 		return cardExtras{badge: cardBadge(s), under: func() string {
 			ui.Row(c).Gap(6).Children(func() {
-				n := ui.Text(c, "TOP "+itoa(i+1)).FontSize(11).Bold()
+				n := ui.Text(c, "TOP "+itoa(i+1)).FontSize(11).FixedLineHeight(noteLine).Bold()
 				if i < 3 {
 					n.TextColor(p.accent)
 				} else {
 					n.TextColor(p.muted)
 				}
 				if s.Note != "" {
-					ui.Text(c, s.Note).FontSize(11).TextColor(p.muted).SingleLine()
+					ui.Text(c, s.Note).FontSize(11).FixedLineHeight(noteLine).TextColor(p.muted).SingleLine()
 				}
 			})
 			return joinNonEmpty(fmt.Sprintf("第%d名", i+1), s.Note)

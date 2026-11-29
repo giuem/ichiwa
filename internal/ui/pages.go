@@ -18,6 +18,14 @@ const (
 	// titleLine is the line height of a card's title. Titles always take
 	// two lines of room so cards in a row line up whatever their length.
 	titleLine = 18
+	// noteLine is the line height of the line under a card's title, so
+	// that cards of a shape are as tall in any font (cardShape).
+	noteLine = 14
+	// cardText is how much taller than its cover a card with nothing
+	// under its title is: the gap and the two lines of the title.
+	cardText = 9 + 2*titleLine
+	// watchBarHeight is the height of watchBar with its margins.
+	watchBarHeight = 3 + 2*2
 )
 
 // header draws a page's title row, which also drags the window.
@@ -194,7 +202,7 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 					if x.under != nil {
 						note = x.under()
 					} else if s.Note != "" {
-						ui.Text(c, s.Note).FontSize(11.5).TextColor(p.muted).SingleLine()
+						ui.Text(c, s.Note).FontSize(11.5).FixedLineHeight(noteLine).TextColor(p.muted).SingleLine()
 					}
 				})
 			})
@@ -435,7 +443,7 @@ func (app *App) watchBar(c *ui.Context, r *Record) {
 		}
 		frac = float32(done / float64(n))
 	}
-	ui.Box(c).Height(3).Radius(2).Background(p.hairline).Margin(2, 0).Draw(func(pt *ui.Painter, rc ui.Rect) {
+	ui.Box(c).Height(watchBarHeight-2*2).Radius(2).Background(p.hairline).Margin(2, 0).Draw(func(pt *ui.Painter, rc ui.Rect) {
 		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W * min(max(frac, 0.02), 1), H: rc.H}, p.accent, 2)
 	})
 }
@@ -541,15 +549,15 @@ func (app *App) recordLine(c *ui.Context, sourceID, rest string) string {
 	name := app.SourceName(sourceID)
 	off := !app.Available(sourceID)
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		src := ui.Text(c, name).FontSize(11).FontWeight(500).SingleLine().Shrink(1)
+		src := ui.Text(c, name).FontSize(11).FixedLineHeight(noteLine).FontWeight(500).SingleLine().Shrink(1)
 		if off {
 			src.TextColor(p.faint)
-			ui.Text(c, "不可用").FontSize(10).FontWeight(600).TextColor(p.muted).Padding(0, 4).Radius(4).Background(p.surface).NoWrap()
+			ui.Text(c, "不可用").FontSize(10).FixedLineHeight(noteLine).FontWeight(600).TextColor(p.muted).Padding(0, 4).Radius(4).Background(p.surface).NoWrap()
 		} else {
 			src.TextColor(p.muted)
 		}
-		ui.Text(c, "·").FontSize(11).TextColor(p.faint)
-		ui.Text(c, rest).FontSize(11).TextColor(p.muted).NoWrap()
+		ui.Text(c, "·").FontSize(11).FixedLineHeight(noteLine).TextColor(p.faint)
+		ui.Text(c, rest).FontSize(11).FixedLineHeight(noteLine).TextColor(p.muted).NoWrap()
 	})
 	return joinNonEmpty(name, ternary(off, "片源不可用", ""), rest)
 }

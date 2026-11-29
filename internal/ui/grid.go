@@ -12,8 +12,8 @@ const (
 )
 
 // cardShape is what a card draws under its title. A card's title takes two
-// lines whatever its length and the line under it one, so cards of a shape
-// are all as much taller than their covers.
+// lines whatever its length, and the line under it one of noteLine, so
+// cards of a shape are all as much taller than their covers.
 type cardShape string
 
 const (
@@ -25,15 +25,17 @@ const (
 	shapeUnder   cardShape = "under"   // something else
 )
 
-// shapeRests is how much taller than its cover a card of each shape is, as
-// measured, for the shapes no card of has been built yet.
+// shapeRests is about how much taller than its cover a card of each shape
+// is, for a grid's first frame. Text may not keep to its line height to
+// the fraction of a DIP in every font, so the grid measures a card of each
+// shape as it builds (cardGrid.rest).
 var shapeRests = map[cardShape]float32{
-	shapeBare:    9 + 2*titleLine,
-	shapeNote:    61.543945,
-	shapeRank:    60.95508,
-	shapeRecord:  61.285065,
-	shapeWatched: 71.285065,
-	shapeUnder:   61.543945,
+	shapeBare:    cardText,
+	shapeNote:    cardText + 3 + noteLine,
+	shapeRank:    cardText + 3 + noteLine,
+	shapeRecord:  cardText + 3 + noteLine,
+	shapeWatched: cardText + 3 + watchBarHeight + 3 + noteLine,
+	shapeUnder:   cardText + 3 + noteLine,
 }
 
 // shapeOf is the shape of a card with extras x.
@@ -147,40 +149,66 @@ func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, 
 	g := &app.cardGrid
 	full := float32(n)*w + float32(n-1)*cardGap
 	col := ui.Column(c).Gap(rowGap)
-	y := g.top(in, col.LayoutBounds())
-	// The row of the card with the focus, and those beside it, which Tab
-	// and Shift+Tab go on to.
+	top := g.top(in, col.LayoutBounds())
+	// The rows' heights; the row of the card with the focus, built with
+	// those beside it, which Tab and Shift+Tab go on to; and for each shape
+	// no card of was measured yet, the row with one nearest the view,
+	// built to measure it.
+	rows := (len(cards) + n - 1) / n
+	heights := make([]float32, rows)
 	focus := -2
-	if g.focused != "" {
-		for i, s := range cards {
-			if cardKey(s, extras(i, s)) == g.focused {
-				focus = i / n
-				break
+	type pick struct {
+		row  int
+		dist float32
+	}
+	var unmeasured map[cardShape]pick
+	y := top
+	for r := range rows {
+		rest := float32(0)
+		for i := r * n; i < min((r+1)*n, len(cards)); i++ {
+			x := extras(i, cards[i])
+			shape := shapeOf(cards[i], x)
+			rest = max(rest, g.restOf(shape))
+			if g.focused != "" && cardKey(cards[i], x) == g.focused {
+				focus = r
+			}
+			if _, ok := g.rest[shape]; !ok {
+				if unmeasured == nil {
+					unmeasured = map[cardShape]pick{}
+				}
+				d := max(y-h, -y, 0) // from the window
+				if p, ok := unmeasured[shape]; !ok || d < p.dist {
+					unmeasured[shape] = pick{r, d}
+				}
 			}
 		}
+		heights[r] = w/cover + rest
+		y += heights[r] + rowGap
 	}
-	xs := make([]cardExtras, n)
+	measure := map[int]bool{}
+	for _, p := range unmeasured {
+		measure[p.row] = true
+	}
 	col.Children(func() {
-		for start := 0; start < len(cards); start += n {
-			end := min(start+n, len(cards))
-			rest := float32(0)
-			for i := start; i < end; i++ {
-				x := extras(i, cards[i])
-				xs[i-start] = x
-				rest = max(rest, g.restOf(shapeOf(cards[i], x)))
-			}
-			focused := start/n >= focus-1 && start/n <= focus+1
-			height := w/cover + rest
+		y := top
+		for r, height := range heights {
+			start, end := r*n, min((r+1)*n, len(cards))
 			row := ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Start)
 			// InViewMargin builds the frame again as the row comes near.
 			near := row.InViewMargin(h)
 			if rb := row.LayoutBounds(); rb.W == 0 && rb.H == 0 {
 				near = y+height > -h && y < 2*h
 			}
-			if near || focused {
+			built := ui.Local(row, "built", func() bool { return false })
+			if measure[r] && !*built {
+				// Measured as the next frame builds it.
+				c.Invalidate()
+			}
+			*built = near || r >= focus-1 && r <= focus+1 || measure[r]
+			if *built {
 				row.Children(func() {
 					for i := start; i < end; i++ {
-						app.card(c, cards[i], w, xs[i-start])
+						app.card(c, cards[i], w, extras(i, cards[i]))
 					}
 				})
 			} else {

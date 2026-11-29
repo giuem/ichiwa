@@ -98,6 +98,22 @@ func recordsExtras(c *ui.Context, app *App, cols int) func(i int, s Card) cardEx
 	}
 }
 
+// oddExtras draws a block of 20 rows of cards drawing under their titles
+// something taller than a grid guesses before it measures one, after 20
+// rows of cards watched.
+func oddExtras(c *ui.Context, app *App, cols int) func(i int, s Card) cardExtras {
+	watched := recordsExtras(c, app, cols)
+	return func(i int, s Card) cardExtras {
+		if i/(20*cols)%2 == 1 {
+			return watched(0, s) // the first block's are
+		}
+		return cardExtras{source: "a", under: func() string {
+			ui.Box(c).Height(37)
+			return ""
+		}}
+	}
+}
+
 // shownCards are the cards wholly in the window, by name.
 func shownCards(tt *ui.Tester, h float32) map[string]ui.Rect {
 	shown := map[string]ui.Rect{}
@@ -109,21 +125,31 @@ func shownCards(tt *ui.Tester, h float32) map[string]ui.Rect {
 	return shown
 }
 
-// Scrolled up through a grid of cards of two heights it has never built,
-// what shows moves as far as it scrolled.
+// A grid first shown down among cards of one height measures a card of
+// each of the others too, so that scrolled up into those, what shows moves
+// as far as it scrolled.
 func TestGridScrollsUpSteady(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	cards := manyCards(0, 600)
 	cols, w := columns(1100 - sidebarWidth - 2*pagePad - 12)
-	// Down in the second block, of the cards not watched.
-	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeRecord] + rowGap)}
+	// Down in the second block, of the cards watched.
+	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeWatched] + rowGap)}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
-			app.grid(c, gridIn{sc: &sc}, cards, recordsExtras(c, app, cols))
+			app.grid(c, gridIn{sc: &sc}, cards, oddExtras(c, app, cols))
 		})
-	}, 1100, 700)
+	}, 1100, 900)
 	tt.Frame()
-	before := shownCards(tt, 700)
+	if tt.FramePending() {
+		t.Fatal("the grid keeps asking for frames")
+	}
+	for _, shape := range []cardShape{shapeWatched, shapeUnder} {
+		if _, ok := app.cardGrid.rest[shape]; !ok {
+			t.Fatalf("no card %s measured", shape)
+		}
+	}
+	tt.Frame()
+	before := shownCards(tt, 900)
 	if len(before) == 0 {
 		t.Fatal("nothing shows")
 	}
@@ -132,7 +158,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 	for step := range 320 {
 		sc.Y -= 25
 		tt.Frame()
-		after := shownCards(tt, 700)
+		after := shownCards(tt, 900)
 		moved := false
 		for name, r := range before {
 			if a, ok := after[name]; ok {
@@ -147,14 +173,15 @@ func TestGridScrollsUpSteady(t *testing.T) {
 		}
 		before = after
 	}
-	if _, ok := app.cardGrid.rest[shapeWatched]; !ok {
-		t.Error("the grid didn't scroll up to the cards watched")
+	if sc.Y > 18*(w/cover+app.cardGrid.rest[shapeUnder]+rowGap) {
+		t.Error("the grid didn't scroll up to the other cards")
 	}
 }
 
 // A page that comes back scrolled down, with a header above its grid,
-// shows the cards it showed, where they were, from its first frame, though
-// the cards' heights are not known yet.
+// shows the cards it showed, where they were, from its first frame; and in
+// an app that hasn't measured the cards or the grid yet, once their next
+// frame has.
 func TestGridRestoresItsPlace(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	cards := manyCards(0, 600)
@@ -167,7 +194,7 @@ func TestGridRestoresItsPlace(t *testing.T) {
 			frames++
 			ui.Scroll(c).TrackScroll(sc).Grow(1).Children(func() {
 				ui.Box(c).Height(2000) // two screens and more
-				extras := recordsExtras(c, app, cols)
+				extras := oddExtras(c, app, cols)
 				app.grid(c, gridIn{sc: sc}, cards, func(i int, s Card) cardExtras {
 					x := extras(i, s)
 					// Its corner is drawn as the card is built.
@@ -193,23 +220,30 @@ func TestGridRestoresItsPlace(t *testing.T) {
 		t.Fatal("nothing shows scrolled down")
 	}
 	// The page comes back with a new container and grid, as after the
-	// player, and the heights it measured are forgotten.
-	app.cardGrid.rest = nil
-	frames = 0
-	tt2 := ui.NewTester(page(&sc), 1100, 700)
-	tt2.Frame()
-	for name, r := range want {
-		if !first[name] {
-			t.Errorf("%s isn't built in the first frame back", name)
-		}
-		got, ok := tt2.AccessByRole(ui.RoleButton, name)
-		if !ok {
-			t.Fatalf("%s doesn't show back on the page", name)
-		}
-		if abs32(got.Bounds.Y-r.Y) > 1 || got.Bounds.X != r.X {
-			t.Errorf("%s is at %+v back on the page, was at %+v", name, got.Bounds, r)
+	// player.
+	back := func(cold bool) {
+		t.Helper()
+		frames = 0
+		clear(first)
+		tt := ui.NewTester(page(&sc), 1100, 700)
+		tt.Frame()
+		for name, r := range want {
+			if !cold && !first[name] {
+				t.Errorf("%s isn't built in the first frame back", name)
+			}
+			got, ok := tt.AccessByRole(ui.RoleButton, name)
+			if !ok {
+				t.Fatalf("%s doesn't show back on the page", name)
+			}
+			if abs32(got.Bounds.Y-r.Y) > 1 || got.Bounds.X != r.X {
+				t.Errorf("%s is at %+v back on the page, was at %+v", name, got.Bounds, r)
+			}
 		}
 	}
+	back(false)
+	// In an app that knows nothing of them.
+	app.cardGrid = cardGrid{}
+	back(true)
 }
 
 // Two grids in one scroll container, beginning with the same card, as a
@@ -259,7 +293,6 @@ func TestGridsRestoreTheirPlaces(t *testing.T) {
 		if len(want) == 0 {
 			t.Fatalf("nothing shows scrolled to %v", marks[k])
 		}
-		app.cardGrid.rest = nil
 		sc.Y = marks[k]
 		frames = 0
 		clear(first)
