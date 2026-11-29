@@ -29,9 +29,11 @@ import (
 const usage = `用法：
   ichiwa-plugin check <目录或 zip>
       检查清单、文件和导出的函数，不运行代码。
-  ichiwa-plugin call [-raw] [-storage 文件] [-cache 文件] <目录或 zip> <函数> ['<JSON 参数>']
+  ichiwa-plugin call [-raw] [-setting key=value]… [-storage 文件] [-cache 文件] <目录或 zip> <函数> ['<JSON 参数>']
       在和一集相同的沙箱里调用一个函数，打印一集收到的结果和插件日志。
       -raw 打印插件返回的原始 JSON，不经过一集的检查和清洗。
+      -setting 设置项的值，和用户在片源管理里填的一样检查；可以写多次。
+               必填的设置没给时，一集不调用插件，这里也一样。
       -storage 把 host.storage 存到这个文件，多次调用之间保留；不给就只在内存里。
       -cache   把 host.cache 存到这个文件（连同过期时间），多次调用之间保留，
                用来复现锁、续页这类跨调用的行为；不给就每次都是空的。
@@ -83,9 +85,47 @@ func check(args []string, out io.Writer) error {
 	if m.Description != "" {
 		fmt.Fprintln(out, m.Description)
 	}
-	fmt.Fprintf(out, "函数：%s\n", strings.Join(m.Functions(), "、"))
-	fmt.Fprintf(out, "能访问的主机：%s\n", strings.Join(orNone(m.Network), "、"))
+	p, err := plugin.New(pkg, plugin.Options{AppVersion: appVersion})
+	if err != nil {
+		return err
+	}
+	var caps []string
+	for _, c := range p.Info().Capabilities {
+		caps = append(caps, string(c))
+	}
+	fmt.Fprintf(out, "能力：%s\n", strings.Join(orNone(caps), "、"))
+	var hosts []string
+	for _, h := range m.Network {
+		hosts = append(hosts, plugin.PermissionLabel(h, m))
+	}
+	fmt.Fprintf(out, "能访问的主机：%s\n", strings.Join(orNone(hosts), "、"))
+	for _, r := range m.RequestHeaders {
+		var names []string
+		for _, h := range r.Headers {
+			names = append(names, h.Name)
+		}
+		fmt.Fprintf(out, "请求头：%s 的 %s 带 %s\n", strings.Join(r.Hosts, "、"), strings.Join(r.Kinds, "、"), strings.Join(names, "、"))
+	}
+	for _, st := range m.Settings {
+		line := fmt.Sprintf("设置：%s（%s，%s）", st.Key, st.Label, st.Type)
+		if st.Required {
+			line += "，必填"
+		}
+		fmt.Fprintln(out, line)
+	}
 	fmt.Fprintln(out, "检查通过")
+	return nil
+}
+
+// settingFlags are the -setting key=value of call, in order.
+type settingFlags []string
+
+func (s *settingFlags) String() string { return strings.Join(*s, ",") }
+func (s *settingFlags) Set(v string) error {
+	if !strings.Contains(v, "=") {
+		return fmt.Errorf("-setting 要写成 key=value：%q", v)
+	}
+	*s = append(*s, v)
 	return nil
 }
 
@@ -102,6 +142,8 @@ func call(args []string, out, logOut io.Writer) (callErr error) {
 	raw := fs.Bool("raw", false, "")
 	storage := fs.String("storage", "", "")
 	cacheFile := fs.String("cache", "", "")
+	var settings settingFlags
+	fs.Var(&settings, "setting", "")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -120,6 +162,14 @@ func call(args []string, out, logOut io.Writer) (callErr error) {
 	}
 	if dataDir != "" {
 		p.UseStorage(plugin.OpenStorage(*storage))
+	}
+	// The settings live in memory only: they are given each time.
+	p.UseSettings(plugin.OpenSettings(""))
+	for _, kv := range settings {
+		k, v, _ := strings.Cut(kv, "=")
+		if _, err := p.SetSetting(k, v); err != nil {
+			return err
+		}
 	}
 	if *cacheFile != "" {
 		c, err := plugin.LoadCache(*cacheFile)

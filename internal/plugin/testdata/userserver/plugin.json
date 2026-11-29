@@ -1,0 +1,20 @@
+{
+  "id": "userserver",
+  "name": "自己的服务器",
+  "kind": "source",
+  "version": "0.0.1",
+  "apiVersion": 1,
+  "main": "index.js",
+  "permissions": { "network": ["{setting:server}", "api.example.test", "*.cdn.example.test"] },
+  "requestHeaders": [
+    { "hosts": ["*.cdn.example.test"], "kinds": ["image"], "headers": { "Referer": "https://example.test/" } },
+    { "hosts": ["{setting:server}"], "headers": { "Authorization": "Bearer {storage:token}", "X-Key": "{setting:key}" } },
+    { "hosts": ["{setting:server}"], "kinds": ["media"], "headers": { "X-Key": "media-{setting:key}" } }
+  ],
+  "settings": [
+    { "key": "server", "label": "服务器地址", "type": "url", "required": true },
+    { "key": "key", "label": "API 密钥", "type": "password" },
+    { "key": "hd", "label": "高清", "type": "boolean" },
+    { "key": "quality", "label": "清晰度", "type": "select", "options": [{ "value": "", "label": "自动" }, { "value": "720", "label": "720P" }] }
+  ]
+}

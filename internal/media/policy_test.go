@@ -52,7 +52,7 @@ func newSandboxEnv(t *testing.T, handler http.Handler) *sandboxEnv {
 	})
 	mgr.SetPolicy(func(id string) Policy {
 		if id == "p" {
-			return Policy{Hosts: netguard.Hosts{"cdn.example.test", "*.ok.example.test"}}
+			return Policy{Net: netguard.Policy{Hosts: netguard.Hosts{"cdn.example.test", "*.ok.example.test"}}}
 		}
 		return Policy{}
 	})

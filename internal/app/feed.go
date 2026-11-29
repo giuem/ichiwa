@@ -55,6 +55,8 @@ type Feed struct {
 	Loading bool
 	Loaded  bool
 	Err     string
+	// Code is the error code of Err (§10).
+	Code source.ErrorCode
 	// UI is the view's own state of the list, which the app keeps
 	// with it and never reads.
 	UI     any
@@ -177,7 +179,7 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 		f.Err = f.waitErr // a retry clears it: it stays until the wait ends
 		return false
 	}
-	f.Loading, f.Err = true, ""
+	f.Loading, f.Err, f.Code = true, "", ""
 	f.loads++
 	src, fetch, cursor, gen, n := f.Src, f.fetch, f.cursor, f.gen, f.loads
 	wait := time.Duration(f.stalls) * stallWait
@@ -211,7 +213,7 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 				p.failed = true
 				f.onPage(p)
 			}
-			f.Err = errText(err)
+			f.Err, f.Code = errText(err), source.CodeOf(err)
 			if wait := source.RetryAfter(err); wait > 0 {
 				f.RetryAt, f.waitErr = time.Now().Add(wait), f.Err
 				app.countdown(f.RetryAt)

@@ -245,7 +245,7 @@ func TestManifest(t *testing.T) {
 		{"permissions": `{"network":["*.com"]}`},
 		{"permissions": `{"network":["*.co.uk"]}`},
 		{"permissions": `{"network":["com"]}`},
-		{"permissions": `{"network":["*"]}`},
+		{"permissions": `{"network":["*","api.example.com"]}`},
 		{"permissions": `{"network":["[::1]"]}`},
 		{"images": `{"headers":{"Cookie":"a=1"}}`},
 		{"images": `{"headers":{"Authorization":"x"}}`},
@@ -265,7 +265,7 @@ func TestManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Capabilities) != 2 || len(m.Network) != 2 || m.ImageHeaders["Referer"] == "" {
+	if len(m.Capabilities) != 2 || len(m.Network) != 2 || len(m.RequestHeaders) != 1 || m.RequestHeaders[0].Headers[0].Value != "https://example.com/" {
 		t.Fatalf("m = %+v", m)
 	}
 	if !m.Hosts().Allows("img.cdn.example.com") || m.Hosts().Allows("cdn.example.com") || m.Hosts().Allows("example.com") {

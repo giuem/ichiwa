@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -19,24 +20,83 @@ const APIVersion = 1
 
 // Manifest is plugin.json (§4).
 type Manifest struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Description   string              `json:"description,omitempty"`
-	Kind          string              `json:"kind"`
-	Version       string              `json:"version"`
-	APIVersion    int                 `json:"apiVersion"`
-	MinAppVersion string              `json:"minAppVersion,omitempty"`
-	Main          string              `json:"main"`
-	Icon          string              `json:"icon,omitempty"`
-	License       string              `json:"license,omitempty"`
-	Homepage      string              `json:"homepage,omitempty"`
-	Network       []string            `json:"-"`
-	ImageHeaders  map[string]string   `json:"-"`
-	Capabilities  []source.Capability `json:"capabilities,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Kind          string `json:"kind"`
+	Version       string `json:"version"`
+	APIVersion    int    `json:"apiVersion"`
+	MinAppVersion string `json:"minAppVersion,omitempty"`
+	Main          string `json:"main"`
+	Icon          string `json:"icon,omitempty"`
+	License       string `json:"license,omitempty"`
+	Homepage      string `json:"homepage,omitempty"`
+	// Network is permissions.network: hosts, AnyHost, {setting:<key>}.
+	Network []string `json:"-"`
+	// RequestHeaders are the rules of requestHeaders, or the one
+	// images.headers stands for.
+	RequestHeaders []HeaderRule `json:"-"`
+	Settings       []Setting    `json:"-"`
+	// Capabilities are those the legacy capabilities field declares:
+	// each must be exported. A plugin has those it exports (§5).
+	Capabilities []source.Capability `json:"capabilities,omitempty"`
 }
 
-// Hosts returns the hosts the plugin may reach.
-func (m *Manifest) Hosts() netguard.Hosts { return netguard.Hosts(m.Network) }
+// Hosts returns the names and wildcards of the network the plugin may
+// reach, without AnyHost and the user's servers.
+func (m *Manifest) Hosts() netguard.Hosts {
+	var out netguard.Hosts
+	for _, h := range m.Network {
+		if _, ok := netguard.SettingKey(h); !ok && h != netguard.AnyHost {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// AnyHost reports whether the plugin may reach any public host.
+func (m *Manifest) AnyHost() bool { return slices.Contains(m.Network, netguard.AnyHost) }
+
+// UserServers are the keys of the settings whose server the plugin may
+// reach ({setting:<key>}).
+func (m *Manifest) UserServers() []string {
+	var out []string
+	for _, h := range m.Network {
+		if k, ok := netguard.SettingKey(h); ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Policy is where the plugin's requests may go with setting the values
+// of its settings now: a {setting:<key>} whose value is not a fit
+// address reaches nothing (§11).
+func (m *Manifest) Policy(setting func(string) string) netguard.Policy {
+	p := netguard.Policy{Hosts: m.Hosts(), Any: m.AnyHost()}
+	for _, k := range m.UserServers() {
+		if s, err := netguard.ParseServer(setting(k)); err == nil {
+			p.Servers = append(p.Servers, s)
+		}
+	}
+	return p
+}
+
+// CredentialPrefix marks, among Permissions, a host the plugin's request
+// headers send a Cookie or an Authorization header to.
+const CredentialPrefix = "credentials:"
+
+// Permissions are what the user agrees to at an install: the network
+// entries, and the hosts that get credentials from requestHeaders, as
+// CredentialPrefix and the host. An update that adds to them asks again
+// (§13).
+func (m *Manifest) Permissions() []string {
+	out := append([]string{}, m.Network...)
+	for _, h := range credentialHosts(m.RequestHeaders) {
+		out = append(out, CredentialPrefix+h)
+	}
+	return out
+}
 
 var (
 	// An id ends in a letter or digit: Windows drops a trailing dot of a
@@ -47,13 +107,35 @@ var (
 )
 
 // knownCapabilities are the optional capabilities this host knows, with
-// the function each needs (§5). Others are ignored.
-var knownCapabilities = map[source.Capability]string{
-	source.CapSearch:        "search",
-	source.CapSearchSuggest: "suggest",
-	source.CapSearchHome:    "searchHome",
-	source.CapDanmaku:       "danmaku",
-	source.CapRefresh:       "refresh",
+// the functions each needs (§5). Others are ignored.
+var knownCapabilities = map[source.Capability][]string{
+	source.CapSearch:        {"search"},
+	source.CapSearchSuggest: {"suggest"},
+	source.CapSearchHome:    {"searchHome"},
+	source.CapDanmaku:       {"danmaku"},
+	source.CapRefresh:       {"refresh"},
+	source.CapAccount:       {"account", "signIn", "signOut"},
+}
+
+// capabilityOrder is the order capabilities are listed in.
+var capabilityOrder = []source.Capability{
+	source.CapSearch, source.CapSearchSuggest, source.CapSearchHome, source.CapDanmaku, source.CapRefresh, source.CapAccount,
+}
+
+// capabilitiesOf are the capabilities a module with exports has: those
+// whose functions it all exports.
+func capabilitiesOf(exports []string) []source.Capability {
+	var out []source.Capability
+	for _, c := range capabilityOrder {
+		all := true
+		for _, fn := range knownCapabilities[c] {
+			all = all && slices.Contains(exports, fn)
+		}
+		if all {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Limits of plugin.json (§4): what the app and the index show stays
@@ -90,20 +172,22 @@ var requiredFunctions = []string{"navigation", "collection", "media", "play"}
 // check.
 func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	var raw struct {
-		ID            any             `json:"id"`
-		Name          any             `json:"name"`
-		Description   any             `json:"description"`
-		Kind          any             `json:"kind"`
-		Version       any             `json:"version"`
-		APIVersion    any             `json:"apiVersion"`
-		MinAppVersion any             `json:"minAppVersion"`
-		Main          any             `json:"main"`
-		Icon          any             `json:"icon"`
-		License       any             `json:"license"`
-		Homepage      any             `json:"homepage"`
-		Permissions   json.RawMessage `json:"permissions"`
-		Images        json.RawMessage `json:"images"`
-		Capabilities  json.RawMessage `json:"capabilities"`
+		ID             any             `json:"id"`
+		Name           any             `json:"name"`
+		Description    any             `json:"description"`
+		Kind           any             `json:"kind"`
+		Version        any             `json:"version"`
+		APIVersion     any             `json:"apiVersion"`
+		MinAppVersion  any             `json:"minAppVersion"`
+		Main           any             `json:"main"`
+		Icon           any             `json:"icon"`
+		License        any             `json:"license"`
+		Homepage       any             `json:"homepage"`
+		Permissions    json.RawMessage `json:"permissions"`
+		Images         json.RawMessage `json:"images"`
+		RequestHeaders json.RawMessage `json:"requestHeaders"`
+		Settings       json.RawMessage `json:"settings"`
+		Capabilities   json.RawMessage `json:"capabilities"`
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -221,11 +305,26 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	if m.Homepage, err = text("homepage", raw.Homepage, false, maxHomepage); err != nil {
 		return nil, err
 	}
-	if m.Network, err = parseNetwork(raw.Permissions); err != nil {
+	if m.Settings, err = parseSettings(raw.Settings); err != nil {
 		return nil, err
 	}
-	if m.ImageHeaders, err = parseImageHeaders(raw.Images); err != nil {
+	if m.Network, err = parseNetwork(raw.Permissions, m.Settings); err != nil {
 		return nil, err
+	}
+	// requestHeaders replaces images.headers, which goes unread beside
+	// it (§4).
+	if len(raw.RequestHeaders) > 0 && string(bytes.TrimSpace(raw.RequestHeaders)) != "null" {
+		if m.RequestHeaders, err = parseRequestHeaders(raw.RequestHeaders, m.Network, m.Settings); err != nil {
+			return nil, err
+		}
+	} else {
+		legacy, err := legacyImageRule(raw.Images, m.Network)
+		if err != nil {
+			return nil, err
+		}
+		if legacy != nil {
+			m.RequestHeaders = []HeaderRule{*legacy}
+		}
 	}
 	if m.Capabilities, err = parseCapabilities(raw.Capabilities); err != nil {
 		return nil, err
@@ -233,7 +332,7 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	return m, nil
 }
 
-func parseNetwork(raw json.RawMessage) ([]string, error) {
+func parseNetwork(raw json.RawMessage, settings []Setting) ([]string, error) {
 	out := []string{}
 	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return out, nil
@@ -256,42 +355,25 @@ func parseNetwork(raw json.RawMessage) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	for _, h := range hosts {
-		if err := netguard.ValidPattern(h); err != nil {
+		if err := netguard.ValidEntry(h); err != nil {
 			return nil, fmt.Errorf("permissions.network：%w", err)
+		}
+		if key, ok := netguard.SettingKey(h); ok {
+			s, ok := settingIn(settings, key)
+			if !ok {
+				return nil, fmt.Errorf("permissions.network 的 %s 用到的设置不在 settings 里", h)
+			}
+			if s.Type != SettingURL {
+				return nil, fmt.Errorf("permissions.network 的 %s 用到的设置的 type 必须是 url", h)
+			}
 		}
 		if !seen[h] {
 			seen[h] = true
 			out = append(out, h)
 		}
 	}
-	return out, nil
-}
-
-func parseImageHeaders(raw json.RawMessage) (map[string]string, error) {
-	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return nil, nil
-	}
-	var images struct {
-		Headers map[string]string `json:"headers"`
-	}
-	if err := json.Unmarshal(raw, &images); err != nil {
-		return nil, errors.New("images.headers 必须是字符串到字符串的对象")
-	}
-	var out map[string]string
-	for k, v := range images.Headers {
-		if !source.AllowedImageHeaders[strings.ToLower(strings.TrimSpace(k))] {
-			return nil, fmt.Errorf("images.headers 不允许 %q，只能用 Referer、User-Agent、Origin", k)
-		}
-		if len(v) > maxHeaderValue {
-			return nil, fmt.Errorf("images.headers 的 %q 太长", k)
-		}
-		if strings.ContainsAny(k+v, "\r\n") {
-			return nil, fmt.Errorf("images.headers 的 %q 含有换行", k)
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	if seen[netguard.AnyHost] && len(out) > 1 {
+		return nil, errors.New("permissions.network 写了 * 就不能再写别的")
 	}
 	return out, nil
 }
@@ -322,11 +404,16 @@ func parseCapabilities(raw json.RawMessage) ([]source.Capability, error) {
 }
 
 // Functions returns the exports the plugin must have: the four every
-// plugin has and one per capability it declares.
+// plugin has and those of each capability the legacy capabilities field
+// declares.
 func (m *Manifest) Functions() []string {
 	out := append([]string(nil), requiredFunctions...)
 	for _, c := range m.Capabilities {
-		out = append(out, knownCapabilities[c])
+		for _, fn := range knownCapabilities[c] {
+			if !slices.Contains(out, fn) {
+				out = append(out, fn)
+			}
+		}
 	}
 	return out
 }

@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/giuem/ichiwa/internal/netguard"
 )
 
 // Installing and updating (§13): a plugin.zip is downloaded, checked as
@@ -70,7 +73,7 @@ func (o *Offer) Manifest() *Manifest { return o.Package.Manifest }
 // Record is what the store keeps of the plugin once installed.
 func (o *Offer) Record() Installed {
 	m := o.Manifest()
-	return Installed{ID: m.ID, Repo: o.Repo, Version: m.Version, SHA256: o.SHA256, Network: append([]string{}, m.Network...)}
+	return Installed{ID: m.ID, Repo: o.Repo, Version: m.Version, SHA256: o.SHA256, Network: m.Permissions()}
 }
 
 // Installer downloads and checks plugins for installing and updating.
@@ -123,7 +126,7 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 		}
 		o.Installed = rec.Version
 		o.Reinstall = rec.Version == o.Manifest().Version
-		o.Added = AddedHosts(rec.Network, o.Manifest().Network)
+		o.Added = AddedHosts(rec.Network, o.Manifest().Permissions())
 	}
 	return o, nil
 }
@@ -240,7 +243,7 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 	}
 	o.Repo = rec.Repo
 	o.Installed = rec.Version
-	o.Added = AddedHosts(rec.Network, o.Manifest().Network)
+	o.Added = AddedHosts(rec.Network, o.Manifest().Permissions())
 	return o, nil
 }
 
@@ -249,3 +252,28 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 func (in *Installer) Install(o *Offer) error {
 	return in.Store.PutIf(o.Record(), o.Zip, o.Installed)
 }
+
+// PermissionLabel is how an entry of Manifest.Permissions shows to the
+// user, with m the manifest it is of, for the label of a setting.
+func PermissionLabel(e string, m *Manifest) string {
+	if h, ok := strings.CutPrefix(e, CredentialPrefix); ok {
+		return PermissionLabel(h, m) + "（带登录信息）"
+	}
+	if e == netguard.AnyHost {
+		return "任何网站"
+	}
+	if key, ok := netguard.SettingKey(e); ok {
+		if s, ok := m.SettingByKey(key); ok {
+			return "你在设置里填的服务器（" + s.Label + "）"
+		}
+		return "你在设置里填的服务器"
+	}
+	return e
+}
+
+// Notes for the install of a plugin that reaches any host, or the user's
+// server (§11), told besides RiskNote.
+const (
+	AnyHostNote    = "它可以访问任何网站。"
+	UserServerNote = "它会访问你在设置里填的服务器，可以是局域网里的。"
+)

@@ -31,14 +31,59 @@ export interface Manifest {
   license?: string;
   homepage?: string;
   permissions?: {
-    /** 精确域名，或 "*.example.com"（不含 example.com 本身）。不能写 IP、localhost、端口 */
+    /**
+     * 插件能访问的主机，最多 64 项，三种写法：
+     * - 精确域名，或 "*.example.com"（不含 example.com 本身）。不能写 IP、localhost、端口；
+     * - "*"：任何公网主机，只能单独写；
+     * - "{setting:<key>}"：用户在设置项 <key>（type 必须是 url）里填的那台服务器，
+     *   只放行它的协议、主机和端口，可以在局域网里。
+     * 用到 "*" 或 "{setting:…}" 的插件要写 minAppVersion。
+     */
     network?: string[];
   };
+  /** 宿主请求图片和媒体时附带的请求头，最多 16 项；同一个主机符合几项时按顺序合并，后面的为准 */
+  requestHeaders?: RequestHeaderRule[];
+  /** 旧写法，等于一项 { hosts: network 里的全部域名, kinds: ["image"], headers }；和 requestHeaders 同时写时忽略 */
   images?: {
-    /** 宿主下载图片时附带的请求头，只允许 Referer、User-Agent、Origin */
+    /** 只允许 Referer、User-Agent、Origin */
     headers?: { Referer?: string; "User-Agent"?: string; Origin?: string };
   };
+  /** 用户在片源管理里填的设置，最多 16 项；插件用 host.setting(key) 读 */
+  settings?: Setting[];
+  /** 旧写法：宿主按导出的函数判断能力。写了的能力必须导出对应的函数 */
   capabilities?: Capability[];
+}
+
+export interface RequestHeaderRule {
+  /** 精确域名、"*.example.com" 或 "{setting:<key>}"，每一项都必须在 permissions.network 内；不能写 "*" */
+  hosts: string[];
+  /** 省略时两种都算。media 是 mp4 下载和 hls 代理的全部请求 */
+  kinds?: ("image" | "media")[];
+  /**
+   * 只允许 Referer、Origin、User-Agent、Cookie、Authorization 和 X- 开头的。
+   * 值里的 {setting:<key>}、{storage:<key>} 在发请求时换成当时的设置值、host.storage 值；
+   * 有占位符没有值时这个请求头不发。跳转到别的主机时不带。值里带换行的整项丢弃
+   */
+  headers: Record<string, string>;
+}
+
+export interface Setting {
+  /** ^[a-zA-Z][a-zA-Z0-9_]{0,31}$，不能重复 */
+  key: string;
+  /** ≤ 16 字 */
+  label: string;
+  /** 控件下面的一句说明，≤ 80 字 */
+  help?: string;
+  /** https 地址，显示成 help 后面的“获取”链接 */
+  link?: string;
+  /** 默认 text。不认识的类型、options 不合格的 select 按 text 处理 */
+  type?: "text" | "password" | "boolean" | "select" | "url";
+  /** ≤ 40 字 */
+  placeholder?: string;
+  /** select 必需：1 到 32 项，value 和 label 都不能重复 */
+  options?: { value: string; label: string }[];
+  /** 必填项没填时，片源不能浏览，宿主也不调用插件 */
+  required?: boolean;
 }
 
 export type Capability = "search" | "search.suggest" | "search.home" | "danmaku" | "refresh";
@@ -46,6 +91,8 @@ export type Capability = "search" | "search.suggest" | "search.home" | "danmaku"
 // ---------- 数据模型（第 6 节） ----------
 // 可选字段省略或给 null 都行；字符串首尾空白会被去掉；URL 必须是 http/https，
 // 主机在 permissions.network 内，否则这个字段被丢掉。
+// 图片地址里可以写 {size}（如 "https://img.example.com/c.jpg?w={size}"），宿主换成图片显示宽度的
+// 像素数（乘屏幕倍数，向上取到 80 的倍数，最大 1600）；用它的插件要写 minAppVersion。
 
 export type Shape = "portrait" | "landscape" | "square" | "circle";
 
@@ -237,7 +284,7 @@ export interface Stream {
   /** 同一内容的备用地址，主地址失败时依次尝试 */
   backupUrls?: string[];
   container: "mp4" | "hls";
-  /** 请求媒体时附带；不允许 Host、Range、Connection、Content-Length、Transfer-Encoding */
+  /** 请求媒体时附带，和清单 requestHeaders 里 kinds 含 media 的同时生效，同名的以这里为准；不允许 Host、Range、Connection、Content-Length、Transfer-Encoding */
   headers?: Record<string, string>;
   /** "h264"、"hevc"、"av1"…… */
   codec?: string;
@@ -278,7 +325,8 @@ export type Result<T> = T | Promise<T>;
 
 // ---------- 错误（第 10 节） ----------
 
-export type ErrorCode = "unavailable" | "rateLimited" | "notFound" | "network" | "plugin";
+/** setup：设置没填或填得不对（服务器地址错了、密钥失效），宿主显示原因和“打开设置” */
+export type ErrorCode = "unavailable" | "rateLimited" | "notFound" | "network" | "setup" | "plugin";
 
 // ---------- 宿主 API（第 8 节） ----------
 
@@ -339,6 +387,11 @@ export interface Host {
   device(): { platform: "macos" | "windows" | "linux" | "tvos"; appVersion: string; locale: string };
   /** throw host.error("rateLimited", "请求太频繁", { retryAfter: 60 }) */
   error(code: ErrorCode, message?: string, extra?: { retryAfter?: number }): Error;
+  /**
+   * 用户填的设置（清单 settings）。值都是字符串，boolean 是 "true" 或 "false"，
+   * url 去掉了末尾的 "/"；没填、或者清单里没有这个 key 时返回 undefined
+   */
+  setting(key: string): string | undefined;
 }
 
 declare global {

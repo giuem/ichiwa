@@ -48,9 +48,12 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		})
 	}
 	if len(r.Items) == 0 && cs.First == nil && !portrait {
-		if r.Err != "" {
+		switch {
+		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
+			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
+		case r.Err != "":
 			app.centered(c, iconX, "加载失败", r.ErrText(), retry)
-		} else {
+		default:
 			app.skeletonGrid(c, 3)
 		}
 		return

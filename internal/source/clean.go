@@ -36,6 +36,9 @@ type CleanOptions struct {
 	// AllowHost reports whether URLs targeting host (hostname without port) are
 	// permitted. When nil, any non-empty http/https host is accepted.
 	AllowHost func(host string) bool
+	// AllowURL, when set, decides in place of AllowHost, seeing the
+	// scheme and port too: the user's server is one origin (§11).
+	AllowURL func(u *url.URL) bool
 }
 
 // forbiddenStreamHeaders lists HTTP headers a stream is not allowed to set.
@@ -45,14 +48,6 @@ var forbiddenStreamHeaders = map[string]bool{
 	"connection":        true,
 	"content-length":    true,
 	"transfer-encoding": true,
-}
-
-// AllowedImageHeaders lists HTTP headers a source manifest may attach to image
-// downloads.
-var AllowedImageHeaders = map[string]bool{
-	"referer":    true,
-	"user-agent": true,
-	"origin":     true,
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -108,7 +103,12 @@ func cleanURL(raw string, opts CleanOptions) string {
 	if host == "" || strings.ContainsAny(host, "%") || !isASCII(host) {
 		return ""
 	}
-	if opts.AllowHost != nil && !opts.AllowHost(strings.ToLower(host)) {
+	switch {
+	case opts.AllowURL != nil:
+		if !opts.AllowURL(u) {
+			return ""
+		}
+	case opts.AllowHost != nil && !opts.AllowHost(strings.ToLower(host)):
 		return ""
 	}
 	return u.String()

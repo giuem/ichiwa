@@ -30,19 +30,19 @@ func TestSourcePolicies(t *testing.T) {
 	var r registry
 	r.Add(&sourcetest.Source{InfoData: source.Info{ID: "hongguo"}})
 	r.Add(p)
-	if c, h := r.ImageRoute("https://picsum.photos/seed/x/300/400"); c == nil || h["Referer"] == "" {
+	if c := r.ImageRoute("https://picsum.photos/seed/x/300/400"); c == nil || c == r.guarded {
 		t.Fatal("a plugin's image does not go through the plugin")
 	}
-	if c, h := r.ImageRoute("https://p3-hongguo.example/cover.jpg"); c == nil || c.Transport == p.ImageClient().Transport || h != nil {
+	if c := r.ImageRoute("https://p3-hongguo.example/cover.jpg"); c == nil || c != r.guarded {
 		t.Fatal("an image of no plugin went through a plugin")
 	}
-	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Hosts.Allows("test-videos.co.uk") {
+	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Net.Hosts.Allows("test-videos.co.uk") {
 		t.Fatalf("plugin policy = %+v", pol)
 	}
-	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Net.Hosts) != 0 {
 		t.Fatalf("a source of no hosts reaches %+v", pol)
 	}
-	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Net.Hosts) != 0 {
 		t.Fatalf("unknown source policy = %+v", pol)
 	}
 }
@@ -73,7 +73,7 @@ func TestImageOfNoPluginIsGuarded(t *testing.T) {
 		"http://nas.attacker.example:" + insidePort + "/c.jpg",  // resolves inside
 		inside.URL + "/c.jpg",
 	} {
-		c, _ := r.ImageRoute(u)
+		c := r.ImageRoute(u)
 		resp, err := c.Get(u)
 		if err == nil {
 			resp.Body.Close()

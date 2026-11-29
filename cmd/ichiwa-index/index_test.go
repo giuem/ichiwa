@@ -415,3 +415,41 @@ func TestIndexDropsTheNewestFirst(t *testing.T) {
 		t.Fatalf("plugins = %s", ids(idx))
 	}
 }
+
+// The index takes the network entries of any host and of the user's
+// server as the app does, and lists them as they are.
+func TestIndexNewNetworkEntries(t *testing.T) {
+	e := newEnv(t)
+	zipOf := func(id string, extra map[string]any) []byte {
+		man := map[string]any{"id": id, "name": id, "kind": "source", "version": "1.0.0", "apiVersion": 1, "main": "index.js"}
+		for k, v := range extra {
+			man[k] = v
+		}
+		manJSON, _ := json.Marshal(man)
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for name, body := range map[string][]byte{"plugin.json": manJSON, "index.js": []byte(stubJS)} {
+			w, _ := zw.Create(name)
+			w.Write(body)
+		}
+		zw.Close()
+		return buf.Bytes()
+	}
+	e.publish("a/any", "any", "1.0.0", 1, nil)
+	e.g.repos["a/any"].zip = zipOf("any", map[string]any{"permissions": map[string]any{"network": []string{"*"}}})
+	e.publish("b/nas", "nas", "1.0.0", 2, nil)
+	e.g.repos["b/nas"].zip = zipOf("nas", map[string]any{
+		"permissions": map[string]any{"network": []string{"api.example.com", "{setting:server}"}},
+		"settings":    []map[string]any{{"key": "server", "label": "服务器", "type": "url", "required": true}},
+	})
+	idx := e.run()
+	if ids(idx) != "any@a/any@1.0.0 nas@b/nas@1.0.0" {
+		t.Fatalf("plugins = %s", ids(idx))
+	}
+	if got := strings.Join(idx.Plugins[0].Network, ","); got != "*" {
+		t.Errorf("any: network = %s", got)
+	}
+	if got := strings.Join(idx.Plugins[1].Network, ","); got != "api.example.com,{setting:server}" {
+		t.Errorf("nas: network = %s", got)
+	}
+}

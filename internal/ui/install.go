@@ -157,7 +157,7 @@ func (app *App) offerDialog(c *ui.Context) {
 		verb = "更新"
 	}
 	title := verb + "“" + m.Name + "”？"
-	hosts := orderHosts(m.Network, o.Added)
+	hosts := orderHosts(m.Permissions(), o.Added)
 	// In a small window the hosts scroll and shrink, so that the buttons
 	// stay in view.
 	w, h := c.Size()
@@ -187,9 +187,18 @@ func (app *App) offerDialog(c *ui.Context) {
 				summary = "它不访问网络"
 			case update && len(o.Added) > 0:
 				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", len(m.Network), len(o.Added))
+			case m.AnyHost():
+				summary = "它可以访问任何网站"
 			}
 			ui.Text(c, summary).FontSize(13).FontWeight(600).TextColor(p.text)
-			ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+			risk := plugin.RiskNote
+			if m.AnyHost() {
+				risk += plugin.AnyHostNote
+			}
+			if len(m.UserServers()) > 0 {
+				risk += plugin.UserServerNote
+			}
+			ui.Text(c, risk).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 		})
 		ui.Box(c).Height(1).Shrink(0).Background(p.hairline)
 		ui.Scroll(c.Key("offer")).MaxHeight(260).Shrink(1).Children(func() {
@@ -198,7 +207,7 @@ func (app *App) offerDialog(c *ui.Context) {
 					ui.Column(c).Gap(4).Role(ui.RoleList).Label("要访问的网站").Children(func() {
 						for _, h := range hosts {
 							ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
-								ui.Text(c, h).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
+								ui.Text(c, plugin.PermissionLabel(h, m)).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
 								if slices.Contains(o.Added, h) {
 									ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
 								}

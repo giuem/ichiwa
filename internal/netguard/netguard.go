@@ -271,6 +271,10 @@ type Guard struct {
 	// beside it (an IPv6 home network has no private range), is as much
 	// inside as a private one.
 	Local func() []netip.Prefix
+
+	// servers are the transports of the user's servers (ServerTransport).
+	mu      sync.Mutex
+	servers map[Server]*http.Transport
 }
 
 // localTTL is how long localNetworks keeps what it found: interfaces

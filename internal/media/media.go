@@ -76,24 +76,40 @@ type Item struct {
 
 // Policy is what the media of one source may reach.
 type Policy struct {
-	// Hosts are the hosts the media may come from, every request going
-	// through the network guard; the zero Policy reaches nothing.
-	Hosts netguard.Hosts
+	// Net is where the media may come from, every request going through
+	// the network guard; the zero Policy reaches nothing.
+	Net netguard.Policy
+	// Headers, when set, are the headers of the source's requestHeaders
+	// for a media request to a URL (§7, §11). A stream's own headers
+	// win a name both have.
+	Headers func(*url.URL) map[string]string
 	// Trusted lets the media come from any host, directly: for the tests
 	// that serve them from this machine.
 	Trusted bool
 }
 
-// PolicyFor is the policy of a source: the hosts its plugin declared.
-func PolicyFor(info source.Info) Policy {
-	return Policy{Hosts: netguard.Hosts(info.Network)}
+// netSource is a source that knows where its requests may go and the
+// headers they carry: a plugin.
+type netSource interface {
+	Policy() netguard.Policy
+	HeadersFor(kind string) func(*url.URL) map[string]string
+}
+
+// PolicyFor is the policy of a source: what its plugin declared, with
+// the server of its settings now, and the headers of its requestHeaders
+// for media.
+func PolicyFor(s source.Source) Policy {
+	if ns, ok := s.(netSource); ok {
+		return Policy{Net: ns.Policy(), Headers: ns.HeadersFor("media")}
+	}
+	return Policy{Net: netguard.Policy{Hosts: netguard.Hosts(s.Info().Network)}}
 }
 
 func (p Policy) allows(u *url.URL) bool {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
-	return p.Trusted || p.Hosts.AllowsURL(u)
+	return p.Trusted || p.Net.AllowsURL(u)
 }
 
 // SetPolicy tells the manager what each source's media may reach. A source
@@ -121,7 +137,7 @@ func (m *Manager) client(p Policy) *http.Client {
 		return m.http
 	}
 	return &http.Client{
-		Transport:     m.sandbox,
+		Transport:     p.Net.Transport(m.guard, m.sandbox, p.Headers),
 		CheckRedirect: netguard.CheckRedirect(p.allows),
 	}
 }

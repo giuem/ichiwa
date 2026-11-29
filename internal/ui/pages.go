@@ -50,6 +50,22 @@ func (app *App) tell(c *ui.Context, title string) {
 // centered shows a message in the middle of a page, with a button that
 // tries again when retry is set: a failure, read out as it appears.
 func (app *App) centered(c *ui.Context, icon *ui.SVG, title, detail string, retry func()) {
+	if retry != nil {
+		app.centeredAction(c, icon, title, detail, iconRefresh, "重试", retry)
+	} else {
+		app.centeredAction(c, icon, title, detail, nil, "", nil)
+	}
+}
+
+// setupNeeded is what a source shows while its settings are not filled
+// in, or are wrong (§10, §14): why, and a way to them.
+func (app *App) setupNeeded(c *ui.Context, title, detail string) {
+	id := app.Src.Info().ID
+	app.centeredAction(c, iconSliders, title, detail, iconSliders, "打开设置", func() { app.OpenSettings(id) })
+}
+
+// centeredAction is centered with a button of another action.
+func (app *App) centeredAction(c *ui.Context, icon *ui.SVG, title, detail string, actionIcon *ui.SVG, label string, retry func()) {
 	p := app.pal
 	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
 		ui.Box(c).Size(64, 64).Radius(999).Background(p.surface).Center().Margin(0, 0, 6).Children(func() {
@@ -66,7 +82,7 @@ func (app *App) centered(c *ui.Context, icon *ui.SVG, title, detail string, retr
 			}
 		})
 		if retry != nil {
-			app.primary(c, iconRefresh, "重试").Margin(10, 0, 0).OnClick(retry)
+			app.primary(c, actionIcon, label).Margin(10, 0, 0).OnClick(retry)
 		}
 	})
 }

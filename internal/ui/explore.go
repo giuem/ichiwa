@@ -11,7 +11,7 @@ import (
 func (app *App) avatar(c *ui.Context, url, name string, size float32) ui.Element {
 	p := app.pal
 	box := ui.Box(c).Size(size, size).Shrink(0).Radius(999).Clip()
-	bmp := app.posters.Get(url)
+	bmp := app.posters.GetSized(url, float64(size))
 	in := artIn(box, bmp)
 	if in < 1 {
 		box.Background(p.surface.Mix(p.text, 0.06))

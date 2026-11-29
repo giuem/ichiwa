@@ -66,6 +66,9 @@ type InstallState struct {
 	// StoreErr tells the list of installed plugins could not be read,
 	// and nothing installs or uninstalls meanwhile.
 	StoreErr string
+	// SettingsOf is the source whose settings the sources page opens
+	// to, "" for none (OpenSettings).
+	SettingsOf string
 }
 
 func (app *App) indexPath() string { return filepath.Join(app.DataDir, "plugins", "index.json") }

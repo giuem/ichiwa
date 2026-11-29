@@ -23,8 +23,9 @@ type Installed struct {
 	SHA256  string `json:"sha256"` // of its plugin.zip
 	// File is the name of its package in the folder of packages.
 	File string `json:"file"`
-	// Network is the hosts the user agreed to, which an update may not
-	// add to without asking.
+	// Network is what the user agreed to the plugin reaching
+	// (Manifest.Permissions), which an update may not add to without
+	// asking.
 	Network     []string  `json:"network"`
 	InstalledAt time.Time `json:"installedAt"`
 	UpdatedAt   time.Time `json:"updatedAt,omitzero"`

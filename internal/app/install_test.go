@@ -562,7 +562,7 @@ func TestDevPluginWinsOverInstalled(t *testing.T) {
 	if app.Src != dev || app.Sources.Get("p") != dev || !strings.Contains(app.Toast, "开发者模式正在用同一个片源") {
 		t.Fatalf("after installing: shown %v, used %v, toast %q", app.Src, app.Sources.Get("p"), app.Toast)
 	}
-	if pol := app.Sources.mediaPolicy("p"); !pol.Hosts.Allows("dev.example.com") {
+	if pol := app.Sources.mediaPolicy("p"); !pol.Net.Hosts.Allows("dev.example.com") {
 		t.Fatalf("the media follow another plugin: %+v", pol)
 	}
 

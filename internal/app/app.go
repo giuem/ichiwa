@@ -100,6 +100,9 @@ type App struct {
 	Media   *media.Manager
 	Nav     []source.NavItem
 	NavErr  string
+	// NavCode is the error code of NavErr (§10): a setup error shows a
+	// way to the source's settings.
+	NavCode source.ErrorCode
 	NavBusy bool
 	// cols are the collection pages of the navigation, by collection ID.
 	cols     map[string]*Collection

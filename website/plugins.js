@@ -75,11 +75,16 @@
   // The hosts as the card lists them: every entry, in plain text, the ones
   // this page doesn't recognise first so "等 N 个网站" can't hide them.
   // null when the list itself can't be read.
+  // "*" is any website, "{setting:<key>}" the server the user fills in
+  // the plugin's settings (internal/netguard ValidEntry).
+  var SETTING = /^\{setting:[a-zA-Z][a-zA-Z0-9_]{0,31}\}$/;
   function hostList(v) {
     if (!Array.isArray(v)) return null;
     var odd = [], ok = [];
     v.forEach(function (h) {
-      if (validHost(h)) ok.push({ text: h });
+      if (h === "*") ok.push({ text: "任何网站" });
+      else if (typeof h === "string" && SETTING.test(h)) ok.push({ text: "你在设置里填的服务器" });
+      else if (validHost(h)) ok.push({ text: h });
       else odd.push({ text: typeof h !== "string" ? "（不是文字）" : str(h, 80) || "（空）", odd: true });
     });
     return odd.concat(ok);

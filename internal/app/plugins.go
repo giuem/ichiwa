@@ -112,22 +112,36 @@ func (r *registry) setDev(s source.Source) {
 // hosts, an unknown source nothing.
 func (r *registry) mediaPolicy(id string) media.Policy {
 	if s := r.Get(id); s != nil {
-		return media.PolicyFor(s.Info())
+		return media.PolicyFor(s)
 	}
 	return media.Policy{}
 }
 
 // imageRoute picks how to download an image: through the plugin whose
-// hosts it is on, with the plugin's image headers and none of its
-// cookies. Any other image, of a plugin not loaded now (a record, a
-// follow), goes through the guard: to any host,
-// but never to this machine or its network, every redirect included.
-func (r *registry) ImageRoute(raw string) (*http.Client, map[string]string) {
+// policy reaches it, the user's server of its settings included, with
+// the headers of its requestHeaders for images and none of its cookies.
+// Any other image, of a plugin not loaded now (a record, a follow), goes
+// through the guard: to any host, but never to this machine or its
+// network, every redirect included. A plugin that names a host for
+// itself goes before one that reaches any host.
+func (r *registry) ImageRoute(raw string) *http.Client {
 	if u, err := url.Parse(raw); err == nil {
+		var anyHost *plugin.Plugin
 		for _, s := range r.All() {
-			if p, ok := s.(*plugin.Plugin); ok && netguard.Hosts(p.Info().Network).AllowsURL(u) {
-				return p.ImageClient(), p.Info().ImageHeaders
+			p, ok := s.(*plugin.Plugin)
+			if !ok {
+				continue
 			}
+			pol := p.Policy()
+			if _, server := pol.ServerOf(u); server || pol.Hosts.AllowsURL(u) {
+				return p.ImageClient()
+			}
+			if anyHost == nil && pol.AllowsURL(u) {
+				anyHost = p
+			}
+		}
+		if anyHost != nil {
+			return anyHost.ImageClient()
 		}
 	}
 	r.mu.Lock()
@@ -140,7 +154,7 @@ func (r *registry) ImageRoute(raw string) (*http.Client, map[string]string) {
 			}),
 		}
 	}
-	return r.guarded, nil
+	return r.guarded
 }
 
 // devState is the developer mode: a plugin folder, loaded and watched.
@@ -347,7 +361,11 @@ func (app *App) UnloadDev() {
 // refreshSource loads the pages of the source shown again, as a plugin
 // reloaded, keeping the page shown when its navigation still has it and
 // the player open.
-func (app *App) refreshSource() {
+func (app *App) refreshSource() { app.reloadSource(false) }
+
+// reloadSource loads the pages of the source shown again, as
+// refreshSource, but from the first item of its navigation when first.
+func (app *App) reloadSource(first bool) {
 	app.leaveSource()
 	app.eachFeed((*Feed).reset) // what comes back for the pages dropped is dropped
 	app.cols = map[string]*Collection{}
@@ -365,10 +383,17 @@ func (app *App) refreshSource() {
 		}
 		app.NavBusy = false
 		if err != nil {
-			app.NavErr = errText(err)
+			app.NavErr, app.NavCode = errText(err), source.CodeOf(err)
 			return
 		}
-		app.Nav, app.NavErr = nav, ""
+		app.Nav, app.NavErr, app.NavCode = nav, "", ""
+		if first {
+			app.srcPage = startPage(nav, "", false)
+			if !appPage(app.Page) {
+				app.Page, app.Lib.Page = app.srcPage, app.srcPage
+			}
+			return
+		}
 		if appPage(page) || page == PageSearch {
 			return
 		}
@@ -398,10 +423,10 @@ func (app *App) LoadNav() {
 		}
 		app.NavBusy = false
 		if err != nil {
-			app.NavErr = errText(err)
+			app.NavErr, app.NavCode = errText(err), source.CodeOf(err)
 			return
 		}
-		app.Nav = nav
+		app.Nav, app.NavCode = nav, ""
 		if app.Page == "" {
 			app.Page = startPage(nav, app.srcPage, app.HasCap(source.CapSearch))
 			app.srcPage, app.Lib.Page = app.Page, app.Page

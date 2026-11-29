@@ -56,6 +56,12 @@ type Options struct {
 type loaded struct {
 	pkg *Package
 	mod *moejs.Module
+	// caps are the capabilities its exports give it (§5).
+	caps []source.Capability
+}
+
+func newLoaded(pkg *Package, mod *moejs.Module) *loaded {
+	return &loaded{pkg: pkg, mod: mod, caps: capabilitiesOf(mod.Exports())}
 }
 
 // Plugin is a loaded plugin. It is safe for concurrent use; at most
@@ -67,8 +73,10 @@ type Plugin struct {
 	slots     *queue
 	logs      *Logs
 	storage   *Storage
+	settings  *Settings
 	cache     *Cache
 	jar       *cookiejar.Jar
+	guard     *netguard.Guard
 	transport http.RoundTripper
 }
 
@@ -83,20 +91,23 @@ func New(pkg *Package, opts Options) (*Plugin, error) {
 	if guard == nil {
 		guard = &netguard.Guard{}
 	}
-	storagePath := ""
+	storagePath, settingsPath := "", ""
 	if opts.DataDir != "" {
 		storagePath = filepath.Join(opts.DataDir, pkg.Manifest.ID, "storage.json")
+		settingsPath = filepath.Join(opts.DataDir, pkg.Manifest.ID, "settings.json")
 	}
 	p := &Plugin{
 		opts:      opts,
 		slots:     newQueue(MaxConcurrent),
 		logs:      &Logs{},
 		storage:   OpenStorage(storagePath),
+		settings:  OpenSettings(settingsPath),
 		cache:     NewCache(),
 		jar:       newJar(),
+		guard:     guard,
 		transport: guard.Transport(),
 	}
-	p.cur.Store(&loaded{pkg: pkg, mod: mod})
+	p.cur.Store(newLoaded(pkg, mod))
 	return p, nil
 }
 
@@ -144,7 +155,7 @@ func (p *Plugin) Reload(pkg *Package) error {
 	if err != nil {
 		return err
 	}
-	p.cur.Store(&loaded{pkg: pkg, mod: mod})
+	p.cur.Store(newLoaded(pkg, mod))
 	return nil
 }
 
@@ -248,10 +259,11 @@ func (p *Plugin) run(ctx context.Context, fn string, argJSON []byte) (json.RawMe
 	}
 	defer loop.Terminate()
 	var netFailed atomic.Bool
-	hosts := l.pkg.Manifest.Hosts()
+	settings := p.settingValues(l.pkg.Manifest)
+	policy := l.pkg.Manifest.Policy(func(key string) string { return settings[key] })
 	api, err := webapi.Install(loop, webapi.Options{
-		Client:  p.client(hosts, &netFailed),
-		Allow:   allowRequest(hosts, p.logs),
+		Client:  p.client(policy, &netFailed),
+		Allow:   allowRequest(policy, p.logs),
 		Context: ctx,
 	})
 	if err != nil {
@@ -261,7 +273,7 @@ func (p *Plugin) run(ctx context.Context, fn string, argJSON []byte) (json.RawMe
 	stop := context.AfterFunc(ctx, func() { loop.Interrupt(context.Cause(ctx)) })
 	defer stop()
 
-	cs := &callState{p: p, rt: rt}
+	cs := &callState{p: p, rt: rt, settings: settings}
 	var (
 		result  json.RawMessage
 		failure *thrown
@@ -387,11 +399,18 @@ func (p *Plugin) failure(t *thrown, netFailed bool) error {
 
 // Close stops saving the plugin's host.storage, before its data goes
 // with an uninstall; the calls under way still finish.
-func (p *Plugin) Close() { p.storage.Detach() }
+func (p *Plugin) Close() {
+	p.storage.Detach()
+	p.settings.Detach()
+}
 
 // UseStorage replaces the plugin's host.storage, for the command line
 // tool, which keeps it in a file of the developer's choice.
 func (p *Plugin) UseStorage(s *Storage) { p.storage = s }
+
+// UseSettings replaces the values of the plugin's settings, for the
+// command line tool.
+func (p *Plugin) UseSettings(s *Settings) { p.settings = s }
 
 // UseCache replaces the plugin's host.cache, before its first call.
 func (p *Plugin) UseCache(c *Cache) { p.cache = c }

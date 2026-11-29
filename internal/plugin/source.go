@@ -24,19 +24,21 @@ func (p *Plugin) Info() source.Info {
 		Description:  m.Description,
 		Version:      m.Version,
 		Icon:         l.pkg.Icon,
-		ImageHeaders: m.ImageHeaders,
-		Capabilities: append([]source.Capability(nil), m.Capabilities...),
+		Capabilities: append([]source.Capability(nil), l.caps...),
 		Network:      append([]string{}, m.Network...),
 	}
 }
 
 func (p *Plugin) clean() source.CleanOptions {
-	return source.CleanOptions{AllowHost: p.Manifest().Hosts().Allows}
+	return source.CleanOptions{AllowURL: p.Policy().AllowsURL}
 }
 
 func (p *Plugin) has(c source.Capability) bool { return p.Info().Has(c) }
 
 func (p *Plugin) Navigation(ctx context.Context) ([]source.NavItem, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "navigation", nil)
 	if err != nil {
 		return nil, err
@@ -59,6 +61,9 @@ func (p *Plugin) page(raw json.RawMessage, first bool) (*source.CollectionPage, 
 }
 
 func (p *Plugin) Collection(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "collection", r)
 	if err != nil {
 		return nil, err
@@ -67,6 +72,9 @@ func (p *Plugin) Collection(ctx context.Context, r source.CollectionRequest) (*s
 }
 
 func (p *Plugin) Media(ctx context.Context, id string) (*source.Media, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "media", map[string]string{"id": id})
 	if err != nil {
 		return nil, err
@@ -75,6 +83,9 @@ func (p *Plugin) Media(ctx context.Context, id string) (*source.Media, error) {
 }
 
 func (p *Plugin) Play(ctx context.Context, r source.PlayRequest) (*source.Playback, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "play", r)
 	if err != nil {
 		return nil, err
@@ -85,6 +96,9 @@ func (p *Plugin) Play(ctx context.Context, r source.PlayRequest) (*source.Playba
 func (p *Plugin) Search(ctx context.Context, r source.SearchRequest) (*source.CollectionPage, error) {
 	if !p.has(source.CapSearch) {
 		return nil, source.ErrUnsupported
+	}
+	if err := p.ready(); err != nil {
+		return nil, err
 	}
 	raw, err := p.Call(ctx, "search", r)
 	if err != nil {
@@ -97,6 +111,9 @@ func (p *Plugin) SearchHome(ctx context.Context) (*source.CollectionPage, error)
 	if !p.has(source.CapSearchHome) {
 		return nil, source.ErrUnsupported
 	}
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "searchHome", nil)
 	if err != nil {
 		return nil, err
@@ -108,6 +125,9 @@ func (p *Plugin) Suggest(ctx context.Context, query string) ([]string, error) {
 	if !p.has(source.CapSearchSuggest) {
 		return nil, source.ErrUnsupported
 	}
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
 	raw, err := p.Call(ctx, "suggest", map[string]string{"query": query})
 	if err != nil {
 		return nil, err
@@ -118,6 +138,9 @@ func (p *Plugin) Suggest(ctx context.Context, query string) ([]string, error) {
 func (p *Plugin) Danmaku(ctx context.Context, r source.DanmakuRequest) (*source.DanmakuPage, error) {
 	if !p.has(source.CapDanmaku) {
 		return nil, source.ErrUnsupported
+	}
+	if err := p.ready(); err != nil {
+		return nil, err
 	}
 	raw, err := p.Call(ctx, "danmaku", r)
 	if err != nil {
@@ -132,6 +155,9 @@ func (p *Plugin) Refresh(ctx context.Context, ids []string) ([]source.Card, erro
 	}
 	if len(ids) > source.MaxRefreshIDs {
 		ids = ids[:source.MaxRefreshIDs]
+	}
+	if err := p.ready(); err != nil {
+		return nil, err
 	}
 	raw, err := p.Call(ctx, "refresh", map[string][]string{"ids": ids})
 	if err != nil {

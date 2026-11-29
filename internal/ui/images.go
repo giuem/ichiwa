@@ -15,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/giuem/ichiwa/internal/source"
 )
 
 // Posters loads cover images in the background and keeps them as bitmaps.
@@ -25,9 +27,27 @@ type Posters struct {
 	slots   chan struct{}
 	entries map[string]*poster
 	redraw  func()
-	// route returns the client and headers for an image; nil takes the
-	// plain client, as in tests.
-	route func(url string) (*http.Client, map[string]string)
+	// route returns the client for an image, which adds the headers it
+	// needs; nil takes the plain client, as in tests.
+	route func(url string) *http.Client
+	// scale is the screen's scale, for the {size} of an image URL.
+	scale float64
+}
+
+// posterWidth is the most points a cover shows wide.
+const posterWidth = 240
+
+// sized is url with its {size}, if any, filled in for an image shown
+// width points wide (§6).
+func (p *Posters) sized(url string, width float64) string {
+	if !source.HasImageSize(url) {
+		return url
+	}
+	scale := p.scale
+	if scale <= 0 {
+		scale = 2
+	}
+	return source.SizedImage(url, source.ImagePixels(width, scale))
 }
 
 type poster struct {
@@ -56,11 +76,16 @@ func posterKey(url string) string {
 	return url
 }
 
-// Get returns the bitmap of url, or nil while it loads.
-func (p *Posters) Get(url string) *ui.Bitmap {
+// Get returns the bitmap of url, a cover, or nil while it loads.
+func (p *Posters) Get(url string) *ui.Bitmap { return p.GetSized(url, posterWidth) }
+
+// GetSized returns the bitmap of url, shown width points wide, or nil
+// while it loads.
+func (p *Posters) GetSized(url string, width float64) *ui.Bitmap {
 	if url == "" {
 		return nil
 	}
+	url = p.sized(url, width)
 	key := posterKey(url)
 	if e, ok := p.entries[key]; ok {
 		return e.bmp
@@ -85,7 +110,7 @@ func (p *Posters) Get(url string) *ui.Bitmap {
 
 // Image returns the decoded cover of url, nil until it loaded.
 func (p *Posters) Image(url string) *image.RGBA {
-	if e, ok := p.entries[posterKey(url)]; ok {
+	if e, ok := p.entries[posterKey(p.sized(url, posterWidth))]; ok {
 		return e.img
 	}
 	return nil
@@ -99,18 +124,15 @@ func (p *Posters) load(key, url string) (*image.RGBA, error) {
 	file := filepath.Join(p.dir, hex.EncodeToString(sum[:]))
 	data, err := os.ReadFile(file)
 	if err != nil {
-		client, headers := p.http, map[string]string(nil)
+		client := p.http
 		if p.route != nil {
-			if c, h := p.route(url); c != nil {
-				client, headers = c, h
+			if c := p.route(url); c != nil {
+				client = c
 			}
 		}
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {
 			return nil, err
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -131,6 +153,7 @@ func (p *Posters) load(key, url string) (*image.RGBA, error) {
 		}
 		_ = os.WriteFile(file, data, 0o644)
 	}
-	// Posters show at most ~240 DIPs wide, twice that in pixels.
-	return decodePoster(data, 480)
+	// Posters show at most posterWidth points wide, twice that in
+	// pixels.
+	return decodePoster(data, 2*posterWidth)
 }

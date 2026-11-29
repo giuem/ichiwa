@@ -10,6 +10,9 @@ import (
 // PageSources is the page that manages the sources.
 const PageSources = "sources"
 
+// AppPage tells page is one of the app's own, not of the source shown.
+func AppPage(page string) bool { return appPage(page) }
+
 // appPage tells page is one of the app's own, not of the source shown.
 func appPage(page string) bool {
 	return page == PageHistory || page == PageFollows || page == PageSources
@@ -157,7 +160,7 @@ func (app *App) show(s source.Source, b *browse) {
 	app.Lib.Source = s.Info().ID
 	app.Lib.MarkDirty()
 	if app.Nav == nil || app.NavErr != "" {
-		app.NavErr = ""
+		app.NavErr, app.NavCode = "", ""
 		app.LoadNav()
 	} else if app.Page == "" {
 		app.Page = startPage(app.Nav, "", app.HasCap(source.CapSearch))
