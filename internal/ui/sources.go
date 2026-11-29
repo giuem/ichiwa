@@ -109,8 +109,12 @@ func (app *App) guidePage(c *ui.Context) {
 	st := &app.Plugins
 	none := len(app.Sources.All()) == 0
 	legacy := none && app.LegacyMissing()
+	blocked := legacy && app.LegacyBlocked()
+	legacy = legacy && !blocked
 	title, text := "还没有片源", "片源提供可以看的剧。添加一个片源，就能在这里浏览、搜索和播放。"
 	switch {
+	case blocked:
+		title, text = "红果短剧暂时不能安装", "红果短剧插件已被移出插件列表，暂时不能安装。之前的观看记录和追剧都还在，可以先装别的片源。"
 	case legacy:
 		title, text = "装上红果短剧，接着看", "一集不再自带片源，红果短剧现在是一个片源插件。装上它，之前的观看记录、追剧和播放进度都还在。"
 	case !none:

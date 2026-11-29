@@ -45,24 +45,38 @@ func (app *App) installLegacy(quiet bool) {
 	app.prepareInstall(repo, quiet)
 }
 
-// askLegacy asks, at a launch after the update, to install the plugin of
+// AskLegacy asks, at a launch after the update, to install the plugin of
 // the records of the versions before plugins, until the dialog showed
-// once. The guide tells when it can't.
-func (app *App) askLegacy() {
-	if app.Lib.LegacyAsked || !app.LegacyMissing() {
+// once; the index reading again after it could not asks again. The guide
+// tells when it can't. The window calls it at launch, unless a link
+// opened it, which asks for its own plugin.
+func (app *App) AskLegacy() {
+	if app.Lib.LegacyAsked || !app.LegacyMissing() || app.LegacyBlocked() {
 		return
 	}
 	app.installLegacy(true)
 }
 
+// LegacyBlocked tells the index took off the plugin of the records of
+// the versions before plugins.
+func (app *App) LegacyBlocked() bool {
+	id := library.LegacySource
+	return app.Plugins.Index.Blocks(plugin.ReservedIDs[id], id)
+}
+
 // InstallRepo is the repository the plugin id installs from: the one
-// the app binds it to, or the index's; "" when neither knows it.
+// the app binds it to, or the index's; "" when neither knows it, or the
+// index blocks it.
 func (app *App) InstallRepo(id string) string {
-	if repo := plugin.ReservedIDs[id]; repo != "" {
-		return repo
+	idx := app.Plugins.Index
+	repo := plugin.ReservedIDs[id]
+	if repo == "" {
+		if e := idx.ByID(id); e != nil && e.Installable() {
+			repo = e.Repo
+		}
 	}
-	if e := app.Plugins.Index.ByID(id); e != nil && e.Installable() && !app.Plugins.Index.Blocks(e.Repo, e.ID) {
-		return e.Repo
+	if repo == "" || idx.Blocks(repo, id) {
+		return ""
 	}
-	return ""
+	return repo
 }

@@ -575,6 +575,8 @@ func (app *App) unavailableDialog(c *ui.Context) {
 	p := app.pal
 	detail := fmt.Sprintf("“%s”来自片源“%s”，这个片源已关闭。打开它就能接着看，观看记录都还在。", u.Title, u.Name)
 	switch {
+	case u.Broken:
+		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源没有加载成功。在“管理片源”里重新安装它就能接着看，观看记录都还在。", u.Title, u.Name)
 	case !u.Installed && u.Repo != "":
 		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源还没有安装。装上它就能接着看，观看记录都还在。", u.Title, u.Name)
 	case !u.Installed:

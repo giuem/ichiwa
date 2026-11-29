@@ -84,6 +84,33 @@ func TestGuideAsksForHongguo(t *testing.T) {
 	accessOf(t, tv, ui.RoleButton, "安装红果短剧")
 }
 
+// Hongguo taken off the index: the guide says so, and offers no install.
+func TestGuideHongguoBlocked(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Lib.Progress("hongguo", source.Card{Kind: source.CardMedia, ID: "m", Title: "剧"}, "", 1, 10, 5, 60)
+	app.Plugins.Index = &plugin.Index{Version: 1}
+	app.Plugins.Index.Blocked.IDs = []string{"hongguo"}
+	tt := ui.NewTester(app.content, 1000, 800)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleHeading, "红果短剧暂时不能安装")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "安装红果短剧"); ok {
+		t.Error("a blocked plugin is offered")
+	}
+}
+
+// A record of a plugin that did not load leads to the sources page.
+func TestRecordOfBrokenPluginDialog(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Unavailable = &core.Unavailable{Source: "hongguo", Name: "红果短剧", Title: "剧", Broken: true}
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "没有加载成功") {
+		t.Error("the dialog does not say the plugin did not load")
+	}
+	accessOf(t, tt, ui.RoleButton, "管理片源")
+}
+
 // The dialog tells what a plugin is, where it comes from, the hosts it
 // reaches, those an update adds, and what it may do; cancelling installs
 // nothing.

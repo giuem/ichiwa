@@ -73,34 +73,6 @@ func TestUpgradeStartsWithoutSource(t *testing.T) {
 	}
 }
 
-// The page a release with Hongguo built in saved shows again in its
-// plugin: its old names too.
-func TestUpgradeKeepsPage(t *testing.T) {
-	for saved, want := range map[string]string{
-		"rank":        "rank",
-		"filter":      "filter",
-		"漫剧":          "channel:comic",
-		"channel:真人剧": "channel:live",
-		"search":      PageSearch,
-		"history":     PageHistory,
-	} {
-		hg := navSource("hongguo", "channel:recommend", "channel:live", "channel:comic", "rank", "filter")
-		app, run := cancelApp(t, hg)
-		app.Src = nil
-		app.Lib.Page = saved
-		app.start("")
-		for app.NavBusy && run(5*time.Second) {
-		}
-		if app.Page != want || app.SourceID() != "hongguo" {
-			t.Errorf("saved %q: shows %q of %q, want %q", saved, app.Page, app.SourceID(), want)
-		}
-		if appPage(want) && app.srcPage == want {
-			t.Errorf("saved %q: the source's page is the app's", saved)
-		}
-		app.leaveSource()
-	}
-}
-
 // After switching sources, the app starts again on the source and the
 // page shown: switching from an app's page too.
 func TestSwitchSourceSavesPage(t *testing.T) {

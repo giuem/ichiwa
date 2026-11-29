@@ -217,6 +217,14 @@ func (app *App) setIndex(idx *plugin.Index, stale bool, err error) {
 	if err != nil {
 		st.IndexErr = err.Error()
 	}
+	// An install that failed for want of the index can be tried now: its
+	// error goes, and the one the app asked for by itself is asked again.
+	if idx != nil && !stale && st.PrepareErr == installErrText(plugin.ErrNoIndex) {
+		st.PrepareErr = ""
+		if st.Preparing == "" && st.Offer == nil {
+			app.AskLegacy()
+		}
+	}
 }
 
 // RefreshIndex reads the index again, unless it was read a while ago
@@ -377,7 +385,13 @@ func (app *App) ConfirmOffer() {
 		// id stands in for it; the source left keeps where it was.
 		if !loaded && app.Sources.Get(p.Info().ID) == source.Source(p) {
 			app.SetSourceOn(p.Info().ID, true)
-			app.SwitchSource(p)
+			// Installed for the records of the versions before plugins,
+			// from their page, it shows there, where the user goes on.
+			if p.Info().ID == library.LegacySource && (app.Page == PageHistory || app.Page == PageFollows) {
+				app.switchOnPage(p)
+			} else {
+				app.SwitchSource(p)
+			}
 		}
 	})
 }

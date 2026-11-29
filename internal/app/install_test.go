@@ -37,6 +37,7 @@ type fakeSite struct {
 	index    plugin.Index
 	releases map[string][]byte // "repo@version" → plugin.zip
 	latest   map[string]string
+	down     bool // the index can't be read
 }
 
 func newFakeSite(t *testing.T) *fakeSite {
@@ -45,6 +46,10 @@ func newFakeSite(t *testing.T) *fakeSite {
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if r.URL.Path == "/plugins.json" && s.down {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
 		if r.URL.Path == "/plugins.json" {
 			json.NewEncoder(w).Encode(s.index)
 			return

@@ -155,7 +155,7 @@ type App struct {
 func New(cfg Config) *App {
 	app := &App{host: cfg.Host, version: cfg.Version, locale: cfg.Locale, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, Search: &searchState{}}
 	app.Lib = library.Load(cfg.DataDir)
-	app.Page = normalizeSavedPage(app.Lib.Page)
+	app.Page = app.Lib.Page
 	app.initInstalled(&plugin.Fetcher{})
 	mgr, err := media.New(cfg.CacheDir)
 	if err != nil {
@@ -180,7 +180,6 @@ func New(cfg Config) *App {
 		if app.Src == nil || app.Page == PageSources {
 			app.RefreshIndex(false)
 		}
-		app.askLegacy()
 	}
 	return app
 }
@@ -191,7 +190,7 @@ func (app *App) start(shown string) {
 	if s == nil || !app.SourceOn(shown) {
 		s = app.firstOn()
 	}
-	saved := normalizeSavedPage(app.Lib.Page)
+	saved := app.Lib.Page
 	app.UseSource(s)
 	switch {
 	case appPage(saved):
@@ -323,24 +322,6 @@ const (
 	MinWindowWidth  = 480
 	MinWindowHeight = 480
 )
-
-// legacyPages are the pages of Hongguo that versions with it built in
-// saved, as its plugin names them: the first versions saved its channels
-// by title, later ones as "channel:" and the title.
-var legacyPages = map[string]string{
-	"推荐": "channel:recommend", "channel:推荐": "channel:recommend",
-	"真人剧": "channel:live", "channel:真人剧": "channel:live",
-	"漫剧": "channel:comic", "channel:漫剧": "channel:comic",
-}
-
-// normalizeSavedPage is the page saved by an earlier version as this
-// version names it.
-func normalizeSavedPage(saved string) string {
-	if p, ok := legacyPages[saved]; ok {
-		return p
-	}
-	return saved
-}
 
 // Headless is an app without a window, for the tests of the views: lib
 // keeps its records, post runs what the loads bring, and the first of

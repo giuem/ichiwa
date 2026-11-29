@@ -456,6 +456,12 @@ func Run() {
 			}
 		}()
 		go app.watchUpdates()
+		// A link the app opened with asks for its own plugin; else the
+		// plugin of the records of the versions before plugins is asked
+		// for.
+		if len(app.links) == 0 {
+			app.AskLegacy()
+		}
 		for _, u := range app.links {
 			app.openLink(u)
 		}
