@@ -120,6 +120,14 @@ func (cs *Collection) restart() {
 	cs.Results.fetch = nil
 }
 
+// forget loads the page anew showing nothing of what it showed: its
+// first page, header and filters come again.
+func (cs *Collection) forget() {
+	cs.First, cs.Header, cs.savedHeader = nil, nil, nil
+	cs.Results.Items, cs.Results.stale = nil, false
+	cs.Refresh()
+}
+
 // refresh loads the page anew, its sections too.
 func (cs *Collection) Refresh() {
 	cs.restart()

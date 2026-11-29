@@ -259,8 +259,25 @@ func (app *App) skeletonGrid(c *ui.Context, rows int) {
 	})
 }
 
+// signInFixes reports whether an error of code, of the source shown, goes
+// away with a sign-in: it then shows a way to sign in (§10).
+func (app *App) signInFixes(code source.ErrorCode) bool {
+	return code == source.ErrSignIn && core.CanSignIn(app.Src)
+}
+
+// retryButton is the button beside an error of code: "登录" for one a
+// sign-in fixes, else "重试".
+func (app *App) retryButton(c *ui.Context, code source.ErrorCode, retry func()) {
+	if app.signInFixes(code) {
+		id := app.SourceID()
+		app.primary(c, iconUser, "登录").OnClick(func() { app.SignIn(id) })
+		return
+	}
+	app.secondary(c, iconRefresh, "重试").OnClick(retry)
+}
+
 // feedFooter shows the state of a feed below its grid.
-func (app *App) feedFooter(c *ui.Context, loading bool, err string, more bool, retry func()) {
+func (app *App) feedFooter(c *ui.Context, loading bool, err string, code source.ErrorCode, more bool, retry func()) {
 	p := app.pal
 	ui.Row(c).Height(84).Center().Gap(10).Children(func() {
 		switch {
@@ -269,7 +286,7 @@ func (app *App) feedFooter(c *ui.Context, loading bool, err string, more bool, r
 			ui.Text(c, "加载中").FontSize(12.5).TextColor(p.muted)
 		case err != "":
 			ui.Text(c, err).FontSize(12.5).TextColor(p.muted).Role(ui.RoleAlert)
-			app.secondary(c, iconRefresh, "重试").OnClick(retry)
+			app.retryButton(c, code, retry)
 		case !more:
 			ui.Box(c).Width(28).Height(1).Background(p.hairline)
 			ui.Text(c, "已经到底了").FontSize(12).TextColor(p.faint)
@@ -331,6 +348,8 @@ func (app *App) searchPage(c *ui.Context) {
 		switch {
 		case r.Loading || !r.Loaded && r.Err == "":
 			app.skeletonGrid(c, 2)
+		case r.Err != "" && app.signInFixes(r.Code):
+			app.signInNeeded(c, app.Src, "需要先登录", r.ErrText())
 		case r.Err != "":
 			app.centered(c, iconX, "搜索失败", r.ErrText(), retry)
 		default:
@@ -343,7 +362,7 @@ func (app *App) searchPage(c *ui.Context) {
 	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, pagePad, 0).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
 		app.cards(c, core.Visible(r, n), source.LayoutGrid)
-		app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
+		app.feedFooter(c, r.Loading, r.ErrText(), r.Code, r.More, retry)
 	})
 	app.pump(c, r)
 }
@@ -358,6 +377,10 @@ func (app *App) hotBoards(c *ui.Context) {
 		return
 	}
 	if s.Hot == nil {
+		if s.HotErr != "" && app.signInFixes(s.HotCode) {
+			app.signInNeeded(c, app.Src, "需要先登录", s.HotErr)
+			return
+		}
 		if s.HotErr != "" {
 			app.centered(c, iconSearch, "搜索", "输入关键词后按回车", nil)
 			return

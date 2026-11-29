@@ -22,6 +22,10 @@ type Source struct {
 	Suggestions    []string
 	Danmakus       map[string]*source.DanmakuPage // keyed by episodeID
 	RefreshCards   map[string]source.Card
+	// AccountData is the account signed in, nil for none; SignIn signs
+	// in to SignInAccount, SignOut clears it.
+	AccountData   *source.Account
+	SignInAccount *source.Account
 
 	OnNavigation func(ctx context.Context) ([]source.NavItem, error)
 	OnCollection func(ctx context.Context, r source.CollectionRequest) (*source.CollectionPage, error)
@@ -32,6 +36,9 @@ type Source struct {
 	OnSuggest    func(ctx context.Context, query string) ([]string, error)
 	OnDanmaku    func(ctx context.Context, r source.DanmakuRequest) (*source.DanmakuPage, error)
 	OnRefresh    func(ctx context.Context, ids []string) ([]source.Card, error)
+	OnAccount    func(ctx context.Context) (*source.Account, error)
+	OnSignIn     func(ctx context.Context) (*source.Account, error)
+	OnSignOut    func(ctx context.Context) error
 
 	mu    sync.Mutex
 	Calls []string
@@ -43,6 +50,14 @@ func (s *Source) record(name string) {
 	s.mu.Lock()
 	s.Calls = append(s.Calls, name)
 	s.mu.Unlock()
+}
+
+// Recorded returns the calls made so far, as Calls, safe to read while
+// calls are made.
+func (s *Source) Recorded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.Calls...)
 }
 
 func (s *Source) Info() source.Info { return s.InfoData }
@@ -180,4 +195,57 @@ func (s *Source) Refresh(ctx context.Context, ids []string) ([]source.Card, erro
 		}
 	}
 	return out, nil
+}
+
+func (s *Source) Account(ctx context.Context) (*source.Account, error) {
+	s.record("account")
+	if !s.InfoData.Has(source.CapAccount) {
+		return nil, source.ErrUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.OnAccount != nil {
+		return s.OnAccount(ctx)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.AccountData, nil
+}
+
+func (s *Source) SignIn(ctx context.Context) (*source.Account, error) {
+	s.record("signIn")
+	if !s.InfoData.Has(source.CapAccount) {
+		return nil, source.ErrUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.OnSignIn != nil {
+		return s.OnSignIn(ctx)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.SignInAccount == nil {
+		return nil, source.NewError(source.ErrPlugin, "登录失败", nil)
+	}
+	s.AccountData = s.SignInAccount
+	return s.AccountData, nil
+}
+
+func (s *Source) SignOut(ctx context.Context) error {
+	s.record("signOut")
+	if !s.InfoData.Has(source.CapAccount) {
+		return source.ErrUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.OnSignOut != nil {
+		return s.OnSignOut(ctx)
+	}
+	s.mu.Lock()
+	s.AccountData = nil
+	s.mu.Unlock()
+	return nil
 }

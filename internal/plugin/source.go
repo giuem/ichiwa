@@ -54,6 +54,9 @@ func (p *Plugin) page(raw json.RawMessage, first bool) (*source.CollectionPage, 
 		return nil, err
 	}
 	if pe := source.DecodePageError(raw); pe != nil {
+		if pe.Code == source.ErrSignIn && !p.has(source.CapAccount) {
+			pe.Code = source.ErrPlugin
+		}
 		p.logs.Hostf("列表部分失败（%s）：%s", pe.Code, pe.Error())
 		return page, pe
 	}

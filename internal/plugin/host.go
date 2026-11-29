@@ -1,16 +1,22 @@
 package plugin
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
+	"github.com/MoeForge/moejs/eventloop"
+
+	"github.com/giuem/ichiwa/internal/netguard"
+	"github.com/giuem/ichiwa/internal/source"
 )
 
 // helperSource builds, in each runtime and before the plugin's code runs,
@@ -68,6 +74,17 @@ const host = freeze({
   }),
   device: () => ({ platform: native.platform, appVersion: native.appVersion, locale: native.locale }),
   setting: (k) => native.setting(str(k)),
+  openURL: (u) => { native.openURL(str(u)); },
+  signInPrompt: (o) => { native.signInPrompt(o); },
+  webSignIn: (o) => native.webSignIn(o).then((r) => {
+    if (r.closed) {
+      const e = new Error("登录窗口被关掉了");
+      e.name = "AbortError";
+      throw e;
+    }
+    return { cookie: r.cookie };
+  }),
+  waitForRedirect: (o) => native.waitForRedirect(o),
   error: (code, message, extra) => {
     const e = new Error(message === undefined || message === null ? "" : str(message));
     e.name = "HostError";
@@ -131,6 +148,20 @@ type callState struct {
 	// settings are the values of the plugin's settings as the call
 	// started: a change does not reach a call under way (§4).
 	settings map[string]string
+	// policy is where the call may reach, for the sign-in page.
+	policy netguard.Policy
+	// ctx ends with the call; loop runs it.
+	ctx  context.Context
+	loop *eventloop.Loop
+	// inSignIn is a call of signIn, the only one the sign-in API works
+	// in; signIn is what shows it, nil for nothing.
+	inSignIn bool
+	signIn   source.SignInHost
+	// webOpen is set while a page of host.webSignIn shows, listening
+	// while host.waitForRedirect listens; opened and redirects count
+	// the pages opened and the redirects waited for.
+	webOpen, listening atomic.Bool
+	opened, redirects  atomic.Int32
 }
 
 func (c *callState) str(v moejs.Value) string {
@@ -202,6 +233,10 @@ func (c *callState) natives() map[string]any {
 			}
 			return moejs.Undefined(), nil
 		}),
+		"openURL":         fn("openURL", 1, c.openURL),
+		"signInPrompt":    fn("signInPrompt", 1, c.signInPrompt),
+		"webSignIn":       fn("webSignIn", 1, c.webSignIn),
+		"waitForRedirect": fn("waitForRedirect", 1, c.waitForRedirect),
 		"storageGet": fn("get", 1, func(r *moejs.Realm, a []moejs.Value) (moejs.Value, error) {
 			if v, ok := p.storage.Get(c.str(arg(a, 0))); ok {
 				return c.strValue(r, v)

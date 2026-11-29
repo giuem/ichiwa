@@ -59,6 +59,13 @@ type Watching struct {
 
 	Detail    *Media
 	DetailErr string
+	// DetailCode and ErrCode are the error codes of DetailErr and Err
+	// (§10): a signIn error shows a way to sign in.
+	DetailCode, ErrCode source.ErrorCode
+	// asked is the episode the page was opened at, -1 for where the user
+	// left it; startAt the second the episode starts at when asked >= 0.
+	asked   int
+	startAt float64
 	// Related is the sections under the details, their cards filled in
 	// as they load.
 	Related []Section
@@ -162,6 +169,12 @@ func episodeIndex(eps []source.Episode, id string) int {
 	return -1
 }
 
+// wantsSignIn reports whether the page shows that the source wants the
+// user signed in.
+func (w *Watching) wantsSignIn() bool {
+	return w.DetailCode == source.ErrSignIn || w.ErrCode == source.ErrSignIn
+}
+
 func LockMessage(lock source.Lock) string {
 	switch lock {
 	case source.LockLogin:
@@ -255,7 +268,7 @@ func (app *App) openIn(sourceID string, s Card, ep int, seasons []Season) {
 		// A season going on to the next keeps the display on throughout.
 		awake, app.Watch.awake = app.Watch.awake, nil
 	}
-	w := &Watching{App: app, SourceID: sourceID, Show: s, Index: max(ep, 0), Loading: true, Panel: !app.Lib.OnTop, Unpin: app.Lib.OnTop, awake: awake}
+	w := &Watching{App: app, SourceID: sourceID, Show: s, Index: max(ep, 0), asked: ep, Loading: true, Panel: !app.Lib.OnTop, Unpin: app.Lib.OnTop, awake: awake}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	w.SwitchSeason = func(next Season, ep int) { app.openIn(w.SourceID, SeasonCard(next), ep, w.Seasons) }
 	if SeasonOf(seasons, s.ID) >= 0 {
@@ -280,7 +293,7 @@ func (app *App) openIn(sourceID string, s Card, ep int, seasons []Season) {
 		}
 		if err != nil {
 			w.Loading = false
-			w.DetailErr = errText(err)
+			w.DetailErr, w.DetailCode = errText(err), source.CodeOf(err)
 			return
 		}
 		w.Detail = d
@@ -304,7 +317,7 @@ func (app *App) openIn(sourceID string, s Card, ep int, seasons []Season) {
 		}
 		app.Lib.ResolveEpisodes(w.Ref(), episodeIDs(d.Episodes))
 
-		start, at := ep, 0.0
+		start, at := ep, w.startAt
 		if ep < 0 {
 			start = 0
 			if rec := app.Lib.History[w.Ref()]; rec != nil {
@@ -423,7 +436,7 @@ func (w *Watching) Play(i int, at float64) {
 	if !auto {
 		w.Skipped = 0
 	}
-	w.Index, w.Err, w.Ended, w.Paused, w.Loading = i, "", false, false, true
+	w.Index, w.Err, w.ErrCode, w.Ended, w.Paused, w.Loading = i, "", "", false, false, true
 	w.Halt = false
 	w.RetryAt = time.Time{}
 	w.Boost = false
@@ -436,6 +449,9 @@ func (w *Watching) Play(i int, at float64) {
 			return
 		}
 		w.Loading, w.Err = false, LockMessage(ep.Lock)
+		if ep.Lock == source.LockLogin && CanSignIn(w.Src) {
+			w.ErrCode = source.ErrSignIn // §6: a way to sign in, then media again
+		}
 		return
 	}
 	ref := w.Ref()
@@ -581,7 +597,7 @@ func (w *Watching) failed(i int, auto bool, err error) {
 			return
 		}
 	}
-	w.Err = errText(err)
+	w.Err, w.ErrCode = errText(err), source.CodeOf(err)
 	if w.Skipped >= maxSkips {
 		w.Err = fmt.Sprintf("连续%d集无法播放：%s", w.Skipped, w.Err)
 	}

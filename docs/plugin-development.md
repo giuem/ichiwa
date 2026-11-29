@@ -282,8 +282,61 @@ return {
 | `search.home` | `searchHome()` | 一页，一般只有 `sections`（热搜榜等）；需要 `search` |
 | `danmaku` | `danmaku({ mediaId, episodeId, cursor? })` | `{ items: [{ id?, text, time }], cursor? }`，一页可以为空，一集翻到 `cursor` 为空 |
 | `refresh` | `refresh({ ids })` | `{ items: Card[] }`，按 media ID 批量取卡片，最多 50 个，只返回查到的 |
+| `account` | `account()`、`signIn()`、`signOut()`，三个都要导出 | 登录，见下面的“登录” |
 
 没导出的，一集不显示对应的入口。清单里不用声明能力。
+
+## 登录
+
+平台要登录才能看全部内容时，导出 `account`、`signIn`、`signOut` 三个函数。片源管理里出现“登录”和“退出登录”，侧栏片源名称下面显示登录的账号名。账号的凭据由插件自己存在 `host.storage` 里，一集不经手。
+
+```js
+export function account() {                 // 现在登录的账号，没登录返回 null
+  const name = host.storage.get("name");
+  return name ? { id: host.storage.get("uid"), name } : null;   // name ≤ 32 字，可以带 image
+}
+
+export async function signIn() {            // 用户点了“登录”，完成后返回账号
+  const { code, url } = await (await fetch("https://api.example.com/qr")).json();
+  host.signInPrompt({ qr: url, text: "用示例视频 App 扫码登录" });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await (await fetch(`https://api.example.com/qr/${code}`)).json();
+    if (s.token) {
+      host.storage.set("token", s.token);
+      host.storage.set("uid", s.uid);
+      host.storage.set("name", s.name);
+      return { id: s.uid, name: s.name };
+    }
+    if (s.expired) return signIn();          // 换一个码
+  }
+}
+
+export function signOut() {                 // 用户点了“退出登录”
+  host.storage.delete("token");
+  host.storage.delete("name");
+}
+```
+
+一集在打开片源、登录、退出登录后调用 `account()`，结果缓存起来，直到登录状态再次变化。`signIn` 最多运行 5 分钟，期间一集显示登录窗口，用户点“取消”时这次调用被中断。只有 `signIn` 里能用下面四个 API，别处调用会抛错：
+
+- `host.signInPrompt({ qr, text })`：登录窗口显示二维码（`qr` 是要编码的文本，不超过 1024 字节）和一句说明（不超过 80 字，换行和看不见的字符会被去掉）。可以多次调用来换码。
+- `host.webSignIn({ url, cookiesOf, until, userAgent? })`：在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内）。这个窗口的网页数据和别处隔离，关掉就丢弃；登录页可以跳转到别的网站，也可以开新窗口。`until` 列出的 Cookie 全都有了以后，窗口关闭，返回 `{ cookie }`：请求 `cookiesOf`（也要在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时抛 `name` 为 `"AbortError"` 的错误，这次登录算取消：接住它也没用，1 秒后调用被中断。
+- `host.waitForRedirect({ port, path? })`：在 `127.0.0.1:<port>` 上等一次跳转（OAuth 的回调），返回跳转地址的查询参数。`port` 在 1024 到 65535 之间，本机已经有程序在用时抛错；同时只能等一个；收到一次请求或 `signIn` 结束时关闭监听。
+- `host.openURL(url)`：在用户的浏览器里打开 `https` 网页，比如授权页，主机要在 `permissions.network` 内。先调用 `waitForRedirect`（不用 `await`），再 `openURL`。授权地址里带一个随机的 `state`（`host.crypto.uuid()`），跳转回来时比对，不一样就当作失败：本机别的程序也能往这个端口发请求。
+
+`openURL`、`waitForRedirect` 一次 `signIn` 各最多 8 次。
+
+登录后才能请求的数据，在请求时带上存着的令牌；令牌失效或者没登录时抛 `host.error("signIn", "登录后才能看")`，一集显示原因和“登录”按钮，登录后重新调用。需要登录才能看的集写 `lock: "login"`，用户点了会提示登录，登录后一集重新调用 `media`。图片和视频要带登录的 Cookie 或令牌时，用 `requestHeaders` 里的 `{storage:<key>}`。
+
+用 `ichiwa-plugin call` 调试时加 `-storage <文件>`，登录状态就能留到下一次调用：
+
+```sh
+ichiwa-plugin call -storage s.json ./hello signIn    # 二维码和说明打印在终端里
+ichiwa-plugin call -storage s.json ./hello account
+```
+
+命令行里 `host.openURL` 只打印网址，`host.webSignIn` 不能用，网页登录要在一集的开发者模式里试。
 
 ## 宿主 API：host
 
@@ -339,6 +392,7 @@ if (host.cache.add("register-lock", token, 5)) {
 | `notFound` | ID 不存在 |
 | `network` | 连不上平台 |
 | `setup` | 设置没填或填得不对：服务器地址错了、密钥失效。一集显示原因和“打开设置” |
+| `signIn` | 要先登录。一集显示原因和“登录”按钮，登录后重新调用；没有 `account` 能力的插件按 `plugin` 处理 |
 | `plugin` | 其他错误 |
 
 `message` 会显示给用户，写一句普通人看得懂的话，不超过 120 字。抛出的其他异常（包括带 `code` 属性的普通 `Error`）一律算 `plugin`，异常的堆栈记进插件日志。`fetch` 因为网络断了失败、你又没接住时，一集按 `network` 处理；超时、用户离开页面由一集自己判断，不用报告。
@@ -360,7 +414,7 @@ if (host.cache.add("register-lock", token, 5)) {
 | 项 | 限制 |
 | --- | --- |
 | 每次调用的内存 | 64 MiB，超过时调用被中断 |
-| 每次调用的时间 | 15 秒；`media` 和 `play` 30 秒 |
+| 每次调用的时间 | 15 秒；`media` 和 `play` 30 秒，`signIn` 5 分钟 |
 | 同一插件同时运行的调用 | 4 个，其余排队 |
 | 返回的 JSON | 4 MiB |
 | `host.cache` | 总量 4 MiB（每项另计 64 字节），单项 256 KiB，最多 4096 项；满了先丢最早写入的 |

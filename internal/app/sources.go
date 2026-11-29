@@ -61,6 +61,9 @@ func (app *App) SetSourceOn(id string, on bool) {
 	}
 	if on {
 		delete(app.Lib.Off, id)
+		for _, s := range app.sourcesOf(id) {
+			app.loadAccount(s)
+		}
 	} else {
 		app.Lib.Off[id] = true
 		delete(app.kept, id)
@@ -160,6 +163,7 @@ func (app *App) show(s source.Source, b *browse) {
 	}
 	app.Lib.Source = s.Info().ID
 	app.Lib.MarkDirty()
+	app.retryAccount(s)
 	if app.Nav == nil || app.NavErr != "" {
 		app.NavErr, app.NavCode = "", ""
 		app.LoadNav()

@@ -81,6 +81,23 @@ type imageForgetter interface {
 // for the next launch, its lists and episodes; the HLS streams it plays
 // stop. The source shown loads again from its first page.
 func (app *App) forgetPages(id string) {
+	app.forgetCaches(id)
+	// The account may be another with other settings (another server).
+	for _, s := range app.sourcesOf(id) {
+		app.forgetAccount(s)
+	}
+	if app.Src != nil && app.Src.Info().ID == id {
+		for len(app.Stack) > 0 {
+			app.CloseCollection()
+		}
+		app.reloadSource(true)
+	}
+}
+
+// forgetCaches drops what the app keeps of the source id's pages: what
+// it showed of it while another showed, its lists kept for the next
+// launch, its images and its episodes.
+func (app *App) forgetCaches(id string) {
 	delete(app.kept, id)
 	// The images it showed, those that failed to load among them.
 	if h, ok := app.host.(imageForgetter); ok {
@@ -91,12 +108,6 @@ func (app *App) forgetPages(id string) {
 	}
 	if app.CacheDir != "" {
 		_ = os.RemoveAll(feedSourceDir(app.CacheDir, id))
-	}
-	if app.Src != nil && app.Src.Info().ID == id {
-		for len(app.Stack) > 0 {
-			app.CloseCollection()
-		}
-		app.reloadSource(true)
 	}
 }
 

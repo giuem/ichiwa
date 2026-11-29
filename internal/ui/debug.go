@@ -128,6 +128,15 @@ func (app *App) tour() {
 		}
 		app.win.Update(func() { app.CloseWatch(); app.Go(core.PageSources) })
 		shot("30-sources", 2*time.Second)
+		// A source that signs in: the sign-in window, then the account.
+		var signs bool
+		mygo.RunOnMain(func() { signs = core.CanSignIn(app.Src) })
+		if signs {
+			app.win.Update(func() { app.SignIn(app.SourceID()) })
+			shot("30a-sign-in", time.Second)
+			app.win.Update(func() { app.CancelSignIn() })
+			shot("30b-sign-in-canceled", 2*time.Second)
+		}
 		app.win.Update(func() {
 			for _, s := range app.SourcesOn() {
 				if s != app.Src {

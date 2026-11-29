@@ -24,6 +24,13 @@ type Source interface {
 	Suggest(ctx context.Context, query string) ([]string, error)
 	Danmaku(ctx context.Context, r DanmakuRequest) (*DanmakuPage, error)
 	Refresh(ctx context.Context, ids []string) ([]Card, error)
+	// Account is the account signed in now, nil when none is (CapAccount).
+	Account(ctx context.Context) (*Account, error)
+	// SignIn signs in, asking the user through the SignInHost of ctx,
+	// and returns the account. It ends when ctx does: the user canceled.
+	SignIn(ctx context.Context) (*Account, error)
+	// SignOut forgets the account signed in.
+	SignOut(ctx context.Context) error
 }
 
 // Capability names an optional feature a source may support.

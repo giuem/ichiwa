@@ -89,9 +89,19 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	b := ui.ButtonBase(c.Key("source")).Height(38).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).
 		Label("片源：" + name).Description("切换片源")
 	pressable(b, ui.Transparent, p.hover, 0.98)
+	acct := app.Account(app.Src)
+	if acct != nil {
+		b.Height(44).Label("片源：" + name + "，已登录：" + acct.Name)
+	}
 	b.Children(func() {
 		app.sourceIcon(c, info, 24)
-		ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Grow(1).SingleLine()
+		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
+			ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).SingleLine()
+			// The account signed in, under the name (§14).
+			if acct != nil {
+				ui.Text(c, acct.Name).FontSize(11).TextColor(p.muted).SingleLine()
+			}
+		})
 		ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(p.muted)
 	})
 	b.Menu(app.sourceMenu)
@@ -285,7 +295,11 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 					ui.Text(c, "正在浏览").FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12))
 				}
 			})
-			ui.Text(c, joinNonEmpty(kind, ternary(info.Version != "", "版本 "+info.Version, ""))).FontSize(12).TextColor(p.muted).SingleLine()
+			signedIn := ""
+			if acct := app.Account(s); acct != nil && app.SourceOn(id) {
+				signedIn = "已登录：" + acct.Name
+			}
+			ui.Text(c, joinNonEmpty(kind, ternary(info.Version != "", "版本 "+info.Version, ""), signedIn)).FontSize(12).TextColor(p.muted).SingleLine()
 			if info.Description != "" {
 				ui.Text(c, info.Description).FontSize(12).TextColor(p.muted).MaxLines(2)
 			}
@@ -298,6 +312,13 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 		})
 		if installed && st.Updates[id] != nil && !st.Blocked[id] {
 			app.primary(c.Key("update"), nil, "更新").Label("更新" + info.Name).OnClick(func() { app.ConfirmUpdate(id) })
+		}
+		if core.CanSignIn(s) && app.SourceOn(id) {
+			if acct := app.Account(s); acct != nil {
+				app.secondary(c.Key("signout"), nil, "退出登录").Label("退出" + info.Name + "的登录").OnClick(func() { app.SignOut(id) })
+			} else {
+				app.primary(c.Key("signin"), iconUser, "登录").Label("登录" + info.Name).OnClick(func() { app.SignIn(id) })
+			}
 		}
 		if core.HasLog(s) {
 			app.secondary(c.Key("log"), iconScroll, "日志").Label(info.Name + "的日志").OnClick(func() { app.LogOf = id })

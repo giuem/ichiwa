@@ -31,6 +31,8 @@ type searchState struct {
 	Results Feed
 	Hot     []Section
 	HotErr  string
+	// HotCode is the error code of HotErr (§10).
+	HotCode source.ErrorCode
 	hotBusy bool
 	// hotGen counts the loads of the search home, and hotAhead cancels
 	// the one under way when it was made ahead of need.
@@ -160,7 +162,7 @@ func (app *App) loadHot(show bool) {
 		}
 		if err != nil {
 			if show {
-				s.HotErr = errText(err)
+				s.HotErr, s.HotCode = errText(err), source.CodeOf(err)
 			}
 			return
 		}

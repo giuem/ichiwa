@@ -320,14 +320,36 @@ export interface Plugin {
   danmaku?(req: DanmakuRequest): Result<DanmakuPage>;
   /** 导出了就有 refresh 能力；最多 50 个 ID，只返回查到的 */
   refresh?(req: { ids: string[] }): Result<{ items: Card[] }>;
+  /**
+   * account、signIn、signOut 三个都导出才有 account 能力（登录，第 8 节“登录”）。
+   * 现在登录的账号，没登录返回 null；宿主在启用片源、登录、退出登录后调用，结果缓存到下次登录状态变化
+   */
+  account?(): Result<Account | null>;
+  /**
+   * 用户点了“登录”：完成登录后返回账号。超时 5 分钟，期间宿主显示登录窗口，用户点“取消”时宿主中断这次调用。
+   * 只有这里能用 host.signInPrompt、host.webSignIn、host.waitForRedirect、host.openURL。凭据存在 host.storage 里
+   */
+  signIn?(): Result<Account>;
+  /** 用户点了“退出登录”：清掉自己存的凭据 */
+  signOut?(): Result<void>;
+}
+
+export interface Account {
+  id: string;
+  /** ≤ 32 字 */
+  name: string;
+  image?: string;
 }
 
 export type Result<T> = T | Promise<T>;
 
 // ---------- 错误（第 10 节） ----------
 
-/** setup：设置没填或填得不对（服务器地址错了、密钥失效），宿主显示原因和“打开设置” */
-export type ErrorCode = "unavailable" | "rateLimited" | "notFound" | "network" | "setup" | "plugin";
+/**
+ * setup：设置没填或填得不对（服务器地址错了、密钥失效），宿主显示原因和“打开设置”。
+ * signIn：这次请求要先登录，宿主显示原因和“登录”按钮，登录后重新调用；没有 account 能力的插件按 plugin 处理
+ */
+export type ErrorCode = "unavailable" | "rateLimited" | "notFound" | "network" | "setup" | "signIn" | "plugin";
 
 // ---------- 宿主 API（第 8 节） ----------
 
@@ -393,6 +415,32 @@ export interface Host {
    * url 去掉了末尾的 "/"；没填、或者清单里没有这个 key 时返回 undefined
    */
   setting(key: string): string | undefined;
+
+  // 以下只在 signIn 调用里可用，别处调用抛错（第 8 节“登录”）。
+
+  /**
+   * 在用户的浏览器里打开 https 网页，比如 OAuth 的授权页。主机必须在 permissions.network 内
+   * （写了 "*" 时也不能是 IP、localhost、.local 这类本机和局域网的名字）；一次 signIn 最多 8 次
+   */
+  openURL(url: string): void;
+  /**
+   * 让登录窗口显示二维码（qr 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字；换行、控制字符和双向控制字符会被去掉）。
+   * 可以多次调用来换码；插件自己轮询平台的扫码状态
+   */
+  signInPrompt(o: { qr?: string; text?: string }): void;
+  /**
+   * 在一集自己的窗口里打开登录页（url 必须是 https，主机在 permissions.network 内，写了 "*" 时规则同 openURL）。
+   * 窗口的网页数据和别处隔离，关闭后丢弃；页面可以跳转到任何 http/https 网页、打开同一会话的新窗口。until 列出的 Cookie（1 到 16 个）全部出现后窗口关闭，返回请求 cookiesOf（必须在 permissions.network 内）
+   * 时会带的 Cookie 头。用户关掉窗口时以 name 为 "AbortError" 的错误拒绝，这次登录算取消（插件接住了也一样，1 秒后中断）。
+   * 同时只能开一个
+   */
+  webSignIn(o: { url: string; cookiesOf: string; until: string[]; userAgent?: string }): Promise<{ cookie: string }>;
+  /**
+   * 在 127.0.0.1:<port> 上等一次跳转（path 不同的请求回 404），返回跳转地址的查询参数（每个参数取第一个值）。
+   * port 在 1024 到 65535 之间；本机已经有程序在这个端口上（127.0.0.1 或 ::1）时抛错。同时只能等一个，一次 signIn 最多 8 次；
+   * 等到一次请求或 signIn 结束就关闭监听。先调用它，再用 openURL 打开授权页；返回的 state 要和发出去的比对
+   */
+  waitForRedirect(o: { port: number; path?: string }): Promise<Record<string, string>>;
 }
 
 declare global {

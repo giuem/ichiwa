@@ -78,6 +78,9 @@ type App struct {
 	// links are the ichiwa:// links that came before the app was ready.
 	links []string
 
+	// signIn is the sign-in window.
+	signIn signInState
+
 	// upd is a newer version found, which the sidebar marks, and its
 	// dialog.
 	upd updateState
@@ -177,6 +180,7 @@ func (app *App) view(c *ui.Context) {
 	app.unavailableDialog(c)
 	app.offerDialog(c)
 	app.uninstallDialog(c)
+	app.signInDialog(c)
 	if app.Watch != nil {
 		app.watchView(c)
 		return
@@ -345,6 +349,8 @@ func (app *App) content(c *ui.Context) {
 		app.blockedBanner(c)
 	case app.NavErr != "" && app.NavCode == source.ErrSetup:
 		app.setupNeeded(c, "片源的设置需要修改", app.NavErr)
+	case app.NavErr != "" && app.NavCode == source.ErrSignIn && core.CanSignIn(app.Src):
+		app.signInNeeded(c, app.Src, "需要先登录", app.NavErr)
 	case app.NavErr != "":
 		app.centered(c, iconX, "片源加载失败", app.NavErr, func() { app.NavErr = ""; app.LoadNav() })
 	default:
@@ -430,6 +436,7 @@ func Run() {
 			Host:     app,
 		})
 		app.posters.route = app.Sources.ImageRoute
+		app.SignInUI = core.SignInUI{OpenURL: openExternal, WebSignIn: app.webSignIn}
 		app.setMenu()
 		app.mediaKeys()
 		app.win.OnClose(func(e *mygo.CloseEvent) {

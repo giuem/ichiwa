@@ -254,3 +254,17 @@ func TestCheckRedirect(t *testing.T) {
 		t.Fatalf("redirect limit: %v", err)
 	}
 }
+
+func TestPublicName(t *testing.T) {
+	for h, want := range map[string]bool{
+		"login.example.com": true, "example.com.": true,
+		"127.1": false, "0x7f.0.0.1": false, "0177.0.0.1": false, "127.0.0.1": false, "::1": false,
+		"localhost": false, "a.localhost": false, "router.local": false, "nas.lan": false,
+		"intranet": false, "x.home.arpa": false, "1.2.3.0x4": false,
+		"router.home": false, "box.localdomain": false,
+	} {
+		if got := PublicName(h); got != want {
+			t.Errorf("PublicName(%q) = %v", h, got)
+		}
+	}
+}
