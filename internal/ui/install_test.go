@@ -261,12 +261,13 @@ func TestOfferCountsWebsites(t *testing.T) {
 func TestOfferDialogLocalAndSource(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.1.0"}
-	app.Plugins.Offer = &plugin.Offer{Local: "/Users/me/mine", Package: &plugin.Package{Manifest: man}}
+	local := filepath.FromSlash("/Users/me/mine")
+	app.Plugins.Offer = &plugin.Offer{Local: local, Package: &plugin.Package{Manifest: man}}
 	app.Plugins.OfferOpen = true
 	tt := ui.NewTester(app.view, 1000, 800)
 	tt.Frame()
 	text := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"来自 /Users/me", "从本机安装，没有经过插件列表核对"} {
+	for _, want := range []string{"来自 " + filepath.Dir(local), "从本机安装，没有经过插件列表核对"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the dialog does not say %q", want)
 		}
