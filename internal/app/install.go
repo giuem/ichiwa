@@ -71,9 +71,75 @@ type InstallState struct {
 	// StoreErr tells the list of installed plugins could not be read,
 	// and nothing installs or uninstalls meanwhile.
 	StoreErr string
-	// SettingsOf is the source whose settings the sources page opens
-	// to, "" for none (OpenSettings).
-	SettingsOf string
+
+	// Tab is the part of the sources page shown, TabInstalled or
+	// TabDiscover. Choosing one adds no step to go back through.
+	Tab int
+	// RepoOpen shows the dialog that installs from a repository.
+	RepoOpen bool
+	// Marked is the plugin the Installed tab rings in the accent, just
+	// installed or whose settings were asked for, until the user leaves
+	// the page. Reveal tells its card is still to scroll into view, and
+	// FocusSetup that its first required setting not filled in is still
+	// to take the focus.
+	Marked     string
+	Reveal     bool
+	FocusSetup bool
+	// Check is what checking one plugin for updates came to, by id.
+	Check map[string]CheckResult
+	// UpdateErr is why updating a plugin failed, by id.
+	UpdateErr map[string]string
+}
+
+// The parts of the sources page.
+const (
+	TabInstalled = iota
+	TabDiscover
+)
+
+// CheckResult is what checking one plugin for updates came to.
+type CheckResult int
+
+const (
+	CheckBusy CheckResult = iota + 1
+	CheckLatest
+	CheckFailed
+)
+
+// SetTab shows the part tab of the sources page in place of the one
+// shown: going back still leaves the page. The plugin marked is no
+// longer.
+func (app *App) SetTab(tab int) {
+	st := &app.Plugins
+	if st.Tab != tab {
+		st.Tab = tab
+		st.Marked, st.Reveal, st.FocusSetup = "", false, false
+	}
+	if tab == TabDiscover {
+		app.RefreshIndex(false)
+	}
+}
+
+// ShowPlugin shows the card of the plugin id on the sources page's
+// Installed tab, from wherever the user is: scrolled to and ringed, and
+// with setup, its first required setting not filled in focused.
+func (app *App) ShowPlugin(id string, setup bool) {
+	if app.Page != PageSources || app.Watch != nil || len(app.Stack) > 0 {
+		app.Go(PageSources)
+	}
+	app.LogOf = ""
+	st := &app.Plugins
+	st.Tab = TabInstalled
+	st.Marked, st.Reveal, st.FocusSetup = id, true, setup
+}
+
+// PackagePath is where the package of the installed plugin id is, ""
+// when it is not installed.
+func (app *App) PackagePath(id string) string {
+	if app.Plugins.inst == nil {
+		return ""
+	}
+	return app.Plugins.inst.Store.Path(id)
 }
 
 func (app *App) indexPath() string { return filepath.Join(app.DataDir, "plugins", "index.json") }
@@ -94,6 +160,7 @@ func (app *App) initInstalled(f *plugin.Fetcher) {
 		}
 	}
 	st.Updates, st.Blocked, st.LoadErr = map[string]*plugin.Offer{}, map[string]bool{}, map[string]string{}
+	st.Check, st.UpdateErr = map[string]CheckResult{}, map[string]string{}
 	if data, err := os.ReadFile(app.indexPath()); err == nil {
 		if idx, err := plugin.ParseIndex(data); err == nil {
 			st.Index, st.IndexStale = idx, true
@@ -292,6 +359,9 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 		} else {
 			app.Toast = app.SourceName(rec.ID) + "已经装好了"
 		}
+		// Its card shows instead (§13).
+		st.RepoOpen = false
+		app.ShowPlugin(rec.ID, false)
 		return
 	}
 	st.Preparing = repo
@@ -320,6 +390,7 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 			return // another dialog came first
 		}
 		st.Offer, st.OfferOpen = o, true
+		st.RepoOpen = false
 		if o.Manifest().ID == library.LegacySource && !app.Lib.LegacyAsked {
 			app.Lib.LegacyAsked = true
 			app.Lib.MarkDirty()
@@ -441,24 +512,35 @@ func (app *App) ConfirmOffer() {
 	}, func(p *plugin.Plugin, err error) {
 		st.Installing = false
 		st.Offer, st.OfferOpen = nil, false
+		id := o.Manifest().ID
 		if err != nil {
-			log.Printf("plugins: install %s: %v", o.Manifest().ID, err)
+			log.Printf("plugins: install %s: %v", id, err)
 			app.Toast = "安装失败：" + installErrText(err)
+			if o.Installed != "" && !o.Reinstall {
+				st.UpdateErr[id] = installErrText(err)
+			}
 			return
 		}
 		app.applied(o, p)
-		// A new source shows, unless the developer mode's plugin of its
-		// id stands in for it; the source left keeps where it was.
-		if !loaded && app.Sources.Get(p.Info().ID) == source.Source(p) {
-			app.SetSourceOn(p.Info().ID, true)
+		if loaded {
+			return
+		}
+		// A new source shows in the sidebar, unless the developer mode's
+		// plugin of its id stands in for it; the source left keeps where
+		// it was.
+		if app.Sources.Get(id) == source.Source(p) {
+			app.SetSourceOn(id, true)
 			// Installed for the records of the versions before plugins,
 			// from their page, it shows there, where the user goes on.
-			if p.Info().ID == library.LegacySource && (app.Page == PageHistory || app.Page == PageFollows) {
+			if id == library.LegacySource && (app.Page == PageHistory || app.Page == PageFollows) {
 				app.switchOnPage(p)
-			} else {
-				app.SwitchSource(p)
+				return
 			}
+			app.Go(PageSources)
+			app.switchOnPage(p)
 		}
+		// Its card shows, with its settings when it needs them (§13).
+		app.ShowPlugin(id, p.NeedsSetup())
 	})
 }
 
@@ -501,6 +583,8 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 	}
 	delete(st.Updates, id)
 	delete(st.LoadErr, id)
+	delete(st.UpdateErr, id)
+	delete(st.Check, id)
 	app.Sources.Add(p)
 	switch {
 	case o.Installed == "" || o.Reinstall:
@@ -555,6 +639,11 @@ func (app *App) Uninstall(id string) {
 	delete(st.Updates, id)
 	delete(st.Blocked, id)
 	delete(st.LoadErr, id)
+	delete(st.UpdateErr, id)
+	delete(st.Check, id)
+	if st.Marked == id {
+		st.Marked = ""
+	}
 	// The developer mode's plugin of the same id keeps its data, which
 	// it shares.
 	if app.DataDir != "" && !(app.Dev.Plugin != nil && app.Dev.Plugin.Info().ID == id) {
@@ -632,6 +721,7 @@ func (app *App) CheckUpdates(manual bool) {
 					app.dispatch(func() {
 						if err != nil {
 							log.Printf("plugins: update %s: %v", rec.ID, err)
+							st.UpdateErr[rec.ID] = installErrText(err)
 							return
 						}
 						app.applied(o, p)
@@ -659,6 +749,60 @@ func (app *App) CheckUpdates(manual bool) {
 				app.Toast = "有的片源检查更新失败，稍后再试"
 			case found == 0:
 				app.Toast = "片源都是最新的"
+			}
+		})
+	}()
+}
+
+// CheckUpdate looks for an update of the installed plugin id now, as
+// its card's menu asks: one that reaches no new host installs at once,
+// another waits for the user. Its card tells how it went (§13).
+func (app *App) CheckUpdate(id string) {
+	st := &app.Plugins
+	rec, ok := app.Installed(id)
+	if st.inst == nil || !ok || rec.Local() || st.Checking || st.Check[id] == CheckBusy || st.Blocked[id] {
+		return
+	}
+	st.Check[id] = CheckBusy
+	delete(st.UpdateErr, id)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		idx, stale, err := app.readIndex(ctx)
+		app.dispatch(func() { app.setIndex(idx, stale, err) })
+		var o *plugin.Offer
+		if idx != nil {
+			o, err = st.inst.CheckUpdate(ctx, idx, rec)
+		}
+		var p *plugin.Plugin
+		var applyErr error
+		if err == nil && o != nil && len(o.Added) == 0 {
+			p, applyErr = app.apply(o)
+		}
+		app.dispatch(func() {
+			delete(st.Check, id)
+			switch {
+			case errors.Is(err, plugin.ErrBlocked):
+				// The card tells it was taken off the index.
+			case err != nil:
+				log.Printf("plugins: update %s: %s", id, describe(err))
+				st.Check[id] = CheckFailed
+			case o == nil:
+				st.Check[id] = CheckLatest
+			case len(o.Added) > 0:
+				st.Updates[id] = o
+				// It waits for the user, and is asked about again at the
+				// next launch, as the daily look's.
+				if !stale {
+					pending := st.inst.Store.Pending()
+					pending[id] = o.Manifest().Version
+					_ = st.inst.Store.SetChecked(st.inst.Store.Checked(), pending)
+				}
+			case applyErr != nil:
+				log.Printf("plugins: update %s: %v", id, applyErr)
+				st.UpdateErr[id] = installErrText(applyErr)
+			default:
+				app.applied(o, p)
 			}
 		})
 	}()
@@ -709,8 +853,9 @@ func (app *App) OpenLink(raw string) {
 	}
 	app.CloseWatch()
 	app.Go(PageSources)
-	if app.Plugins.Offer == nil && app.Plugins.Preparing == "" {
-		app.Plugins.Repo = repo
+	// The dialog of a repository shows it, being checked (§14).
+	if st := &app.Plugins; st.Offer == nil && st.Preparing == "" {
+		st.Repo, st.RepoOpen = repo, true
 	}
 	app.PrepareInstall(repo)
 }

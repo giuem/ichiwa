@@ -21,34 +21,57 @@ func testIndex() *plugin.Index {
 	}}
 }
 
-// The sources page lists the plugins of the index, those this version
-// cannot run without a way to install them, and takes a repository.
+// With nothing installed the sources page shows Discover: the plugins of
+// the index, those this version cannot run without a way to install
+// them, filtered as a search is typed.
 func TestSourcesPageLists(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	app.Plugins.Index = testIndex()
 	app.Go("sources")
 	tt := ui.NewTester(app.content, 1000, 900)
 	tt.Frame()
+	if app.Plugins.Tab != core.TabDiscover {
+		t.Fatal("nothing installed, and Installed shows")
+	}
 	accessOf(t, tt, ui.RoleList, "插件列表")
 	accessOf(t, tt, ui.RoleButton, "安装示例片源")
 	if _, ok := tt.AccessByRole(ui.RoleButton, "安装未来片源"); ok {
 		t.Error("a plugin this version cannot run has an install button")
 	}
-	accessOf(t, tt, ui.RoleTextField, "GitHub 仓库")
-	if strings.Contains(strings.Join(tt.Texts(), "\n"), "以后可以在这里") {
-		t.Error("the placeholder stays")
+	if !tt.HasText("需要更新一集") || !tt.HasText("a") || !tt.HasText("一句话介绍。") {
+		t.Errorf("a card does not say what it is: %q", tt.Texts())
 	}
+	// The search filters as it is typed, by name, description or
+	// repository.
+	app.src.query = "介绍"
+	tt.Frame()
+	if !tt.HasText("示例片源") || tt.HasText("未来片源") {
+		t.Errorf("filtered by description: %q", tt.Texts())
+	}
+	app.src.query = "A/FUTURE"
+	tt.Frame()
+	if tt.HasText("示例片源") || !tt.HasText("未来片源") {
+		t.Errorf("filtered by repository: %q", tt.Texts())
+	}
+	app.src.query = "没有的"
+	tt.Frame()
+	if !tt.HasText("没有找到“没有的”") {
+		t.Error("an empty search does not say so")
+	}
+	app.src.query = ""
 	// An index that could not be read now is said to be old.
 	app.Plugins.IndexStale, app.Plugins.IndexErr = true, "网络错误"
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "插件列表不是最新的") {
 		t.Error("an old index is not told")
 	}
+	accessOf(t, tt, ui.RoleButton, "重试")
 	// No index at all: a way to try again.
 	app.Plugins.Index = nil
 	tt.Frame()
 	accessOf(t, tt, ui.RoleButton, "重试")
 	// A list of installed plugins that cannot be read is told.
+	app.SetTab(core.TabInstalled)
 	app.Plugins.StoreErr = "装好的片源列表读不出来"
 	tt.Frame()
 	accessOf(t, tt, ui.RoleAlert, "装好的片源列表读不出来")
@@ -122,7 +145,7 @@ func TestOfferDialog(t *testing.T) {
 	app.Plugins.OfferOpen = true
 	tt := ui.NewTester(app.view, 1000, 800)
 	tt.Frame()
-	accessOf(t, tt, ui.RoleHeading, "更新“示例片源”？")
+	accessOf(t, tt, ui.RoleHeading, "更新 示例片源 到 1.3.0？")
 	text := strings.Join(tt.Texts(), "\n")
 	for _, want := range []string{"github.com/a/demo", "1.2.0 → 1.3.0", "MIT", "api.example.com", "新增", "不在插件列表里", plugin.RiskNote} {
 		if !strings.Contains(text, want) {
@@ -160,7 +183,7 @@ func TestOfferDialogResistsForgedText(t *testing.T) {
 	app.Plugins.OfferOpen = true
 	tt := ui.NewTester(app.view, 1280, 820)
 	tt.Frame()
-	accessOf(t, tt, ui.RoleHeading, "更新“示例片源”？")
+	accessOf(t, tt, ui.RoleHeading, "更新 示例片源 到 1.1.0？")
 	inView := func(s string) ui.Rect {
 		t.Helper()
 		r, ok := tt.Find(s)
@@ -285,14 +308,76 @@ func TestOfferDialogLocalAndSource(t *testing.T) {
 	}
 }
 
-// The sources page has the ways to install from this computer.
-func TestSourcesPageInstallsFromThisComputer(t *testing.T) {
+// The + by the title has the ways to add a source.
+func TestSourcesPageAddMenu(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	app.Go("sources")
-	tt := ui.NewTester(app.content, 1000, 900)
+	// The sidebar has an "add a source" of its own: the + is clicked
+	// where it is.
+	tt := ui.NewTester(app.view, 1000, 900)
 	tt.Frame()
-	accessOf(t, tt, ui.RoleButton, "从文件夹安装…")
-	accessOf(t, tt, ui.RoleButton, "从 zip 安装…")
+	plus := accessOf(t, tt, ui.RoleMenuButton, "添加片源").Bounds
+	clickPlus := func() {
+		t.Helper()
+		tt.ClickAt(plus.X+plus.W/2, plus.Y+plus.H/2)
+		tt.Frame()
+	}
+	clickPlus()
+	want := []string{"从 GitHub 安装…", "从文件夹安装…", "从 zip 安装…", "-", "开发者模式…"}
+	if got := tt.Menu(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("menu = %q", got)
+	}
+	if err := tt.ChooseMenuItem("开发者模式…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	accessOf(t, tt, ui.RoleDialog, "开发者模式")
+	accessOf(t, tt, ui.RoleButton, "选择文件夹…")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "关闭开发者模式"); ok {
+		t.Error("the developer mode can be closed while off")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	clickPlus()
+	if err := tt.ChooseMenuItem("从 GitHub 安装…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	accessOf(t, tt, ui.RoleDialog, "从 GitHub 安装")
+	accessOf(t, tt, ui.RoleTextField, "GitHub 仓库")
+	if a := accessOf(t, tt, ui.RoleButton, "安装"); !a.Disabled {
+		t.Error("an empty field installs")
+	}
+}
+
+// The dialog of a repository says what went wrong under its field; a
+// link of the website opens it with the repository, being checked.
+func TestRepoDialog(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Go(core.PageSources)
+	app.Plugins.RepoOpen, app.Plugins.Repo, app.Plugins.PrepareErr = true, "a/b", "这个仓库没有发布版本"
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	if a := accessOf(t, tt, ui.RoleTextField, "GitHub 仓库"); !a.Invalid {
+		t.Errorf("the field with an error: %+v", a)
+	}
+	field := accessOf(t, tt, ui.RoleTextField, "GitHub 仓库").Bounds
+	if r, ok := tt.Find("这个仓库没有发布版本"); !ok || r.Y < field.Y+field.H {
+		t.Errorf("the error shows at %+v, the field at %+v", r, field)
+	}
+	app.Plugins.PrepareErr, app.Plugins.Preparing = "", "a/b"
+	tt.Frame()
+	if !tt.HasText("正在检查 a/b…") {
+		t.Error("checking is not told")
+	}
+	if a := accessOf(t, tt, ui.RoleButton, "安装"); !a.Disabled {
+		t.Error("installs again while checking")
+	}
+	// The status line under the title leaves it to the dialog.
+	tt.Frame()
+	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "正在检查 a/b…"); n != 1 {
+		t.Errorf("checking is told %d times", n)
+	}
 }
 
 // The path of a plugin from this computer shows cleaned, its folder on a
@@ -330,7 +415,7 @@ func TestOfferDialogLocalPath(t *testing.T) {
 	if strings.ContainsRune(text, '\u202E') {
 		t.Error("a bidirectional control shows")
 	}
-	accessOf(t, tt, ui.RoleHeading, "安装“我的片源”？")
+	accessOf(t, tt, ui.RoleHeading, "安装 我的片源 0.9.0？")
 	if _, ok := tt.AccessByRole(ui.RoleButton, "更新"); ok {
 		t.Error("an older version is an update")
 	}
@@ -345,26 +430,23 @@ func TestOfferDialogLocalPath(t *testing.T) {
 	}
 }
 
-// What is checked from this computer shows below its buttons, not below
-// the field of repositories.
-func TestLocalStatusShowsApart(t *testing.T) {
+// What is checked from this computer, and the error of an install no
+// dialog shows, show under the title, to dismiss.
+func TestSourcesStatus(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	app.Go("sources")
 	app.Plugins.LocalErr = "已有同名的插件来自 a/b"
 	tt := ui.NewTester(app.content, 1000, 900)
 	tt.Frame()
-	accessOf(t, tt, ui.RoleAlert, "已有同名的插件来自 a/b")
-	texts := tt.Texts()
-	at := func(s string) int {
-		for i, x := range texts {
-			if x == s {
-				return i
-			}
-		}
-		t.Fatalf("no %q", s)
-		return -1
+	accessOf(t, tt, ui.RoleAlert, "没装上：已有同名的插件来自 a/b")
+	if err := tt.Click("知道了"); err != nil {
+		t.Fatal(err)
 	}
-	if at("已有同名的插件来自 a/b") < at("从本机安装") {
-		t.Error("the error of this computer shows above its section")
+	tt.Frame()
+	if app.Plugins.LocalErr != "" || tt.HasText("没装上：已有同名的插件来自 a/b") {
+		t.Error("dismissed, the error stays")
 	}
+	app.Plugins.LocalBusy = "plugin.zip"
+	tt.Frame()
+	accessOf(t, tt, ui.RoleStatus, "正在检查 plugin.zip…")
 }

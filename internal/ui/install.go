@@ -15,57 +15,10 @@ import (
 	"github.com/giuem/ichiwa/internal/source"
 )
 
-// The parts of installing plugins: the plugins of the index, the field
-// of owner/repo, the dialog that asks before installing or updating, and
-// the one that asks before uninstalling.
-
-// addSection is where sources are added: from the index, or from a
-// repository.
-func (app *App) addSection(c *ui.Context) {
-	p := app.pal
-	st := &app.Plugins
-	ui.Column(c).Gap(12).MaxWidth(720).Children(func() {
-		app.sectionTitle(c, "添加片源")
-		ui.Text(c, "片源插件是别人写的，放在 GitHub 上。装之前会列出它要访问的网站，你同意了才装。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
-		// The field first: a link fills it, and what goes wrong shows
-		// beside it, not below a long list.
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, "从仓库安装").FontSize(13).FontWeight(600).TextColor(p.text)
-			ui.Text(c, "不在列表里的插件，填入它的 GitHub 仓库。").FontSize(12.5).TextColor(p.muted)
-			busy := st.Preparing != "" && st.Preparing == normalizedRepo(st.Repo)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").Grow(1).MaxWidth(360).
-					OnSubmit(func() { app.PrepareInstall(st.Repo) })
-				app.secondary(c.Key("repo-install"), nil, ternary(busy, "正在检查…", "安装")).Label("从仓库安装").
-					Disabled(st.Busy()).OnClick(func() { app.PrepareInstall(st.Repo) })
-			})
-			if st.Preparing != "" && !busy {
-				ui.Text(c, "正在检查 "+st.Preparing+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
-			}
-			if st.PrepareErr != "" {
-				ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
-			}
-		})
-		// From this computer: for now here, and in the + menu once the
-		// sources page has one.
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, "从本机安装").FontSize(13).FontWeight(600).TextColor(p.text)
-			ui.Text(c, "装自己写的或别人发给你的插件：复制一份进一集，不经过插件列表核对。").FontSize(12.5).TextColor(p.muted)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				app.secondary(c.Key("local-folder"), nil, "从文件夹安装…").Disabled(st.Busy()).OnClick(app.pickLocalFolder)
-				app.secondary(c.Key("local-zip"), nil, "从 zip 安装…").Disabled(st.Busy()).OnClick(app.pickLocalZip)
-			})
-			if st.LocalBusy != "" {
-				ui.Text(c, "正在检查 "+st.LocalBusy+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
-			}
-			if st.LocalErr != "" {
-				ui.Text(c, st.LocalErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
-			}
-		})
-		ui.Text(c, "插件列表").FontSize(13).FontWeight(600).TextColor(p.text).Margin(6, 0, 0)
-		app.indexList(c, 0)
-	})
-}
+// The parts of installing plugins: the plugins of the index, the
+// dialogs of a repository and of the developer mode, the one that asks
+// before installing or updating, and the one that asks before
+// uninstalling.
 
 // normalizedRepo is a repository as typed, as PrepareInstall takes it.
 func normalizedRepo(s string) string {
@@ -169,13 +122,15 @@ func (app *App) offerDialog(c *ui.Context) {
 	m := o.Manifest()
 	update := o.Installed != "" && !o.Reinstall
 	verb := "安装"
+	title := "安装 " + m.Name + " " + m.Version + "？"
 	switch {
 	case o.Reinstall:
 		verb = "重新安装"
+		title = "重新安装 " + m.Name + " " + m.Version + "？"
 	case update && plugin.CompareVersions(m.Version, o.Installed) > 0:
 		verb = "更新"
+		title = "更新 " + m.Name + " 到 " + m.Version + "？"
 	}
-	title := verb + "“" + m.Name + "”？"
 	hosts := orderHosts(m.Permissions(), o.Added)
 	// In a small window the hosts scroll and shrink, so that the buttons
 	// stay in view.
@@ -189,7 +144,7 @@ func (app *App) offerDialog(c *ui.Context) {
 		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
+				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).MaxLines(2)
 				if o.Local != "" {
 					// A path is the user's, but its names may be
 					// anyone's: cleaned. The folder it is in shows on a
@@ -338,13 +293,14 @@ func (app *App) uninstallDialog(c *ui.Context) {
 	name := app.SourceName(id)
 	ui.DialogBase(c, &app.uninstallOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(400).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
+		w, _ := c.Size()
+		panel.Width(min(400, w-24)).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
 			Label("卸载" + name)
 		if p.dark {
 			panel.Border(1, p.hairline)
 		}
-		ui.Text(c, "卸载“"+name+"”？").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
-		ui.Text(c, "观看记录和追剧都会保留，重新安装后接着看。这个片源保存的设置会删除。").FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
+		ui.Text(c, "卸载 "+name+"？").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
+		ui.Text(c, "插件和它保存的数据会删掉；观看记录和追剧保留，重新安装后接上。").FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
 			app.secondary(c, nil, "取消").OnClick(func() { app.uninstallAsk, app.uninstallOpen = "", false })
 			app.primary(c, nil, "卸载").OnClick(func() {
@@ -385,28 +341,35 @@ func addedSites(added []string) int {
 
 // pickLocalFolder asks for a plugin folder to install from.
 func (app *App) pickLocalFolder() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      app.win,
+	app.pick(mygo.OpenDialogOptions{
 		Title:       "选择插件文件夹",
 		Message:     "从文件夹安装插件：复制一份进一集，之后文件夹改了也不影响",
 		ButtonLabel: "安装",
 		Directory:   true,
-	})
-	if err == nil && len(paths) > 0 {
-		app.PrepareLocal(paths[0])
-	}
+	}, app.PrepareLocal)
 }
 
 // pickLocalZip asks for a plugin.zip to install from.
 func (app *App) pickLocalZip() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      app.win,
+	app.pick(mygo.OpenDialogOptions{
 		Title:       "选择插件包",
 		Message:     "从 zip 安装插件",
 		ButtonLabel: "安装",
 		Filters:     []mygo.FileFilter{{Name: "插件包", Extensions: []string{"zip"}}},
-	})
-	if err == nil && len(paths) > 0 {
-		app.PrepareLocal(paths[0])
+	}, app.PrepareLocal)
+}
+
+// pick asks for a file with the system's dialog, off the frame that
+// asks, as a menu's item chosen does, and gives got the one chosen.
+func (app *App) pick(opts mygo.OpenDialogOptions, got func(string)) {
+	if app.win == nil {
+		return
 	}
+	opts.Parent = app.win
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		if err == nil && len(paths) > 0 {
+			app.Post(func() { got(paths[0]) })
+		}
+	}()
 }

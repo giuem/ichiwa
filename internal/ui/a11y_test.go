@@ -201,8 +201,8 @@ func viewApp(t *testing.T, pal palette, srcs ...source.Source) *App {
 }
 
 // The pages of the sources say what they are: the switcher is a menu
-// button that says what it does, the sources page's parts are headings
-// under its title, each source's switch is a switch named for it, and the
+// button that says what it does, the sources page's tabs are radios,
+// each source a group with its menu and a switch named for it, and the
 // search suggestions are a list of buttons.
 func TestSourcePagesSpeak(t *testing.T) {
 	src := &sourcetest.Source{
@@ -224,11 +224,14 @@ func TestSourcePagesSpeak(t *testing.T) {
 	if a := accessOf(t, tt, ui.RoleHeading, "片源"); a.Level != 1 {
 		t.Errorf("the title's level is %d", a.Level)
 	}
-	for _, h := range []string{"已安装", "添加片源", "开发者模式"} {
-		if a := accessOf(t, tt, ui.RoleHeading, h); a.Level != 2 {
-			t.Errorf("%s's level is %d", h, a.Level)
-		}
+	accessOf(t, tt, ui.RoleRadioGroup, "显示")
+	if a := accessOf(t, tt, ui.RoleRadio, "已安装"); !a.Checked {
+		t.Error("the Installed tab is not chosen")
 	}
+	accessOf(t, tt, ui.RoleRadio, "发现")
+	accessOf(t, tt, ui.RoleMenuButton, "添加片源")
+	accessOf(t, tt, ui.RoleGroup, "甲片源")
+	accessOf(t, tt, ui.RoleMenuButton, "甲片源的更多操作")
 	if a := accessOf(t, tt, ui.RoleSwitch, "打开甲片源"); !a.Checked {
 		t.Error("the switch of a source on is off")
 	}

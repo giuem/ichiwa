@@ -1,0 +1,787 @@
+package ui
+
+import (
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/plugin"
+	"github.com/giuem/ichiwa/internal/source"
+)
+
+// The sources page (docs/plugin-design.md §14): its title with the parts
+// Installed and Discover and the + menu, the card of each plugin
+// installed with its permissions and settings, and the plugins of the
+// index to install.
+
+// sourcesState is what the sources page keeps of its own.
+type sourcesState struct {
+	// query is what is typed in Discover's search.
+	query string
+	// drafts are the values of the settings as typed, by plugin and
+	// key (settingKey); editing tells those that had the focus in the
+	// last frame, errs why a value was not saved, and shown the
+	// passwords shown.
+	drafts  map[string]*string
+	editing map[string]bool
+	errs    map[string]string
+	shown   map[string]bool
+	// hosts are the plugins whose hosts are all listed.
+	hosts map[string]bool
+	// devOpen shows the dialog of the developer mode.
+	devOpen bool
+}
+
+// tileSize is the size of the icon at the start of a plugin's card.
+const tileSize = 40
+
+// cardMaxW is how wide the cards of the plugins installed get.
+const cardMaxW = 820
+
+// sourcesPage manages the sources: the plugins installed, and those of
+// the index to install.
+func (app *App) sourcesPage(c *ui.Context) {
+	if app.LogOf != "" {
+		app.logPage(c, app.LogOf)
+		return
+	}
+	p := app.pal
+	st := &app.Plugins
+	app.tell(c, "片源")
+	bar := c.TitleBar()
+	ui.Row(c).Padding(max(bar.Height, 28)+10, pagePad, 14, pagePad).Gap(12).AlignItems(ui.Center).Wrap().DragWindow().Children(func() {
+		ui.Text(c, "片源").FontSize(28).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1).Grow(1)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			tab := st.Tab
+			if ui.Segmented(c.Key("tab"), &tab, "已安装", "发现").Label("显示").Changed() {
+				app.SetTab(tab)
+			}
+			app.addMenu(c)
+		})
+	})
+	app.sourcesStatus(c)
+	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).Grow(1).Padding(4, pagePad, 28).Children(func() {
+		if st.Tab == core.TabDiscover {
+			app.discoverTab(c)
+		} else {
+			app.installedTab(c)
+		}
+	})
+}
+
+// addMenu is the + by the title: the ways to add a source, and the
+// developer mode.
+func (app *App) addMenu(c *ui.Context) {
+	st := &app.Plugins
+	b := iconButton(c.Key("add"), iconPlus, 18, app.pal.muted, "添加片源")
+	b.Menu(func(m *ui.Menu) {
+		if m.Item("从 GitHub 安装…").Disabled(st.Busy()).Chosen() {
+			app.askRepo()
+		}
+		if m.Item("从文件夹安装…").Disabled(st.Busy()).Chosen() {
+			app.pickLocalFolder()
+		}
+		if m.Item("从 zip 安装…").Disabled(st.Busy()).Chosen() {
+			app.pickLocalZip()
+		}
+		m.Separator()
+		if m.Item("开发者模式…").Chosen() {
+			app.src.devOpen = true
+		}
+	})
+}
+
+// askRepo opens the dialog that installs from a repository.
+func (app *App) askRepo() {
+	st := &app.Plugins
+	st.RepoOpen = true
+	if st.Preparing == "" {
+		st.PrepareErr = ""
+	}
+}
+
+// sourcesStatus tells, under the title, how checking a plugin goes that
+// no dialog shows: one from this computer, or one of the index.
+func (app *App) sourcesStatus(c *ui.Context) {
+	p := app.pal
+	st := &app.Plugins
+	text, alert := "", false
+	switch {
+	case st.LocalBusy != "":
+		text = "正在检查 " + st.LocalBusy + "…"
+	case st.LocalErr != "":
+		text, alert = "没装上："+st.LocalErr, true
+	case st.RepoOpen || st.Offer != nil:
+	case st.Preparing != "":
+		text = "正在检查 " + st.Preparing + "…"
+	case st.PrepareErr != "":
+		text, alert = "没装上："+st.PrepareErr, true
+	}
+	if text == "" {
+		return
+	}
+	ui.Box(c).Padding(0, pagePad, 10).Children(func() {
+		row := ui.Row(c.Key("status")).Gap(8).Padding(8, 8, 8, 12).Radius(10).AlignItems(ui.Center).MaxWidth(cardMaxW).
+			Background(ternary(alert, p.accent.Alpha(0.1), p.surface))
+		row.Children(func() {
+			t := ui.Text(c, text).FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1).MinWidth(0)
+			if !alert {
+				t.Role(ui.RoleStatus)
+				return
+			}
+			t.Role(ui.RoleAlert)
+			iconButton(c.Key("dismiss"), iconX, 12, p.muted, "知道了").OnClick(func() { st.LocalErr, st.PrepareErr = "", "" })
+		})
+	})
+}
+
+// installedTab is a card of each plugin installed, in the switcher's
+// order, the developer mode's first; then those that did not load.
+func (app *App) installedTab(c *ui.Context) {
+	p := app.pal
+	st := &app.Plugins
+	ui.Column(c.Key("installed")).Gap(12).MaxWidth(cardMaxW).Children(func() {
+		if st.StoreErr != "" {
+			app.note(c, st.StoreErr).Role(ui.RoleAlert)
+		}
+		recs := app.InstalledList()
+		all := app.Sources.All()
+		if len(recs) > 0 || len(all) > 0 {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Margin(0, 0, 2).Children(func() {
+				ui.Text(c, "打开的片源会出现在侧栏顶部，可以随时切换。").FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(0)
+				if len(recs) > 0 {
+					app.secondary(c.Key("check"), iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
+						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
+				}
+			})
+		}
+		if app.Dev.Plugin != nil {
+			app.sourceCard(c.Key("dev"), app.Dev.Plugin)
+		} else if app.Dev.Dir != "" {
+			app.devFailedCard(c.Key("dev"))
+		}
+		for _, s := range all {
+			if !app.DevSource(s) {
+				app.sourceCard(c.Key("src-"+s.Info().ID), s)
+			}
+		}
+		// Installed, but not loaded, or loaded behind the developer
+		// mode's plugin of the same id.
+		for _, rec := range recs {
+			if !app.InstalledShown(rec.ID) {
+				app.brokenCard(c.Key("broken-"+rec.ID), rec)
+			}
+		}
+		if len(all) == 0 && len(recs) == 0 && app.Dev.Dir == "" {
+			ui.Column(c).Gap(12).Padding(48, 0).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "还没有安装片源").FontSize(14).FontWeight(600).TextColor(p.text)
+				ui.Text(c, "在“发现”里找一个装上，或者用右上角的 + 从 GitHub、本机安装。").FontSize(12.5).TextColor(p.muted).TextAlign(ui.Center)
+				app.primary(c.Key("discover"), nil, "去发现").OnClick(func() { app.SetTab(core.TabDiscover) })
+			})
+		}
+	})
+}
+
+// cardNote is a line a card says of its plugin; alert ones are in the
+// accent, by a dot of it.
+type cardNote struct {
+	text  string
+	alert bool
+}
+
+// pluginCard is a plugin's card: in its head, its icon, what is said of
+// it and its controls at the end; under a hairline, body, if there is
+// one, lined up with what is said. One turned off fades, but for its
+// controls. The one marked is ringed in the accent, and scrolled to as
+// it first shows.
+func (app *App) pluginCard(c *ui.Context, id, name string, on bool, tile, about, controls, body func()) {
+	p := app.pal
+	st := &app.Plugins
+	fade := ternary[float32](on, 1, 0.5)
+	card := ui.Column(c).Radius(14).Background(p.bg).Role(ui.RoleGroup).Label(name)
+	marked := card.AnimateTo("marked", boolf(st.Marked == id), ui.Animation{Duration: 240 * time.Millisecond})
+	card.Border(1, p.hairline.Mix(p.accent, marked)).
+		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04)).
+		Shadow(0, 0, 0, 3*marked, p.accent.Alpha(0.2*marked))
+	if st.Marked == id && st.Reveal {
+		st.Reveal = false
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+	}
+	// In a narrow window the controls go under what is said, and the
+	// body takes the width of the card.
+	narrow := app.contentWidth(c) < 460
+	card.Children(func() {
+		head := func() {
+			ui.Box(c).Shrink(0).Opacity(fade).Children(tile)
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Opacity(fade).Children(about)
+			if !narrow {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(controls)
+			}
+		}
+		if narrow {
+			ui.Column(c).Padding(14, 16, 10).Gap(8).Children(func() {
+				ui.Row(c).Gap(12).AlignItems(ui.Start).Children(head)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(controls)
+			})
+		} else {
+			ui.Row(c).Padding(14, 16).Gap(12).AlignItems(ui.Center).MinHeight(tileSize + 28).Children(head)
+		}
+		if body == nil {
+			return
+		}
+		ui.Box(c).Height(1).Background(p.hairline)
+		ui.Column(c).Padding(14, 16, 16, ternary[float32](narrow, 16, 16+tileSize+12)).Gap(14).Children(body)
+	})
+}
+
+// cardAbout is what a card says of its plugin: its name and version,
+// with a badge; where it comes from, a link to its repository, and who
+// is signed in; and its notes.
+func (app *App) cardAbout(c *ui.Context, name, version, badge, from, repo, signedIn string, notes []cardNote) {
+	p := app.pal
+	// The version and the badge go under a name they leave no room for.
+	ui.Row(c).GapX(6).GapY(2).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+		ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).MaxLines(2).Shrink(1).MinWidth(min(64, float32(len([]rune(name)))*15))
+		if version != "" {
+			ui.Text(c, version).FontSize(12).TextColor(p.faint).SingleLine().Shrink(0)
+		}
+		if badge != "" {
+			ui.Text(c, badge).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12)).Shrink(0)
+		}
+	})
+	if from != "" || signedIn != "" {
+		ui.Row(c).MinWidth(0).Children(func() {
+			switch {
+			case repo != "":
+				l := ui.Link(c, from, repoURL(repo)).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+				tooltip(c, l, "在浏览器里打开仓库")
+			case from != "":
+				ui.Text(c, from).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+			}
+			if signedIn != "" {
+				ui.Text(c, ternary(from != "", " · ", "")+signedIn).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+			}
+		})
+	}
+	for i, n := range notes {
+		color := ternary(n.alert, p.accent, p.muted)
+		ui.Row(c.Key(i)).Gap(6).AlignItems(ui.Start).Margin(2, 0, 0).Children(func() {
+			if n.alert {
+				ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).Margin(5, 0, 0).Shrink(0)
+			}
+			ui.Text(c, n.text).FontSize(12).TextColor(color).LineHeight(1.4).Shrink(1).MinWidth(0).MaxLines(3).
+				Role(ternary(n.alert, ui.RoleAlert, ui.RoleStatus))
+		})
+	}
+}
+
+// repoURL is the page of a repository on GitHub.
+func repoURL(repo string) string { return "https://github.com/" + repo }
+
+// ownerAvatar is the picture of the owner of a repository on GitHub;
+// "" leaves the letter, as in the tests, which reach no network.
+var ownerAvatar = func(repo string) string {
+	owner, _, _ := strings.Cut(repo, "/")
+	if owner == "" {
+		return ""
+	}
+	return "https://github.com/" + url.PathEscape(owner) + ".png?size=120"
+}
+
+// pluginTile is the icon of a plugin: its own; or, of one from a
+// repository, its owner's picture fading in over the letter, which stays
+// where there is none or it does not load.
+func (app *App) pluginTile(c *ui.Context, info source.Info, repo string, size float32) {
+	if len(info.Icon) > 0 || repo == "" {
+		app.sourceIcon(c, info, size)
+		return
+	}
+	app.pictureTile(c, info, ownerAvatar(repo), size)
+}
+
+// pictureTile is the picture at u fading in over the letter of info.
+func (app *App) pictureTile(c *ui.Context, info source.Info, u string, size float32) {
+	var bmp *ui.Bitmap
+	if u != "" && app.posters != nil {
+		bmp = app.posters.GetSized("", u, float64(size*3))
+	}
+	box := ui.Box(c).Size(size, size).Shrink(0).Radius(size * 0.28).Clip().AccessHidden(true)
+	in := artIn(box, bmp)
+	box.Children(func() {
+		if in < 1 {
+			monogram(c, info.Name, info.ID, size)
+		}
+		if bmp != nil {
+			ui.Image(c, bmp).Absolute().Left(0).Top(0).Size(size, size).Fit(ui.Cover).Opacity(in)
+		}
+	})
+}
+
+// sourceCard is the card of a source loaded: a plugin installed, or the
+// developer mode's.
+func (app *App) sourceCard(c *ui.Context, s source.Source) {
+	st := &app.Plugins
+	info := s.Info()
+	id := info.ID
+	dev := app.DevSource(s)
+	rec, installed := app.Installed(id)
+	installed = installed && app.IsInstalled(s)
+	on := app.SourceOn(id)
+	plug, _ := s.(*plugin.Plugin)
+	from, repo, badge := "", "", ""
+	switch {
+	case dev:
+		from, badge = "来自 "+shortPath(plugin.CleanText(app.Dev.Dir, 1024), 60), "开发者模式"
+	case installed:
+		from, repo = rec.From(), rec.Repo
+	}
+	if app.Src == s && badge == "" {
+		badge = "正在浏览"
+	}
+	// Who is signed in, after where it comes from (§14).
+	var acct *source.Account
+	if on && !app.NeedsSetup(s) {
+		acct = app.Account(s)
+	}
+	signedIn := ""
+	if acct != nil {
+		signedIn = "已登录：" + acct.Name
+	}
+	var notes []cardNote
+	if on && app.NeedsSetup(s) {
+		notes = append(notes, cardNote{plugin.SetupMessage, true})
+	}
+	if installed {
+		notes = append(notes, app.updateNotes(id)...)
+	}
+	var body func()
+	if on && plug != nil {
+		body = func() { app.cardBody(c, id, plug) }
+	}
+	app.pluginCard(c, id, info.Name, on, func() {
+		app.pluginTile(c, info, repo, tileSize)
+	}, func() {
+		app.cardAbout(c, info.Name, info.Version, badge, from, repo, signedIn, notes)
+	}, func() {
+		if installed && st.Updates[id] != nil && !st.Blocked[id] {
+			v := st.Updates[id].Manifest().Version
+			pillButton(c.Key("update"), nil, "更新到 "+v, app.pal.accent.Alpha(0.12), app.pal.accent).
+				Label("把" + info.Name + "更新到 " + v).Disabled(st.Busy()).OnClick(func() { app.ConfirmUpdate(id) })
+		}
+		if on && core.CanSignIn(s) && !app.NeedsSetup(s) {
+			if acct != nil {
+				app.secondary(c.Key("signout"), nil, "退出登录").Label("退出" + info.Name + "的登录").OnClick(func() { app.SignOut(id) })
+			} else {
+				app.primary(c.Key("signin"), nil, "登录").Label("登录" + info.Name).OnClick(func() { app.SignIn(id) })
+			}
+		}
+		app.cardMenu(c, info.Name, func(m *ui.Menu) {
+			if installed {
+				app.checkItem(m, rec)
+			}
+			if core.HasLog(s) && m.Item("日志").Chosen() {
+				app.LogOf = id
+			}
+			switch {
+			case dev:
+				app.revealItem(m, app.Dev.Dir)
+				app.devItems(m)
+			case installed:
+				app.revealItem(m, app.PackagePath(id))
+				m.Separator()
+				if m.Item("卸载…").Disabled(st.Installing).Chosen() {
+					app.askUninstall(id)
+				}
+			}
+		})
+		ui.Switch(c.Key("on"), &on).Label("打开" + info.Name).OnClick(func() {
+			app.SetSourceOn(id, on)
+			app.Toast = ternary(on, "已打开"+info.Name, "已关闭"+info.Name)
+		})
+	}, body)
+}
+
+// updateNotes are what a card of an installed plugin says of its
+// updates: taken off the index, one waiting for the user, one that
+// failed, or how checking it went.
+func (app *App) updateNotes(id string) []cardNote {
+	st := &app.Plugins
+	var notes []cardNote
+	switch {
+	case st.Blocked[id]:
+		notes = append(notes, cardNote{"已被移出插件列表，建议卸载", true})
+	case st.Updates[id] != nil:
+		notes = append(notes, cardNote{"新版本 " + st.Updates[id].Manifest().Version + " 要的权限更多，确认后才更新", true})
+	}
+	if msg := st.UpdateErr[id]; msg != "" {
+		notes = append(notes, cardNote{"更新失败：" + msg, true})
+	}
+	switch st.Check[id] {
+	case core.CheckBusy:
+		notes = append(notes, cardNote{"正在检查…", false})
+	case core.CheckLatest:
+		notes = append(notes, cardNote{"已是最新", false})
+	case core.CheckFailed:
+		notes = append(notes, cardNote{"检查失败", true})
+	}
+	return notes
+}
+
+// cardMenu is the ⋯ of a card: what else can be done with its plugin.
+func (app *App) cardMenu(c *ui.Context, name string, build func(m *ui.Menu)) {
+	b := iconButton(c.Key("more"), iconMore, 18, app.pal.muted, "更多").Label(name + "的更多操作")
+	b.Menu(build)
+}
+
+// checkItem looks for an update of the plugin of rec, one from a
+// repository.
+func (app *App) checkItem(m *ui.Menu, rec plugin.Installed) {
+	st := &app.Plugins
+	if rec.Local() {
+		return
+	}
+	busy := st.Checking || st.Check[rec.ID] == core.CheckBusy || st.Blocked[rec.ID]
+	if m.Item("检查更新").Disabled(busy).Chosen() {
+		app.CheckUpdate(rec.ID)
+	}
+}
+
+// revealItem shows path in the file manager.
+func (app *App) revealItem(m *ui.Menu, path string) {
+	if path == "" {
+		return
+	}
+	if m.Item(revealLabel()).Chosen() {
+		mygo.Shell.ShowItemInFolder(path)
+	}
+}
+
+// revealLabel is what the file manager is called here.
+func revealLabel() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "在访达中显示"
+	case "windows":
+		return "在资源管理器中显示"
+	}
+	return "在文件夹中显示"
+}
+
+// devItems are the developer mode's own: reload, and close it.
+func (app *App) devItems(m *ui.Menu) {
+	if m.Item("重新加载").Chosen() {
+		app.ReloadDev()
+	}
+	if m.Item("开发者模式…").Chosen() {
+		app.src.devOpen = true
+	}
+	m.Separator()
+	if m.Item("关闭开发者模式").Chosen() {
+		app.closeDev()
+	}
+}
+
+// closeDev leaves the developer mode.
+func (app *App) closeDev() {
+	app.UnloadDev()
+	app.SaveDevSettings()
+}
+
+// devFailedCard is the developer mode's folder that does not load: why,
+// and the ways to load it again or leave.
+func (app *App) devFailedCard(c *ui.Context) {
+	p := app.pal
+	dir := plugin.CleanText(app.Dev.Dir, 1024)
+	name := plugin.CleanText(filepath.Base(app.Dev.Dir), 64)
+	app.pluginCard(c, "", name, true, func() {
+		monogram(c, name, app.Dev.Dir, tileSize)
+	}, func() {
+		app.cardAbout(c, name, "", "开发者模式", "来自 "+shortPath(dir, 60), "", "", []cardNote{{"加载失败", true}})
+	}, func() {
+		app.cardMenu(c, name, func(m *ui.Menu) {
+			app.revealItem(m, app.Dev.Dir)
+			app.devItems(m)
+		})
+	}, func() {
+		ui.Text(c, app.Dev.Err).FontSize(12.5).TextColor(p.text).LineHeight(1.5).Selectable()
+	})
+}
+
+// brokenCard is a plugin installed that does not show: one that does
+// not load, and why, with the way to install it again; or one the
+// developer mode's plugin of its id stands in for.
+func (app *App) brokenCard(c *ui.Context, rec plugin.Installed) {
+	p := app.pal
+	st := &app.Plugins
+	id := rec.ID
+	loaded := app.InstalledSource(id) != nil
+	name := id
+	if loaded {
+		name = app.SourceName(id)
+	}
+	info := source.Info{ID: id, Name: name}
+	notes := app.updateNotes(id)
+	if !loaded {
+		notes = append([]cardNote{{"加载失败", true}}, notes...)
+	}
+	app.pluginCard(c, id, name, loaded, func() {
+		app.pluginTile(c, info, rec.Repo, tileSize)
+	}, func() {
+		app.cardAbout(c, name, rec.Version, "", rec.From(), rec.Repo, "", notes)
+	}, func() {
+		app.cardMenu(c, name, func(m *ui.Menu) {
+			if loaded {
+				app.checkItem(m, rec)
+			}
+			if !loaded && !st.Blocked[id] && !rec.Local() && m.Item("重新安装").Disabled(st.Busy()).Chosen() {
+				app.PrepareInstall(rec.Repo)
+			}
+			app.revealItem(m, app.PackagePath(id))
+			m.Separator()
+			if m.Item("卸载…").Disabled(st.Installing).Chosen() {
+				app.askUninstall(id)
+			}
+		})
+	}, func() {
+		if loaded {
+			ui.Text(c, "开发者模式正在用同一个片源，这一个暂时不用。").FontSize(12.5).TextColor(p.muted)
+			return
+		}
+		ui.Text(c, st.LoadErr[id]).FontSize(12.5).TextColor(p.text).LineHeight(1.5).Selectable()
+	})
+}
+
+// cardBody is what a card of a plugin turned on shows under its head:
+// what it may reach, and its settings.
+func (app *App) cardBody(c *ui.Context, id string, plug *plugin.Plugin) {
+	m := plug.Manifest()
+	app.permissionLine(c.Key("perms"), id, m)
+	if len(m.Settings) == 0 {
+		return
+	}
+	// The first required setting not filled in takes the focus, once,
+	// when the settings were asked for.
+	focus := ""
+	if st := &app.Plugins; st.Marked == id && st.FocusSetup {
+		st.FocusSetup = false
+		if missing := plug.MissingSettings(); len(missing) > 0 {
+			focus = missing[0].Key
+		}
+	}
+	ui.Grid(c.Key("settings")).Columns(app.settingColumns(c)).GapX(24).GapY(16).Children(func() {
+		for _, s := range m.Settings {
+			app.settingField(c.Key("set-"+s.Key), id, s, s.Key == focus)
+		}
+	})
+}
+
+// permissionLine says what a plugin may reach: up to 3 of its hosts,
+// all of them once clicked; any website; the user's server.
+func (app *App) permissionLine(c *ui.Context, id string, m *plugin.Manifest) {
+	p := app.pal
+	hosts := m.Hosts()
+	text := ""
+	more := len(hosts) > 3 && !m.AnyHost()
+	switch {
+	case m.AnyHost():
+		text = "可以访问任何网站"
+	case more && !app.src.hosts[id]:
+		text = fmt.Sprintf("可以访问 %s 等 %d 个网站", strings.Join(hosts[:3], "、"), len(hosts))
+	case len(hosts) > 0:
+		text = "可以访问 " + strings.Join(hosts, "、")
+	}
+	if len(m.UserServers()) > 0 {
+		text = joinNonEmpty(text, ternary(text == "", "会", "还会")+"访问你在设置里填的服务器")
+	}
+	if text == "" {
+		text = "不访问网络"
+	}
+	line := func() {
+		ui.Icon(c, iconGlobe).Size(14, 14).TextColor(p.muted).Shrink(0).Margin(2, 0, 0)
+		ui.Text(c, text).FontSize(12.5).TextColor(p.muted).LineHeight(1.4).Shrink(1).MinWidth(0)
+	}
+	if !more {
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(line)
+		return
+	}
+	open := app.src.hosts[id]
+	b := ui.ButtonBase(c).Gap(8).AlignItems(ui.Start).Justify(ui.Start).Radius(6).Label(text).
+		Description(ternary(open, "收起", "显示全部网站")).Expanded(open)
+	b.Children(line)
+	if b.Clicked() {
+		if app.src.hosts == nil {
+			app.src.hosts = map[string]bool{}
+		}
+		app.src.hosts[id] = !open
+	}
+}
+
+// settingColumns is how many of a plugin's settings fit side by side in
+// its card.
+func (app *App) settingColumns(c *ui.Context) int {
+	inner := min(app.contentWidth(c), cardMaxW) - (16 + tileSize + 12 + 16)
+	if inner >= 2*240+24 {
+		return 2
+	}
+	return 1
+}
+
+// settingKey is the key of a setting of the plugin id among the page's.
+func settingKey(id, key string) string { return id + "\x00" + key }
+
+// settingField is a setting of the plugin id: its label, its control,
+// its help and why a value was not kept. focus gives it the focus.
+func (app *App) settingField(c *ui.Context, id string, s plugin.Setting, focus bool) {
+	p := app.pal
+	k := settingKey(id, s.Key)
+	cur := app.Setting(id, s.Key)
+	ui.Column(c).Gap(6).MinWidth(0).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(20).Children(func() {
+			ui.Text(c, s.Label).FontSize(12.5).FontWeight(600).TextColor(p.text).Shrink(1).MinWidth(0)
+			if s.Required {
+				ui.Text(c, "必填").FontSize(11).TextColor(p.faint).Shrink(0)
+			}
+			if s.Type != plugin.SettingBoolean {
+				return
+			}
+			ui.Spacer(c)
+			on := cur == "true"
+			sw := ui.Switch(c.Key("switch"), &on).Label(s.Label).OnClick(func() { app.saveSetting(id, s, ternary(on, "true", "false")) })
+			if focus {
+				sw.Focus()
+			}
+		})
+		switch s.Type {
+		case plugin.SettingBoolean:
+		case plugin.SettingSelect:
+			app.selectSetting(c, id, s, cur, focus)
+		default:
+			app.textSetting(c, id, s, cur, focus)
+		}
+		if s.Help != "" || s.Link != "" {
+			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Wrap().Children(func() {
+				if s.Help != "" {
+					ui.Text(c, s.Help).FontSize(12).TextColor(p.muted).LineHeight(1.4).Shrink(1).MinWidth(0)
+				}
+				if s.Link != "" {
+					l := ui.Link(c, "获取", s.Link).FontSize(12).TextColor(p.accent).Label("获取" + s.Label)
+					tooltip(c, l, "在浏览器里打开")
+				}
+			})
+		}
+		if msg := app.src.errs[k]; msg != "" {
+			ui.Text(c, msg).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
+		}
+	})
+}
+
+// textSetting is the field of a text, url or password setting: what is
+// typed is kept as Enter is pressed, or the focus leaves it.
+func (app *App) textSetting(c *ui.Context, id string, s plugin.Setting, cur string, focus bool) {
+	st := &app.src
+	k := settingKey(id, s.Key)
+	if st.drafts == nil {
+		st.drafts, st.editing, st.errs, st.shown = map[string]*string{}, map[string]bool{}, map[string]string{}, map[string]bool{}
+	}
+	d := st.drafts[k]
+	if d == nil {
+		d = new(string)
+		st.drafts[k] = d
+	}
+	// Not being typed in, it shows the value kept, which another may
+	// have changed; but not over a value that was not kept, to fix.
+	if !st.editing[k] && st.errs[k] == "" {
+		*d = cur
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		in := ui.TextInput(c.Key("input"), d).Label(s.Label).Placeholder(s.Placeholder).Grow(1).MinWidth(0).
+			Invalid(st.errs[k] != "")
+		if s.Type == plugin.SettingPassword && !st.shown[k] {
+			in.Password()
+		}
+		if focus {
+			in.Focus()
+		}
+		if in.Submitted() || in.FocusLeft() {
+			app.saveSetting(id, s, *d)
+		}
+		st.editing[k] = in.Focused()
+		if s.Type == plugin.SettingPassword {
+			shown := st.shown[k]
+			app.secondary(c.Key("show"), nil, ternary(shown, "隐藏", "显示")).Label(ternary(shown, "隐藏", "显示") + s.Label).
+				OnClick(func() { st.shown[k] = !shown })
+		}
+	})
+}
+
+// selectSetting is the menu of a select setting, kept as it is chosen.
+func (app *App) selectSetting(c *ui.Context, id string, s plugin.Setting, cur string, focus bool) {
+	const none = "未选择"
+	var labels []string
+	chosen := none
+	// "Nothing chosen" is a choice, but for a required setting once one
+	// is, or among options that have one for no value.
+	if (!s.Required || cur == "") && !slices.ContainsFunc(s.Options, func(o plugin.SettingOption) bool { return o.Value == "" }) {
+		labels = append(labels, none)
+	}
+	for _, o := range s.Options {
+		labels = append(labels, o.Label)
+		if o.Value == cur {
+			chosen = o.Label
+		}
+	}
+	sel := ui.Select(c.Key("select"), &chosen, labels).Label(s.Label).MaxWidth(320)
+	if focus {
+		sel.Focus()
+	}
+	if !sel.Changed() {
+		return
+	}
+	v := ""
+	for _, o := range s.Options {
+		if o.Label == chosen {
+			v = o.Value
+		}
+	}
+	app.saveSetting(id, s, v)
+}
+
+// saveSetting keeps v for the setting s of the plugin id. A value not
+// fit is not kept, and its field keeps it to fix; one that fails to save
+// goes back to the value kept. Either says why below the field.
+func (app *App) saveSetting(id string, s plugin.Setting, v string) {
+	st := &app.src
+	if st.errs == nil {
+		st.errs = map[string]string{}
+	}
+	k := settingKey(id, s.Key)
+	setDraft := func(v string) {
+		if d := st.drafts[k]; d != nil {
+			*d = v
+		}
+	}
+	kept, err := s.CheckValue(v)
+	if err != nil {
+		st.errs[k] = err.Error()
+		return
+	}
+	delete(st.errs, k)
+	if kept == app.Setting(id, s.Key) {
+		setDraft(kept)
+		return
+	}
+	if kept, err = app.SetSetting(id, s.Key, v); err != nil {
+		setDraft(app.Setting(id, s.Key))
+		st.errs[k] = "没保存上：" + err.Error()
+		return
+	}
+	setDraft(kept)
+}

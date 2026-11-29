@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
 
@@ -33,6 +34,12 @@ func (app *App) tour() {
 			fmt.Fprintln(os.Stderr, "shot", name)
 		}
 		goTo := func(page string) { app.win.Update(func() { app.Go(page) }) }
+		// ICHIWA_TOUR_PART=sources walks only the sources page.
+		if os.Getenv("ICHIWA_TOUR_PART") == "sources" {
+			app.tourSources(shot)
+			mygo.RunOnMain(func() { mygo.App.Quit() })
+			return
+		}
 		// Without a source the app shows the guide, and to a user of the
 		// versions with Hongguo built in, the install of its plugin.
 		var none bool
@@ -162,4 +169,69 @@ func (app *App) tour() {
 		})
 		mygo.RunOnMain(func() { mygo.App.Quit() })
 	}()
+}
+
+// tourSources walks the sources page: Installed with a plugin from the
+// index installed and the developer mode's of ICHIWA_PLUGIN_DIR, its
+// settings asked for, Discover, the dialogs, a narrow window, in the
+// light and the dark appearance.
+func (app *App) tourSources(shot func(string, time.Duration)) {
+	do := func(fn func()) { app.win.Update(fn) }
+	// A plugin of the index, installed as the user would.
+	do(func() { app.Go(core.PageSources); app.SetTab(core.TabDiscover) })
+	shot("s01-discover", 6*time.Second)
+	do(func() {
+		if es := app.SortedIndex(); len(es) > 0 {
+			app.PrepareInstall(es[0].Repo)
+		}
+	})
+	shot("s02-offer", 10*time.Second)
+	do(app.ConfirmOffer)
+	shot("s03-installed-marked", 6*time.Second)
+	do(func() {
+		if app.Dev.Plugin != nil {
+			app.OpenSettings(app.Dev.Plugin.Info().ID)
+		}
+	})
+	shot("s04-settings", 3*time.Second)
+	do(func() { app.Plugins.RepoOpen, app.Plugins.Repo = true, "owner/repo" })
+	shot("s05-repo-dialog", 2*time.Second)
+	do(func() { app.Plugins.RepoOpen = false; app.src.devOpen = true })
+	shot("s06-dev-dialog", 2*time.Second)
+	do(func() { app.src.devOpen = false; mygo.Theme.SetSource(mygo.ThemeDark) })
+	shot("s07-installed-dark", 3*time.Second)
+	do(func() { app.SetTab(core.TabDiscover) })
+	shot("s08-discover-dark", 3*time.Second)
+	do(func() {
+		if id := app.SourceID(); id != "" {
+			app.askUninstall(id)
+		}
+	})
+	shot("s09-uninstall-dark", 2*time.Second)
+	do(func() {
+		app.uninstallOpen = false
+		app.SetTab(core.TabInstalled)
+		app.win.SetSize(core.MinWindowWidth, 720)
+	})
+	shot("s10-narrow-dark", 3*time.Second)
+	do(func() { mygo.Theme.SetSource(mygo.ThemeLight) })
+	shot("s11-narrow", 3*time.Second)
+	do(func() { app.SetTab(core.TabDiscover) })
+	shot("s12-narrow-discover", 3*time.Second)
+	do(func() {
+		if es := app.SortedIndex(); len(es) > 0 {
+			app.Plugins.Offer = tourOffer()
+			app.Plugins.OfferOpen = true
+		}
+	})
+	shot("s13-narrow-offer", 2*time.Second)
+	do(func() { app.Plugins.Offer, app.Plugins.OfferOpen = nil, false; mygo.Theme.SetSource(mygo.ThemeSystem) })
+}
+
+// tourOffer is an update that asks for more, to show its dialog.
+func tourOffer() *plugin.Offer {
+	hosts := []string{"api.example.com", "img.example.com", "cdn.example.com", "*.video.example.com", "{setting:server}", "auth.example.com", "m.example.com", "static.example.com"}
+	man := &plugin.Manifest{ID: "demo", Name: "示例片源", Version: "1.3.0", License: "MIT", Description: "一句话介绍这个插件。",
+		Network: hosts, Settings: []plugin.Setting{{Key: "server", Label: "服务器", Type: plugin.SettingURL}}}
+	return &plugin.Offer{Repo: "someone/ichiwa-demo", Listed: true, Package: &plugin.Package{Manifest: man}, Installed: "1.2.0", Added: []string{"auth.example.com", "{setting:server}"}}
 }

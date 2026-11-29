@@ -157,6 +157,18 @@ func TestInstallUpdateUninstall(t *testing.T) {
 	if rec, _ := app.Installed("test"); rec.Repo != "owner/test" || rec.Version != "1.0.0" {
 		t.Fatalf("record = %+v", rec)
 	}
+	// Its card shows, marked, until the page is left (§13).
+	if app.Page != PageSources || st.Tab != TabInstalled || st.Marked != "test" || !st.Reveal || st.FocusSetup {
+		t.Fatalf("after installing: page %q, tab %d, marked %q, reveal %v, focus %v", app.Page, st.Tab, st.Marked, st.Reveal, st.FocusSetup)
+	}
+	app.Go(PageSources)
+	if st.Marked != "test" {
+		t.Fatal("the sources page shown again forgets the mark")
+	}
+	app.Go(PageHistory)
+	if st.Marked != "" {
+		t.Fatal("the mark stays as the page is left")
+	}
 
 	// An update to the same hosts installs by itself, in place.
 	site.publish(t, "owner/test", "test", "1.1.0", "a.example.com")
@@ -840,4 +852,62 @@ func TestLocalBusyHasAName(t *testing.T) {
 		t.Fatalf("busy %q", st.LocalBusy)
 	}
 	until(func() bool { return st.LocalBusy == "" })
+}
+
+// One plugin is looked at for updates from its card: its card says how
+// it went, and an update installs or waits as the daily look's do.
+func TestCheckOneUpdate(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0", "a.example.com")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	installNow(t, app, until, "owner/test")
+	p := app.Sources.Get("test").(*plugin.Plugin)
+
+	app.CheckUpdate("test")
+	if st.Check["test"] != CheckBusy {
+		t.Fatalf("checking: %v", st.Check["test"])
+	}
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckLatest {
+		t.Fatalf("up to date: %v", st.Check["test"])
+	}
+
+	site.publish(t, "owner/test", "test", "1.1.0", "a.example.com")
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if p.Info().Version != "1.1.0" || st.Check["test"] != 0 {
+		t.Fatalf("an update to the same hosts: %s, %v", p.Info().Version, st.Check["test"])
+	}
+
+	site.publish(t, "owner/test", "test", "1.2.0", "a.example.com", "b.example.com")
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if p.Info().Version != "1.1.0" || st.Updates["test"] == nil || st.inst.Store.Pending()["test"] != "1.2.0" {
+		t.Fatalf("an update to more hosts: %s, %+v, %v", p.Info().Version, st.Updates, st.inst.Store.Pending())
+	}
+
+	site.mu.Lock()
+	site.down = true
+	delete(site.releases, "owner/test@1.2.0")
+	site.mu.Unlock()
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckFailed {
+		t.Fatalf("a check that fails: %v", st.Check["test"])
+	}
+}
+
+// A repository installed already, given again, shows its card.
+func TestInstalledRepoShowsItsCard(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	installNow(t, app, until, "owner/test")
+	app.Go(PageHistory)
+	app.Plugins.RepoOpen = true
+	app.PrepareInstall("owner/test")
+	if st := app.Plugins; app.Page != PageSources || st.Marked != "test" || st.RepoOpen || st.Preparing != "" {
+		t.Fatalf("page %q, marked %q, dialog %v", app.Page, st.Marked, st.RepoOpen)
+	}
 }

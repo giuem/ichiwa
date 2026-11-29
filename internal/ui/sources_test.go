@@ -180,8 +180,8 @@ func TestRecordsAcrossSources(t *testing.T) {
 	}
 }
 
-// A plugin's log opens from its row on the sources page and goes back;
-// a source that is no plugin has none. The developer mode offers a folder.
+// A plugin's log opens from its card's menu on the sources page and goes
+// back; a source that is no plugin has none.
 func TestSourcesPageLogs(t *testing.T) {
 	p, err := plugin.Open(filepath.Join("..", "plugin", "testdata", "example"), plugin.Options{})
 	if err != nil {
@@ -195,12 +195,20 @@ func TestSourcesPageLogs(t *testing.T) {
 	app.Go(core.PageSources)
 	tt := ui.NewTester(app.content, 1000, 700)
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, "红果短剧的日志"); ok {
-		t.Error("a source that is no plugin offers a log")
-	}
-	accessOf(t, tt, ui.RoleButton, "选择文件夹…")
-	if err := tt.Click("示例片源的日志"); err != nil {
+	if err := tt.Click("红果短剧的更多操作"); err != nil {
 		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Menu(); len(got) != 0 {
+		t.Errorf("a source that is no plugin, not installed, has a menu of %q", got)
+	}
+	tt.CloseMenu()
+	if err := tt.Click("示例片源的更多操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("日志"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Menu())
 	}
 	tt.Frame()
 	accessOf(t, tt, ui.RoleHeading, "示例片源的日志")
