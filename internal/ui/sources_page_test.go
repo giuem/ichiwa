@@ -5,11 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
 	"github.com/giuem/ichiwa/internal/plugin"
+	"github.com/giuem/ichiwa/internal/source"
+	"github.com/giuem/ichiwa/internal/source/sourcetest"
 )
 
 func init() {
@@ -179,7 +182,7 @@ func writePlugin(t *testing.T, man string) string {
 	t.Helper()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(man), 0o644)
-	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`export function navigation() { return { items: [] }; }
+	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`export function navigation() { return { items: [{ id: "a", title: "甲页" }, { id: "b", title: "乙页" }] }; }
 export function collection() { return { items: [] }; }
 export function media() { return {}; }
 export function play() { return {}; }
@@ -306,5 +309,214 @@ func TestCardControlsWrap(t *testing.T) {
 		if note.H > 2*note.W {
 			t.Errorf("at %d wide, what is said is squeezed: %+v", w, note)
 		}
+	}
+}
+
+// The controls of a card, its buttons with words among them, stay inside
+// it at every width: beside what is said, or wrapped under it.
+func TestCardControlsStayInside(t *testing.T) {
+	q := make(chan func(), 64)
+	account := func(id, name string, acct *source.Account) *sourcetest.Source {
+		return &sourcetest.Source{
+			InfoData:    source.Info{ID: id, Name: name, Version: "1.0.0", Capabilities: []source.Capability{source.CapAccount}},
+			AccountData: acct,
+		}
+	}
+	in := account("in", "已登录的片源", &source.Account{ID: "u", Name: strings.Repeat("很长的账号名", 6)})
+	out := account("out", "没登录的片源", nil)
+	app := &App{App: core.Headless(testLibrary(t), func(fn func()) { q <- fn }, in, out), pal: lightPalette(), posters: newPosters(t.TempDir(), func() {})}
+	app.Go(core.PageSources)
+	for _, w := range []int{core.MinWindowWidth, 800, 1280} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				ui.Column(c).Width(sidebarWidth).Shrink(0)
+				ui.Column(c).Grow(1).Children(func() { app.content(c) })
+			})
+		}, w, 1200)
+		tt.Frame()
+		for !app.AccountKnown(in) || !app.AccountKnown(out) {
+			select {
+			case fn := <-q:
+				fn()
+			case <-time.After(5 * time.Second):
+				t.Fatal("no account")
+			}
+		}
+		tt.Frame()
+		tt.Frame()
+		for _, c := range []struct{ card, button, sw string }{
+			{"已登录的片源", "退出已登录的片源的登录", "打开已登录的片源"},
+			{"没登录的片源", "登录没登录的片源", "打开没登录的片源"},
+		} {
+			card := accessOf(t, tt, ui.RoleGroup, c.card).Bounds
+			for _, name := range []string{c.button, c.sw, c.card + "的更多操作"} {
+				var b ui.Rect
+				if a, ok := tt.Access(name); ok {
+					b = a.Bounds
+				} else {
+					t.Fatalf("at %d wide: no %q", w, name)
+				}
+				if b.X+b.W > card.X+card.W || b.X < card.X || b.W <= 0 {
+					t.Errorf("at %d wide, %q at %+v leaves its card at %+v", w, name, b, card)
+				}
+			}
+		}
+	}
+}
+
+// A setting typed in and left for the search with ⌘F is kept, and the
+// source shown loads again: the search stays, with the focus in its field.
+func TestDraftKeptForTheSearch(t *testing.T) {
+	q := make(chan func(), 64)
+	p := settingsPlugin(t)
+	if _, err := p.SetSetting("server", "http://nas.local:8096"); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{App: core.Headless(testLibrary(t), func(fn func()) { q <- fn }, p), pal: lightPalette(), posters: newPosters(t.TempDir(), func() {})}
+	drain := func() {
+		for {
+			select {
+			case fn := <-q:
+				fn()
+			case <-time.After(300 * time.Millisecond):
+				return
+			}
+		}
+	}
+	app.LoadNav()
+	drain()
+	app.Go(core.PageSources)
+	tt := ui.NewTester(app.view, 1200, 900)
+	tt.Frame()
+	focusField(t, tt, "API 密钥")
+	tt.Type("k")
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if p.Setting("key") != "k" {
+		t.Fatalf("not kept: %q", p.Setting("key"))
+	}
+	drain()
+	tt.Frame()
+	tt.Frame()
+	if app.Page != core.PageSearch {
+		t.Fatalf("page = %q", app.Page)
+	}
+	if a := accessOf(t, tt, ui.RoleTextField, "搜索"); !a.Focused {
+		t.Error("the search field has no focus")
+	}
+}
+
+// From the settings of a source, a page of the sidebar clicked with a
+// setting being typed in shows, though the source loads again.
+func TestDraftKeptForAPage(t *testing.T) {
+	q := make(chan func(), 64)
+	p, err := plugin.Open(writePlugin(t, `{"id":"two","name":"两页","kind":"source","version":"1.0.0","apiVersion":1,"main":"index.js",
+"settings":[{"key":"k","label":"密钥","type":"text"}]}`), plugin.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{App: core.Headless(testLibrary(t), func(fn func()) { q <- fn }, p), pal: lightPalette(), posters: newPosters(t.TempDir(), func() {})}
+	app.Go(core.PageSources)
+	app.Nav = []source.NavItem{{ID: "a", Title: "甲页"}, {ID: "b", Title: "乙页"}}
+	tt := ui.NewTester(app.view, 1200, 900)
+	tt.Frame()
+	focusField(t, tt, "密钥")
+	tt.Type("v")
+	app.Go("b") // as the sidebar's 乙页 does
+	tt.Frame()
+	if p.Setting("k") != "v" {
+		t.Fatalf("not kept: %q", p.Setting("k"))
+	}
+	for {
+		select {
+		case fn := <-q:
+			fn()
+			continue
+		case <-time.After(300 * time.Millisecond):
+		}
+		break
+	}
+	if app.Page != "b" {
+		t.Errorf("page = %q", app.Page)
+	}
+}
+
+// The settings asked for with all of them filled in, no setting takes
+// the focus then, nor later as one is emptied.
+func TestOpenSettingsFocusesOnce(t *testing.T) {
+	p := settingsPlugin(t)
+	if _, err := p.SetSetting("server", "http://nas.local:8096"); err != nil {
+		t.Fatal(err)
+	}
+	app := viewApp(t, lightPalette(), p)
+	app.OpenSettings("userserver")
+	tt := ui.NewTester(app.content, 1100, 900)
+	tt.Frame()
+	if app.Plugins.FocusSetup {
+		t.Fatal("still asked to focus a setting")
+	}
+	focusField(t, tt, "服务器地址")
+	for range len("http://nas.local:8096") {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	focusField(t, tt, "API 密钥")
+	tt.Frame()
+	if a := accessOf(t, tt, ui.RoleTextField, "API 密钥"); !a.Focused {
+		t.Error("the focus went back to the setting emptied")
+	}
+}
+
+// A value not fit, left with the page, is told; the passwords shown
+// hide again on Discover; the developer mode's folder shows its name
+// whole in a narrow window.
+func TestSettingsLeftAndDevFolder(t *testing.T) {
+	p := settingsPlugin(t)
+	app := viewApp(t, lightPalette(), p)
+	app.Go(core.PageSources)
+	tt := ui.NewTester(app.view, 1100, 900)
+	tt.Frame()
+	focusField(t, tt, "服务器地址")
+	tt.Type("nas.local")
+	app.Go(core.PageHistory)
+	tt.Frame()
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "服务器地址没有保存：") {
+		t.Errorf("not told: %q", tt.Texts())
+	}
+	app.Go(core.PageSources)
+	tt.Frame()
+	if err := tt.Click("显示API 密钥"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	app.SetTab(core.TabDiscover)
+	tt.Frame()
+	app.SetTab(core.TabInstalled)
+	tt.Frame()
+	if a := accessOf(t, tt, ui.RoleTextField, "API 密钥"); !a.Password {
+		t.Error("a password shown stays shown through Discover")
+	}
+
+	dir := filepath.Join(t.TempDir(), strings.Repeat("很深的目录", 8), "我的插件文件夹")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"mine","name":"我的","kind":"source","version":"0.1.0","apiVersion":1,"main":"index.js"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`export function navigation() { return { items: [] }; }
+export function collection() { return { items: [] }; }
+export function media() { return {}; }
+export function play() { return {}; }
+`), 0o644)
+	if err := app.LoadDev(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer app.UnloadDev()
+	narrow := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Children(func() {
+			ui.Column(c).Width(sidebarWidth).Shrink(0)
+			ui.Column(c).Grow(1).Children(func() { app.content(c) })
+		})
+	}, core.MinWindowWidth, 900)
+	narrow.Frame()
+	if !narrow.HasText("我的插件文件夹") {
+		t.Errorf("the folder's name is cut: %q", narrow.Texts())
 	}
 }

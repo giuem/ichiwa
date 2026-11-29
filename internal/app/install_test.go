@@ -38,12 +38,24 @@ type fakeSite struct {
 	releases map[string][]byte // "repo@version" → plugin.zip
 	latest   map[string]string
 	down     bool // the index can't be read
+	// hold, when set, keeps the index from coming until it closes.
+	hold chan struct{}
 }
 
 func newFakeSite(t *testing.T) *fakeSite {
 	s := &fakeSite{releases: map[string][]byte{}, latest: map[string]string{}}
 	s.index.Version = 1
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		hold := s.hold
+		s.mu.Unlock()
+		if hold != nil && r.URL.Path == "/plugins.json" {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if r.URL.Path == "/plugins.json" && s.down {
@@ -972,5 +984,33 @@ func TestNormalizeRepo(t *testing.T) {
 		if got := NormalizeRepo(in); got != "owner/repo" {
 			t.Errorf("%q → %q", in, got)
 		}
+	}
+}
+
+// The dialog of a repository closed while the index is read leaves the
+// index as it was: not said to be old, nor gone.
+func TestCloseRepoDialogKeepsTheIndex(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.RefreshIndex(true)
+	until(func() bool { return !st.IndexBusy })
+	if st.Index == nil || st.IndexStale {
+		t.Fatalf("the index: %v, stale %v", st.Index, st.IndexStale)
+	}
+	hold := make(chan struct{})
+	site.mu.Lock()
+	site.hold = hold
+	site.mu.Unlock()
+	defer close(hold)
+	app.OpenLink("ichiwa://install-plugin?repo=owner%2Ftest")
+	time.Sleep(100 * time.Millisecond) // the index asked for
+	app.CloseRepoDialog()
+	until(func() bool { return true })
+	time.Sleep(100 * time.Millisecond)
+	until(func() bool { return true })
+	if st.Index == nil || st.IndexStale || st.IndexErr != "" {
+		t.Fatalf("after giving up: index %v, stale %v, err %q", st.Index != nil, st.IndexStale, st.IndexErr)
 	}
 }

@@ -217,7 +217,7 @@ func (app *App) devDialog(c *ui.Context) {
 				ui.Text(c, plugin.CleanText(app.Dev.Dir, 1024)).FontSize(12.5).TextColor(p.text).Selectable()
 				switch {
 				case app.Dev.Err != "":
-					ui.Text(c, "加载失败："+app.Dev.Err).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert).Margin(4, 0, 0).MaxLines(6)
+					ui.Text(c, "加载失败："+plugin.CleanText(app.Dev.Err, 600)).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert).Margin(4, 0, 0).MaxLines(6)
 				case app.Dev.Plugin != nil:
 					ui.Text(c, "已加载 "+app.Dev.Plugin.Info().Name+" "+app.Dev.Plugin.Info().Version).FontSize(12).TextColor(p.muted).Margin(4, 0, 0)
 				}

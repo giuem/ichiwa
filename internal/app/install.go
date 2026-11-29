@@ -394,6 +394,10 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 	async(app, func() (*plugin.Offer, error) {
 		defer cancel()
 		idx, stale, err := app.readIndex(ctx)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// Given up: the index is as good as it was, not old.
+			return nil, ctx.Err()
+		}
 		app.dispatch(func() { app.setIndex(idx, stale, err) })
 		if idx == nil {
 			return nil, err

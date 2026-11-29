@@ -229,9 +229,10 @@ func (app *App) pluginCard(c *ui.Context, marked bool, name string, on, reveal b
 		ui.Row(c).Padding(14, 16).GapX(12).GapY(8).AlignItems(ui.Center).Wrap().MinHeight(tileSize + 28).Children(func() {
 			ui.Box(c).Shrink(0).Opacity(fade).Children(tile)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(min(220, inner-tileSize-12)).Gap(3).Opacity(fade).Children(about)
-			// Alone on its line, it takes the line, its controls at the
-			// end; beside what is said, as little room as they need.
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Grow(0.001).Children(controls)
+			// As wide as its controls (no Grow: that would start it from
+			// nothing), at the end of its line, beside what is said or on
+			// a line of its own; there, too narrow, its controls wrap.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Shrink(1).MarginStart(ui.Auto).Children(controls)
 		})
 		if body == nil {
 			return
@@ -249,7 +250,7 @@ func (app *App) cardInner(c *ui.Context) float32 {
 // cardAbout is what a card says of its plugin: its name and version,
 // with a badge; where it comes from, a link to its repository, and who
 // is signed in; and its notes.
-func (app *App) cardAbout(c *ui.Context, name, version, badge, from, repo, signedIn string, notes []cardNote) {
+func (app *App) cardAbout(c *ui.Context, name, version, badge, from, fromTail, repo, signedIn string, notes []cardNote) {
 	p := app.pal
 	// The version and the badge go under a name they leave no room for.
 	ui.Row(c).GapX(6).GapY(2).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
@@ -263,6 +264,13 @@ func (app *App) cardAbout(c *ui.Context, name, version, badge, from, repo, signe
 	})
 	if from != "" || signedIn != "" {
 		ui.Row(c).MinWidth(0).Children(func() {
+			// A folder's path gives way in its middle: its last name,
+			// fromTail, stays whole.
+			if fromTail != "" {
+				ui.Text(c, from).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, fromTail).FontSize(12).TextColor(p.muted).SingleLine().Shrink(0)
+				return
+			}
 			switch {
 			case repo != "":
 				l := ui.Link(c, from, repoURL(repo)).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
@@ -340,10 +348,11 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 	installed = installed && app.IsInstalled(s)
 	on := app.SourceOn(id)
 	plug, _ := s.(*plugin.Plugin)
-	from, repo, badge := "", "", ""
+	from, fromTail, repo, badge := "", "", "", ""
 	switch {
 	case dev:
-		from, badge = "来自 "+app.devPath(c), "开发者模式"
+		from, fromTail = app.devFrom()
+		badge = "开发者模式"
 	case installed:
 		from, repo = rec.From(), rec.Repo
 	}
@@ -373,6 +382,8 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 	focus := ""
 	if on && plug != nil {
 		if marked && st.FocusSetup {
+			// Asked once: a setting emptied later takes no focus.
+			st.FocusSetup = false
 			if missing := plug.MissingSettings(); len(missing) > 0 {
 				focus = missing[0].Key
 			}
@@ -382,7 +393,7 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 	app.pluginCard(c, marked, info.Name, on, focus == "", func() {
 		app.pluginTile(c, info, repo, tileSize)
 	}, func() {
-		app.cardAbout(c, info.Name, info.Version, badge, from, repo, signedIn, notes)
+		app.cardAbout(c, info.Name, info.Version, badge, from, fromTail, repo, signedIn, notes)
 	}, func() {
 		if installed && st.Updates[id] != nil && !st.Blocked[id] {
 			v := st.Updates[id].Manifest().Version
@@ -517,7 +528,8 @@ func (app *App) devFailedCard(c *ui.Context) {
 	app.pluginCard(c, false, name, true, false, func() {
 		monogram(c, name, app.Dev.Dir, tileSize)
 	}, func() {
-		app.cardAbout(c, name, "", "开发者模式", "来自 "+app.devPath(c), "", "", []cardNote{{"加载失败", true}})
+		from, tail := app.devFrom()
+		app.cardAbout(c, name, "", "开发者模式", from, tail, "", "", []cardNote{{"加载失败", true}})
 	}, func() {
 		app.cardMenu(c, name, func(m *ui.Menu) {
 			app.revealItem(m, app.Dev.Dir)
@@ -528,11 +540,12 @@ func (app *App) devFailedCard(c *ui.Context) {
 	})
 }
 
-// devPath is the folder of the developer mode, cleaned, and shortened in
-// the middle to about the width of a card.
-func (app *App) devPath(c *ui.Context) string {
-	n := max(24, int((app.cardInner(c)-tileSize-12-40)/6.5))
-	return shortPath(plugin.CleanText(app.Dev.Dir, 1024), n)
+// devFrom is where the developer mode's plugin comes from, cleaned: "来自"
+// and the folder its folder is in, which gives way at its end as the
+// card narrows, and the folder's own name, which shows whole.
+func (app *App) devFrom() (from, tail string) {
+	dir, name := filepath.Split(filepath.Clean(app.Dev.Dir))
+	return "来自 " + plugin.CleanText(dir, 1024), plugin.CleanText(name, 128)
 }
 
 // brokenCard is a plugin installed that does not show: one that does
@@ -558,7 +571,7 @@ func (app *App) brokenCard(c *ui.Context, rec plugin.Installed) {
 	app.pluginCard(c, marked, name, !loaded, true, func() {
 		app.pluginTile(c, info, rec.Repo, tileSize)
 	}, func() {
-		app.cardAbout(c, name, rec.Version, "", rec.From(), rec.Repo, "", notes)
+		app.cardAbout(c, name, rec.Version, "", rec.From(), "", rec.Repo, "", notes)
 	}, func() {
 		app.cardMenu(c, name, func(m *ui.Menu) {
 			if loaded {
@@ -785,10 +798,14 @@ func (app *App) keepDrafts() {
 		delete(st.editing, k)
 		if d := st.drafts[k]; d != nil {
 			app.saveSetting(f.id, f.s, *d)
+			// Its field gone, what went wrong is told otherwise.
+			if msg := st.errs[k]; msg != "" {
+				app.Toast = f.s.Label + "没有保存：" + strings.TrimPrefix(msg, "没保存上：")
+			}
 		}
 	}
 	clear(st.built)
-	if app.Page != core.PageSources || app.LogOf != "" || app.Watch != nil {
+	if app.Page != core.PageSources || app.LogOf != "" || app.Watch != nil || app.Plugins.Tab != core.TabInstalled {
 		clear(st.shown)
 	}
 }
