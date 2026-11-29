@@ -180,7 +180,12 @@ func (app *App) watchView(c *ui.Context) {
 	c.Root().Background(app.pal.bg).KeepFocus()
 	full := app.win.IsFullScreen()
 	app.syncOnTop(full)
+	app.watchPage(c, w, full)
+}
 
+// watchPage builds the player page of w, in full screen when full: all
+// of watchView but asking the window, which tests have none of.
+func (app *App) watchPage(c *ui.Context, w *Watching, full bool) {
 	// Keyboard.
 	c.OnShortcut(0, ui.KeySpace, w.TogglePlay)
 	c.OnShortcut(0, ui.KeyLeft, func() { w.SeekBy(-5) })
@@ -216,27 +221,22 @@ func (app *App) watchView(c *ui.Context) {
 			w.ToggleOnTop()
 		}
 	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
+	// Escape and Back (a mouse's back button, a two-finger swipe on macOS)
+	// go back a step: the drawer closes, then full screen ends, then the
+	// page does.
+	back := func() {
 		if w.Drawer {
 			w.Drawer = false
 			return
 		}
-		if app.win.IsFullScreen() {
+		if full {
 			app.win.SetFullScreen(false)
 			return
 		}
 		app.CloseWatch()
-	})
-	// Back (a mouse's side button, a two-finger swipe on macOS) goes back
-	// as the back button does, closing the episode drawer on top first.
-	// Unlike Escape it leaves full screen alone: it leaves the page.
-	c.OnShortcut(0, ui.KeyBack, func() {
-		if w.Drawer {
-			w.Drawer = false
-			return
-		}
-		app.CloseWatch()
-	})
+	}
+	c.OnShortcut(0, ui.KeyEscape, back)
+	c.OnShortcut(0, ui.KeyBack, back)
 
 	if news := w.News(); news != "" && news != uiOf(w).told {
 		uiOf(w).told = news
