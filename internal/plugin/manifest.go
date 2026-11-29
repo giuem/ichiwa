@@ -33,13 +33,9 @@ type Manifest struct {
 	Homepage      string `json:"homepage,omitempty"`
 	// Network is permissions.network: hosts, AnyHost, {setting:<key>}.
 	Network []string `json:"-"`
-	// RequestHeaders are the rules of requestHeaders, or the one
-	// images.headers stands for.
+	// RequestHeaders are the rules of requestHeaders.
 	RequestHeaders []HeaderRule `json:"-"`
 	Settings       []Setting    `json:"-"`
-	// Capabilities are those the legacy capabilities field declares:
-	// each must be exported. A plugin has those it exports (§5).
-	Capabilities []source.Capability `json:"capabilities,omitempty"`
 }
 
 // Hosts returns the names and wildcards of the network the plugin may
@@ -107,7 +103,8 @@ var (
 )
 
 // knownCapabilities are the optional capabilities this host knows, with
-// the functions each needs (§5). Others are ignored.
+// the functions each needs (§5): a plugin has those whose functions it
+// exports.
 var knownCapabilities = map[source.Capability][]string{
 	source.CapSearch:        {"search"},
 	source.CapSearchSuggest: {"suggest"},
@@ -141,16 +138,14 @@ func capabilitiesOf(exports []string) []source.Capability {
 // Limits of plugin.json (§4): what the app and the index show stays
 // small, and an index of many plugins stays under MaxIndexBytes.
 const (
-	maxName         = 32
-	maxDescription  = 200
-	maxLicense      = 64
-	maxHomepage     = 200
-	maxVersion      = 64
-	maxPath         = 256
-	maxHosts        = 64
-	maxCapabilities = 32
-	maxCapability   = 64
-	maxHeaderValue  = 512
+	maxName        = 32
+	maxDescription = 200
+	maxLicense     = 64
+	maxHomepage    = 200
+	maxVersion     = 64
+	maxPath        = 256
+	maxHosts       = 64
+	maxHeaderValue = 512
 )
 
 // windowsReserved are names Windows keeps for devices: a folder of the
@@ -184,10 +179,8 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 		License        any             `json:"license"`
 		Homepage       any             `json:"homepage"`
 		Permissions    json.RawMessage `json:"permissions"`
-		Images         json.RawMessage `json:"images"`
 		RequestHeaders json.RawMessage `json:"requestHeaders"`
 		Settings       json.RawMessage `json:"settings"`
-		Capabilities   json.RawMessage `json:"capabilities"`
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -285,8 +278,8 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	if err := checkPath(m.Main); err != nil {
 		return nil, fmt.Errorf("main：%w", err)
 	}
-	if !strings.HasSuffix(m.Main, ".js") && !strings.HasSuffix(m.Main, ".mjs") {
-		return nil, fmt.Errorf("main %q 必须是 .js 文件", m.Main)
+	if !IsCode(m.Main) || strings.HasSuffix(m.Main, ".d.ts") {
+		return nil, fmt.Errorf("main %q 必须是 .js 或 .ts 文件", m.Main)
 	}
 	if m.Icon, err = str("icon", raw.Icon, false); err != nil {
 		return nil, err
@@ -311,23 +304,10 @@ func ParseManifest(data []byte, appVersion string) (*Manifest, error) {
 	if m.Network, err = parseNetwork(raw.Permissions, m.Settings); err != nil {
 		return nil, err
 	}
-	// requestHeaders replaces images.headers, which goes unread beside
-	// it (§4).
 	if len(raw.RequestHeaders) > 0 && string(bytes.TrimSpace(raw.RequestHeaders)) != "null" {
 		if m.RequestHeaders, err = parseRequestHeaders(raw.RequestHeaders, m.Network, m.Settings); err != nil {
 			return nil, err
 		}
-	} else {
-		legacy, err := legacyImageRule(raw.Images, m.Network)
-		if err != nil {
-			return nil, err
-		}
-		if legacy != nil {
-			m.RequestHeaders = []HeaderRule{*legacy}
-		}
-	}
-	if m.Capabilities, err = parseCapabilities(raw.Capabilities); err != nil {
-		return nil, err
 	}
 	return m, nil
 }
@@ -376,46 +356,6 @@ func parseNetwork(raw json.RawMessage, settings []Setting) ([]string, error) {
 		return nil, errors.New("permissions.network 写了 * 就不能再写别的")
 	}
 	return out, nil
-}
-
-func parseCapabilities(raw json.RawMessage) ([]source.Capability, error) {
-	var list []any
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, nil
-	}
-	if len(list) > maxCapabilities {
-		return nil, fmt.Errorf("capabilities 最多 %d 项", maxCapabilities)
-	}
-	var out []source.Capability
-	seen := map[source.Capability]bool{}
-	for _, v := range list {
-		s, ok := v.(string)
-		if !ok || len(s) > maxCapability {
-			continue
-		}
-		c := source.Capability(strings.TrimSpace(s))
-		if _, known := knownCapabilities[c]; !known || seen[c] {
-			continue
-		}
-		seen[c] = true
-		out = append(out, c)
-	}
-	return out, nil
-}
-
-// Functions returns the exports the plugin must have: the four every
-// plugin has and those of each capability the legacy capabilities field
-// declares.
-func (m *Manifest) Functions() []string {
-	out := append([]string(nil), requiredFunctions...)
-	for _, c := range m.Capabilities {
-		for _, fn := range knownCapabilities[c] {
-			if !slices.Contains(out, fn) {
-				out = append(out, fn)
-			}
-		}
-	}
-	return out
 }
 
 // compareAppVersions compares YYYY.MDD.N versions segment by segment.

@@ -62,9 +62,10 @@ func (b *budget) Err() error {
 }
 
 // compile compiles the entry module of pkg and the modules it imports,
-// links them, and checks the exports the manifest needs (§5), without
+// links them, and checks the functions every plugin exports (§5), without
 // running any of it. Imports must be relative ("./" or "../") and stay
-// inside the package.
+// inside the package. A .ts or .mts module is TypeScript, its types
+// erased as it compiles (§4); the others are JavaScript.
 func compile(pkg *Package) (*moejs.Module, error) {
 	compiling.Lock()
 	defer compiling.Unlock()
@@ -80,7 +81,7 @@ func compile(pkg *Package) (*moejs.Module, error) {
 		if !ok {
 			return nil, fmt.Errorf("找不到模块 %s", name)
 		}
-		m, err := moejs.CompileWith(name, string(src), moejs.CompileOptions{Context: ctx})
+		m, err := moejs.CompileWith(name, string(src), moejs.CompileOptions{Context: ctx, TypeScript: IsTypeScript(name)})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -99,14 +100,14 @@ func compile(pkg *Package) (*moejs.Module, error) {
 		if err != nil {
 			return nil, err
 		}
-		return load(name)
+		return load(tsFile(pkg.Files, ref.Name(), name))
 	})
 	if err != nil {
 		return nil, err
 	}
 	exports := linked.Exports()
 	var missing []string
-	for _, fn := range pkg.Manifest.Functions() {
+	for _, fn := range requiredFunctions {
 		if !slices.Contains(exports, fn) {
 			missing = append(missing, fn)
 		}
@@ -115,6 +116,44 @@ func compile(pkg *Package) (*moejs.Module, error) {
 		return nil, fmt.Errorf("没有导出 %s", strings.Join(missing, "、"))
 	}
 	return linked, nil
+}
+
+// IsTypeScript reports whether the module name is TypeScript: a .ts or
+// .mts file.
+func IsTypeScript(name string) bool {
+	return strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".mts")
+}
+
+// IsCode reports whether the file name is a module of a plugin's code:
+// JavaScript (.js, .mjs) or TypeScript (.ts, .mts).
+func IsCode(name string) bool {
+	return strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") || IsTypeScript(name)
+}
+
+// tsFile is the file a TypeScript module from imports as name, as tsc
+// finds it: name itself when the package has it, else name with its
+// ".js" as ".ts" (import "./util.js" of util.ts), else name with ".ts"
+// or ".js" added (import "./util"). A JavaScript module imports name
+// only.
+func tsFile(files map[string][]byte, from, name string) string {
+	if _, ok := files[name]; ok || !IsTypeScript(from) {
+		return name
+	}
+	var try []string
+	switch {
+	case strings.HasSuffix(name, ".js"):
+		try = []string{strings.TrimSuffix(name, ".js") + ".ts"}
+	case strings.HasSuffix(name, ".mjs"):
+		try = []string{strings.TrimSuffix(name, ".mjs") + ".mts"}
+	case path.Ext(name) == "":
+		try = []string{name + ".ts", name + ".js"}
+	}
+	for _, t := range try {
+		if _, ok := files[t]; ok {
+			return t
+		}
+	}
+	return name
 }
 
 // resolveImport resolves spec imported from the module named from.

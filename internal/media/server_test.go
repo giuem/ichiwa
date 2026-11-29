@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -128,5 +129,30 @@ func TestUserServerMedia(t *testing.T) {
 		if got := seen[p]; got != "auth=Bearer t0k key=plugin stream=own" {
 			t.Errorf("%s headers: %s", p, got)
 		}
+	}
+	mu.Unlock()
+	defer mu.Lock()
+
+	// A change of the source's settings forgets its episodes and stops
+	// its streams; another source keeps its own.
+	path, _ := mgr.Episode(context.Background(), "p", "m", "mp4", play("/v.mp4", source.ContainerMP4))
+	other, err := mgr.Episode(context.Background(), "q", "m", "mp4", play("/v.mp4", source.ContainerMP4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.ForgetSource("p")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the episode stayed: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another source's episode went: %v", err)
+	}
+	resp, err = http.Get(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		t.Error("the stream plays on after its source's settings changed")
 	}
 }

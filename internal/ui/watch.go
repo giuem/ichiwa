@@ -326,7 +326,7 @@ func (app *App) stage(c *ui.Context, w *Watching, playing, full bool) {
 			}
 			app.danmakuLayer(c, w)
 			if w.Player == nil || !w.Player.Ready() {
-				if bmp := app.posters.Get(w.Show.Image); bmp != nil {
+				if bmp := app.posters.Get(w.SourceID, w.Show.Image); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(0.3).Blur(40)
 				}
 			}
@@ -749,7 +749,7 @@ func (app *App) about(c *ui.Context, w *Watching) {
 	p := app.pal
 	ref := w.Ref()
 	ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
-		app.poster(c, w.Show.Image, w.Show.Title, 10).Width(96).Shrink(0)
+		app.poster(c, w.SourceID, w.Show.Image, w.Show.Title, 10).Width(96).Shrink(0)
 		ui.Column(c).Grow(1).Gap(7).Children(func() {
 			ui.Text(c, w.Show.Title).FontSize(17).Bold().MaxLines(3).TextColor(p.text).Role(ui.RoleHeading).Level(2)
 			var meta []string
@@ -912,7 +912,7 @@ func (app *App) related(c *ui.Context, w *Watching) {
 						// A button lays its children in a row: the
 						// avatar goes over its name and role.
 						ui.Column(c).Width(64).Gap(6).AlignItems(ui.Center).Children(func() {
-							app.avatar(c, a.Image, a.Title, 52)
+							app.avatar(c, w.SourceID, a.Image, a.Title, 52)
 							ui.Text(c, a.Title).FontSize(11.5).TextColor(ternary(b.Hovered(), p.accent, p.text)).SingleLine()
 							if a.Subtitle != "" {
 								ui.Text(c, a.Subtitle).FontSize(10.5).TextColor(p.muted).SingleLine()
@@ -943,9 +943,9 @@ func (app *App) related(c *ui.Context, w *Watching) {
 				pressable(row, ui.Transparent, p.hover, 0.98)
 				row.Children(func() {
 					if s.Shape == source.ShapeCircle {
-						app.avatar(c, s.Image, s.Title, 56)
+						app.avatar(c, w.SourceID, s.Image, s.Title, 56)
 					} else {
-						app.poster(c, s.Image, s.Title, 7).Width(56).Shrink(0)
+						app.poster(c, w.SourceID, s.Image, s.Title, 7).Width(56).Shrink(0)
 					}
 					ui.Column(c).Grow(1).Gap(4).Padding(2, 0).Children(func() {
 						ui.Text(c, s.Title).FontSize(13).FontWeight(600).MaxLines(2).TextColor(p.text)

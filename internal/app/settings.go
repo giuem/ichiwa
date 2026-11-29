@@ -72,34 +72,21 @@ func (app *App) SetSetting(id, key, value string) (string, error) {
 var errNoSource = errors.New("没有这个片源")
 
 // forgetPages drops what the app showed of the source id and kept of it
-// for the next launch; the source shown loads again from its first page.
+// for the next launch, its lists and episodes; the HLS streams it plays
+// stop. The source shown loads again from its first page.
 func (app *App) forgetPages(id string) {
-	cols := map[string]bool{}
-	if b := app.kept[id]; b != nil {
-		for c := range b.cols {
-			cols[c] = true
-		}
-		for _, it := range b.nav {
-			cols[it.ID] = true
-		}
-	}
 	delete(app.kept, id)
+	if app.Media != nil {
+		app.Media.ForgetSource(id)
+	}
+	if app.CacheDir != "" {
+		_ = os.RemoveAll(feedSourceDir(app.CacheDir, id))
+	}
 	if app.Src != nil && app.Src.Info().ID == id {
-		for c := range app.cols {
-			cols[c] = true
-		}
-		for _, it := range app.Nav {
-			cols[it.ID] = true
-		}
 		for len(app.Stack) > 0 {
 			app.CloseCollection()
 		}
 		app.reloadSource(true)
-	}
-	if app.CacheDir != "" {
-		for c := range cols {
-			_ = os.Remove(feedCachePath(app.CacheDir, id, c))
-		}
 	}
 }
 

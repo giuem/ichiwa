@@ -26,8 +26,8 @@ import (
 const (
 	MaxZipBytes      = 8 << 20
 	MaxUnpackedBytes = 32 << 20
-	// MaxCodeBytes bounds the JavaScript of a package, all its .js and
-	// .mjs files: Hongguo has 250 KiB.
+	// MaxCodeBytes bounds the code of a package, all its .js, .mjs, .ts
+	// and .mts files: Hongguo has 250 KiB.
 	MaxCodeBytes = 4 << 20
 	maxFiles     = 2000
 	minIconSize  = 128
@@ -263,12 +263,12 @@ func finish(m map[string][]byte, digest [sha256.Size]byte, appVersion string) (*
 	}
 	code := 0
 	for name, data := range m {
-		if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") {
+		if IsCode(name) {
 			code += len(data)
 		}
 	}
 	if code > MaxCodeBytes {
-		return nil, fmt.Errorf("JavaScript 代码超过 %d MiB", MaxCodeBytes>>20)
+		return nil, fmt.Errorf("代码（.js、.ts 文件）超过 %d MiB", MaxCodeBytes>>20)
 	}
 	pkg := &Package{Manifest: man, Files: m, Digest: digest}
 	if man.Icon != "" {

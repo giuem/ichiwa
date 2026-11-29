@@ -2,10 +2,14 @@
 // 规范见 https://github.com/giuem/ichiwa/blob/main/docs/plugin-design.md ，
 // 上手指南见 docs/plugin-development.md。
 //
-// 用法：把这个文件放进插件目录，在 index.js 顶部写
+// 用法：把这个文件放进插件目录，在 index.js 或 index.ts 顶部写
 //   /// <reference path="./index.d.ts" />
 // 或者在 jsconfig.json / tsconfig.json 里引用它，编辑器就能补全和检查。
-// 插件导出的函数用 JSDoc 标注类型，例如：
+// 用 TypeScript 写时把它存成 ichiwa.d.ts（入口叫 index.ts 时，"./index" 指的是入口自己），
+// 直接导入类型（一集编译时擦掉类型，不用构建）：
+//   import type { CollectionRequest, CollectionPage } from "./ichiwa";
+//   export async function collection(req: CollectionRequest): Promise<CollectionPage> { ... }
+// 用 JavaScript 写时用 JSDoc 标注类型，例如：
 //   /** @param {import("./index").CollectionRequest} req @returns {Promise<import("./index").CollectionPage>} */
 //   export async function collection(req) { ... }
 
@@ -22,9 +26,9 @@ export interface Manifest {
   /** 语义化版本，和 Release 标签 v<version> 一致 */
   version: string;
   apiVersion: 1;
-  /** 用到新加的宿主 API 时填，格式 YYYY.MDD.N */
+  /** 插件需要的最低一集版本，格式 YYYY.MDD.N；更旧的一集拒绝安装 */
   minAppVersion?: string;
-  /** 入口 ES module，如 "index.js" */
+  /** 入口 ES module：JavaScript（.js、.mjs）或 TypeScript（.ts、.mts，不能是 .d.ts），如 "index.js"、"index.ts" */
   main: string;
   /** 正方形 PNG/JPEG/WebP，至少 128×128 */
   icon?: string;
@@ -37,21 +41,14 @@ export interface Manifest {
      * - "*"：任何公网主机，只能单独写；
      * - "{setting:<key>}"：用户在设置项 <key>（type 必须是 url）里填的那台服务器，
      *   只放行它的协议、主机和端口，可以在局域网里。
-     * 用到 "*" 或 "{setting:…}" 的插件要写 minAppVersion。
      */
     network?: string[];
   };
   /** 宿主请求图片和媒体时附带的请求头，最多 16 项；同一个主机符合几项时按顺序合并，后面的为准 */
   requestHeaders?: RequestHeaderRule[];
-  /** 旧写法，等于一项 { hosts: network 里的全部域名, kinds: ["image"], headers }；和 requestHeaders 同时写时忽略 */
-  images?: {
-    /** 只允许 Referer、User-Agent、Origin */
-    headers?: { Referer?: string; "User-Agent"?: string; Origin?: string };
-  };
   /** 用户在片源管理里填的设置，最多 16 项；插件用 host.setting(key) 读 */
   settings?: Setting[];
-  /** 旧写法：宿主按导出的函数判断能力。写了的能力必须导出对应的函数 */
-  capabilities?: Capability[];
+  // 能力不在清单里声明：宿主按导出的函数判断（见 Plugin）。
 }
 
 export interface RequestHeaderRule {
@@ -70,7 +67,7 @@ export interface RequestHeaderRule {
 export interface Setting {
   /** ^[a-zA-Z][a-zA-Z0-9_]{0,31}$，不能重复 */
   key: string;
-  /** ≤ 16 字 */
+  /** 必需，≤ 16 字 */
   label: string;
   /** 控件下面的一句说明，≤ 80 字 */
   help?: string;
@@ -80,19 +77,23 @@ export interface Setting {
   type?: "text" | "password" | "boolean" | "select" | "url";
   /** ≤ 40 字 */
   placeholder?: string;
-  /** select 必需：1 到 32 项，value 和 label 都不能重复 */
+  /**
+   * select 必需：1 到 32 项，value 和 label 都不能重复。value 可以是空串（选它等于没填），
+   * 不能有首尾空白；label ≤ 64 字
+   */
   options?: { value: string; label: string }[];
   /** 必填项没填时，片源不能浏览，宿主也不调用插件 */
   required?: boolean;
 }
 
-export type Capability = "search" | "search.suggest" | "search.home" | "danmaku" | "refresh";
+/** 插件导出了对应的函数就有这个能力；account 要 account、signIn、signOut 三个都导出 */
+export type Capability = "search" | "search.suggest" | "search.home" | "danmaku" | "refresh" | "account";
 
 // ---------- 数据模型（第 6 节） ----------
 // 可选字段省略或给 null 都行；字符串首尾空白会被去掉；URL 必须是 http/https，
 // 主机在 permissions.network 内，否则这个字段被丢掉。
 // 图片地址里可以写 {size}（如 "https://img.example.com/c.jpg?w={size}"），宿主换成图片显示宽度的
-// 像素数（乘屏幕倍数，向上取到 80 的倍数，最大 1600）；用它的插件要写 minAppVersion。
+// 像素数（乘屏幕倍数，向上取到 80 的倍数，最大 1600）。
 
 export type Shape = "portrait" | "landscape" | "square" | "circle";
 
@@ -309,15 +310,15 @@ export interface Plugin {
   collection(req: CollectionRequest): Result<CollectionPage>;
   media(req: { id: string }): Result<Media>;
   play(req: PlayRequest): Result<Playback>;
-  /** capabilities 含 search */
+  /** 导出了就有 search 能力 */
   search?(req: SearchRequest): Result<CollectionPage>;
-  /** capabilities 含 search.home */
+  /** 导出了就有 search.home 能力，需要 search */
   searchHome?(): Result<CollectionPage>;
-  /** capabilities 含 search.suggest；最多 10 个 */
+  /** 导出了就有 search.suggest 能力，需要 search；最多 10 个 */
   suggest?(req: { query: string }): Result<{ items: string[] }>;
-  /** capabilities 含 danmaku */
+  /** 导出了就有 danmaku 能力 */
   danmaku?(req: DanmakuRequest): Result<DanmakuPage>;
-  /** capabilities 含 refresh；最多 50 个 ID，只返回查到的 */
+  /** 导出了就有 refresh 能力；最多 50 个 ID，只返回查到的 */
   refresh?(req: { ids: string[] }): Result<{ items: Card[] }>;
 }
 

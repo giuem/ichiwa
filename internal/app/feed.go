@@ -415,10 +415,19 @@ type feedCache struct {
 }
 
 // feedCachePath is the file that keeps the first items of a collection of
-// a source, named by neither ID as given (protocol §3).
+// a source, named by neither ID as given (protocol §3), in the folder of
+// the source (feedSourceDir).
 func feedCachePath(cacheDir, sourceID, colID string) string {
 	sum := sha256.Sum256([]byte(sourceID + "\x00" + colID))
-	return filepath.Join(cacheDir, "feeds", hex.EncodeToString(sum[:16])+".json")
+	return filepath.Join(feedSourceDir(cacheDir, sourceID), hex.EncodeToString(sum[:16])+".json")
+}
+
+// feedSourceDir is the folder of what is kept of the collections of a
+// source: a change of its settings removes it whole, the collections the
+// app did not open since it launched included.
+func feedSourceDir(cacheDir, sourceID string) string {
+	sum := sha256.Sum256([]byte(sourceID))
+	return filepath.Join(cacheDir, "feeds", hex.EncodeToString(sum[:8]))
 }
 
 // feedCacheSize is how many items of a collection are kept: a few screens.

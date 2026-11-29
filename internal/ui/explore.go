@@ -6,12 +6,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// avatar draws a round portrait, fading it in over the first letter of
+// avatar draws a round portrait of the source sourceID, fading it in over the first letter of
 // the name as it loads.
-func (app *App) avatar(c *ui.Context, url, name string, size float32) ui.Element {
+func (app *App) avatar(c *ui.Context, sourceID, url, name string, size float32) ui.Element {
 	p := app.pal
 	box := ui.Box(c).Size(size, size).Shrink(0).Radius(999).Clip()
-	bmp := app.posters.GetSized(url, float64(size))
+	bmp := app.posters.GetSized(sourceID, url, float64(size))
 	in := artIn(box, bmp)
 	if in < 1 {
 		box.Background(p.surface.Mix(p.text, 0.06))
@@ -81,7 +81,7 @@ func (app *App) actorCard(c *ui.Context, i int, a Card, width float32, ranked bo
 		if ranked {
 			ui.Text(c, itoa(i+1)).FontSize(15).Bold().Width(22).TextAlign(ui.Center).TextColor(ternary(i < 3, p.accent, p.faint))
 		}
-		app.avatar(c, a.Image, a.Title, 56)
+		app.avatar(c, app.SourceID(), a.Image, a.Title, 56)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
 			ui.Text(c, a.Title).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
 			if a.Note != "" {

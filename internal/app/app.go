@@ -66,6 +66,7 @@ type Player interface {
 type NowPlaying struct {
 	Title, Artist string
 	Image         string // the URL of the cover
+	SourceID      string // the source of the cover
 	Duration      time.Duration
 	Position      time.Duration
 	Rate          float64

@@ -62,7 +62,7 @@ func TestFeedCache(t *testing.T) {
 	if f.stale || len(f.Items) != 0 {
 		t.Fatalf("a first launch has nothing kept: %+v", f)
 	}
-	if want := feedCachePath(cacheDir, "hongguo", "channel:推荐"); f.cache != want || filepath.Dir(want) != filepath.Join(cacheDir, "feeds") {
+	if want := feedCachePath(cacheDir, "hongguo", "channel:推荐"); f.cache != want || filepath.Dir(filepath.Dir(want)) != filepath.Join(cacheDir, "feeds") {
 		t.Fatalf("cache path = %q, want %q", f.cache, want)
 	}
 	cs.applyPage(feedPage{Page: &source.CollectionPage{Header: &source.Header{Title: "推荐", Description: "精选"}}})

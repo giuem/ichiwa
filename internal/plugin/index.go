@@ -129,7 +129,7 @@ func ParseIndex(data []byte) (*Index, error) {
 		e.Name = CleanText(e.Name, maxName)
 		e.Description = CleanText(e.Description, maxDescription)
 		e.License = CleanText(e.License, maxLicense)
-		if len(e.Capabilities) > maxCapabilities {
+		if len(e.Capabilities) > len(capabilityOrder) {
 			e.Capabilities = nil
 		}
 		idx.Plugins = append(idx.Plugins, e)

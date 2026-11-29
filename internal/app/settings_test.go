@@ -67,8 +67,18 @@ func TestSourceSettings(t *testing.T) {
 	cache := feedCachePath(app.CacheDir, "s", app.Page)
 	os.MkdirAll(filepath.Dir(cache), 0o755)
 	os.WriteFile(cache, []byte(`{"items":[]}`), 0o644)
+	// What a collection the app did not open since it launched kept goes
+	// too.
+	unopened := feedCachePath(app.CacheDir, "s", "never-opened")
+	os.WriteFile(unopened, []byte(`{"items":[]}`), 0o644)
 	if _, err := app.SetSetting("s", "server", "http://192.168.1.11:8096"); err != nil {
 		t.Fatal(err)
+	}
+	if app.Nav != nil || app.Page != "" {
+		t.Errorf("while it loads again: nav %v, page %q", app.Nav, app.Page)
+	}
+	if _, err := os.Stat(unopened); !os.IsNotExist(err) {
+		t.Error("the list of a collection not opened stayed")
 	}
 	until(func() bool { return !app.NavBusy })
 	if app.Page != "home" || app.Nav[1].ID != "new:http://192.168.1.11:8096" {
@@ -97,4 +107,7 @@ func TestSourceSettings(t *testing.T) {
 	if app.Page != PageSources || app.Plugins.SettingsOf != "s" {
 		t.Errorf("OpenSettings: page %q, of %q", app.Page, app.Plugins.SettingsOf)
 	}
+	// The sources page reads the index, which it saves: before the
+	// folders go.
+	until(func() bool { return !app.Plugins.IndexBusy })
 }

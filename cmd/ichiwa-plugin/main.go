@@ -205,11 +205,17 @@ func call(args []string, out, logOut io.Writer) (callErr error) {
 
 	var result any
 	if *raw {
+		// Raw, the call is not checked, but not made either while a
+		// required setting is missing, as in the app (§14).
 		var a any
 		if arg != nil {
 			a = arg
 		}
-		result, err = p.Call(ctx, fn, a)
+		if p.NeedsSetup() {
+			err = source.NewError(source.ErrSetup, plugin.SetupMessage, nil)
+		} else {
+			result, err = p.Call(ctx, fn, a)
+		}
 	} else {
 		result, err = callSource(ctx, p, fn, arg)
 	}

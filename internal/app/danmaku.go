@@ -98,6 +98,7 @@ func (w *Watching) nowPlaying() {
 		Title:    w.Show.Title,
 		Artist:   fmt.Sprintf("第%d集", w.Index+1),
 		Image:    w.Show.Image,
+		SourceID: w.SourceID,
 		Duration: w.Player.Duration(),
 		Position: w.Player.Position(),
 		Rate:     w.App.Lib.Speed,

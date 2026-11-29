@@ -148,6 +148,9 @@ func TestCallSettings(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "setup") {
 		t.Fatalf("without the server: %v", err)
 	}
+	if err := call([]string{"-raw", userserver, "collection", `{"id":"settings"}`}, &out, &logs); err == nil || !strings.Contains(err.Error(), "setup") {
+		t.Fatalf("-raw without the server: %v", err)
+	}
 	out.Reset()
 	err = call([]string{"-setting", "server=http://192.168.1.10:8096/", "-setting", "hd=true", userserver, "collection", `{"id":"settings"}`}, &out, &logs)
 	if err != nil {
@@ -160,5 +163,25 @@ func TestCallSettings(t *testing.T) {
 		if err := call([]string{"-setting", bad, userserver, "navigation"}, &out, &logs); err == nil {
 			t.Errorf("-setting %s accepted", bad)
 		}
+	}
+}
+
+// A plugin written in TypeScript checks, runs and packs as it is.
+func TestTypeScript(t *testing.T) {
+	const ts = "../../internal/plugin/testdata/typescript"
+	var out, logs bytes.Buffer
+	if err := check([]string{ts}, &out); err != nil || !strings.Contains(out.String(), "能力：search") {
+		t.Fatalf("check: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := call([]string{ts, "search", `{"query":"甲"}`}, &out, &logs); err != nil || !strings.Contains(out.String(), `"甲"`) {
+		t.Fatalf("call: %v %s\n%s", err, out.String(), logs.String())
+	}
+	zip := filepath.Join(t.TempDir(), "plugin.zip")
+	if err := pack([]string{"-o", zip, ts}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := check([]string{zip}, &out); err != nil {
+		t.Fatalf("the packed zip: %v", err)
 	}
 }

@@ -174,7 +174,7 @@ func parseSetting(item json.RawMessage) (Setting, error) {
 
 // parseOptions reads the options of a select, nil when they are not fit:
 // 1 to 32 items, values and labels strings, neither repeated, labels not
-// empty.
+// empty, values without spaces around.
 func parseOptions(raw json.RawMessage) []SettingOption {
 	var items []struct {
 		Value any `json:"value"`
@@ -192,7 +192,10 @@ func parseOptions(raw json.RawMessage) []SettingOption {
 			return nil
 		}
 		l = CleanText(l, 0)
+		// A value is kept as given; what the user picks is trimmed
+		// (CheckValue), so a value with spaces around could never be.
 		if l == "" || utf8.RuneCountInString(l) > maxSettingOptionLen || len(v) > MaxSettingValue || !singleLine(v) ||
+			v != strings.TrimSpace(v) ||
 			values[v] || labels[l] {
 			return nil
 		}
@@ -281,27 +284,33 @@ type Settings struct {
 // OpenSettings loads the settings saved at path, or none; "" keeps them
 // in memory only.
 func OpenSettings(path string) *Settings {
-	s := &Settings{path: path, values: map[string]string{}}
+	return &Settings{path: path, values: readSettings(path)}
+}
+
+// readSettings reads the values saved at path, none when there are none
+// or they do not read.
+func readSettings(path string) map[string]string {
+	values := map[string]string{}
 	if path == "" {
-		return s
+		return values
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return s
+		return values
 	}
 	var m map[string]string
 	if json.Unmarshal(data, &m) != nil {
-		return s
+		return values
 	}
 	size := 0
 	for k, v := range m {
 		if !settingKeyPattern.MatchString(k) || len(v) > MaxSettingValue || size+len(k)+len(v) > MaxSettingsBytes {
 			continue
 		}
-		s.values[k] = v
+		values[k] = v
 		size += len(k) + len(v)
 	}
-	return s
+	return values
 }
 
 // Get is the value kept for key, "" for none.
@@ -322,10 +331,17 @@ func (s *Settings) Values() map[string]string {
 	return out
 }
 
-// Set keeps value for key, "" taking it away, and saves.
+// Set keeps value for key, "" taking it away, and saves. What is saved
+// is read again first: the developer mode's plugin and the installed one
+// of its id share the file, and neither loses what the other kept.
 func (s *Settings) Set(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.path != "" {
+		if _, err := os.Stat(s.path); err == nil {
+			s.values = readSettings(s.path)
+		}
+	}
 	old, had := s.values[key]
 	if value == "" {
 		delete(s.values, key)

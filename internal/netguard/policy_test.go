@@ -92,7 +92,9 @@ func TestPolicyAllowsURL(t *testing.T) {
 
 func TestServerBlocked(t *testing.T) {
 	for _, s := range []string{"169.254.169.254", "169.254.1.1", "100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fe80::1",
-		"::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::a9fe:a9fe", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "255.255.255.255"} {
+		"::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::a9fe:a9fe", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "255.255.255.255",
+		"192.0.0.192", "fd20:ce::254", "fd00:ec2::23", "fd00:42::42", "64:ff9b:1::a9fe:a9fe", "64:ff9b:1::c0a8:10a",
+		"64:ff9b::c000:c0", "::ffff:192.0.0.192"} {
 		if !serverBlocked(netip.MustParseAddr(s)) {
 			t.Errorf("%s is not blocked for a server", s)
 		}
@@ -214,6 +216,56 @@ func TestServerTransportRefusesMetadata(t *testing.T) {
 	}
 }
 
+// A name that resolves to a private address and a link-local one, as a
+// .local name does, is dialed at the private one only; one with a
+// metadata address among them is refused whole.
+func TestServerDialSkipsBlocked(t *testing.T) {
+	s, _ := ParseServer("http://nas.local:8096")
+	for _, c := range []struct {
+		addrs []string
+		want  string // the address dialed, "" for refused
+	}{
+		{[]string{"fe80::1c2:3ff:fe04:506", "192.168.1.10"}, "192.168.1.10:8096"},
+		{[]string{"192.168.1.10", "fe80::1"}, "192.168.1.10:8096"},
+		{[]string{"fe80::1", "fd12::5"}, "[fd12::5]:8096"},
+		{[]string{"fe80::1", "169.254.3.4"}, ""},
+		{[]string{"192.168.1.10", "169.254.169.254"}, ""},
+		{[]string{"fd12::5", "fd00:ec2::254"}, ""},
+	} {
+		var dialed []string
+		g := &Guard{
+			Lookup: func(context.Context, string) ([]netip.Addr, error) {
+				var out []netip.Addr
+				for _, a := range c.addrs {
+					out = append(out, netip.MustParseAddr(a))
+				}
+				return out, nil
+			},
+			Dial: func(_ context.Context, _, addr string) (net.Conn, error) {
+				dialed = append(dialed, addr)
+				a, b := net.Pipe()
+				b.Close()
+				return a, nil
+			},
+		}
+		conn, err := g.serverDial(s)(context.Background(), "tcp", "nas.local:8096")
+		if c.want == "" {
+			if !errors.Is(err, ErrDenied) || len(dialed) != 0 {
+				t.Errorf("%v: dialed %v, err %v", c.addrs, dialed, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", c.addrs, err)
+			continue
+		}
+		conn.Close()
+		if len(dialed) != 1 || dialed[0] != c.want {
+			t.Errorf("%v: dialed %v, want %s", c.addrs, dialed, c.want)
+		}
+	}
+}
+
 // Request headers go on the first request's host only.
 func TestPolicyTransportHeadersStayOnHost(t *testing.T) {
 	var got []string
@@ -250,5 +302,54 @@ func TestPolicyTransportHeadersStayOnHost(t *testing.T) {
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// On a redirect on the first host, the headers' Referer goes in place of
+// the one http.Client sets; on another host, that one goes away. A
+// Referer the caller set stays.
+func TestPolicyTransportRedirectReferer(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+" "+r.Header.Get("Referer"))
+		if u := r.URL.Query().Get("u"); u != "" {
+			http.Redirect(w, r, u, http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	ap := netip.MustParseAddrPort(srv.Listener.Addr().String())
+	g := &Guard{
+		Lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		},
+		Exempt: func(a netip.AddrPort) bool { return a == ap },
+	}
+	p := Policy{Hosts: Hosts{"a.example", "b.example"}}
+	headers := func(u *url.URL) map[string]string { return map[string]string{"Referer": "https://site.example/"} }
+	c := &http.Client{Transport: p.Transport(g, g.Transport(), headers), CheckRedirect: CheckRedirect(p.AllowsURL)}
+	a := "http://a.example:" + port
+	b := "http://b.example:" + port
+	chain := a + "/1?token=s3cret&u=" + url.QueryEscape(a+"/2?u="+url.QueryEscape(b+"/3"))
+	for _, c2 := range []struct {
+		ref  string
+		want []string
+	}{
+		{"", []string{"/1 https://site.example/", "/2 https://site.example/", "/3 "}},
+		{"https://mine.example/", []string{"/1 https://mine.example/", "/2 https://mine.example/", "/3 https://mine.example/"}},
+	} {
+		got = nil
+		req, _ := http.NewRequest(http.MethodGet, chain, nil)
+		if c2.ref != "" {
+			req.Header.Set("Referer", c2.ref)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if strings.Join(got, "|") != strings.Join(c2.want, "|") {
+			t.Errorf("Referer %q: got %q\nwant %q", c2.ref, got, c2.want)
+		}
 	}
 }

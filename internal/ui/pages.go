@@ -98,12 +98,12 @@ func (app *App) contentWidth(c *ui.Context) float32 {
 	return w - sidebarWidth - 2*pagePad - 12 // and the scroll bar
 }
 
-// poster draws a cover, fading it in over a placeholder as it loads. It is
+// poster draws a cover of the source sourceID, fading it in over a placeholder as it loads. It is
 // always beside the title, so assistive technology skips it.
-func (app *App) poster(c *ui.Context, url, title string, radius float32) ui.Element {
+func (app *App) poster(c *ui.Context, sourceID, url, title string, radius float32) ui.Element {
 	p := app.pal
 	box := ui.Box(c).AspectRatio(3.0 / 4).Radius(radius).Clip()
-	bmp := app.posters.Get(url)
+	bmp := app.posters.Get(sourceID, url)
 	in := artIn(box, bmp)
 	if in < 1 {
 		box.Background(p.surface)
@@ -180,7 +180,7 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 		note := s.Note
 		b.Children(func() {
 			ui.Column(c).Width(width).Gap(9).Children(func() {
-				poster := app.poster(c, s.Image, s.Title, 10)
+				poster := app.poster(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 10)
 				poster.Shadow(0, 2+8*lift, 6+18*lift, 0, p.shade.Alpha(0.10+0.16*lift)).Translate(0, -3*lift)
 				poster.Children(func() {
 					if x.badge != "" {

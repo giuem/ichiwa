@@ -196,53 +196,6 @@ func settingIn(settings []Setting, key string) (Setting, bool) {
 	return Setting{}, false
 }
 
-// legacyImageRule is the rule images.headers stands for: its headers on
-// images from every domain of the network (§4). nil when there are none.
-func legacyImageRule(raw json.RawMessage, network []string) (*HeaderRule, error) {
-	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return nil, nil
-	}
-	var images struct {
-		Headers map[string]string `json:"headers"`
-	}
-	if err := json.Unmarshal(raw, &images); err != nil {
-		return nil, errors.New("images.headers 必须是字符串到字符串的对象")
-	}
-	r := &HeaderRule{Kinds: []string{KindImage}}
-	for _, h := range network {
-		if h != netguard.AnyHost {
-			if _, ok := netguard.SettingKey(h); !ok {
-				r.Hosts = append(r.Hosts, h)
-			}
-		}
-	}
-	names := make([]string, 0, len(images.Headers))
-	for k := range images.Headers {
-		names = append(names, k)
-	}
-	slices.Sort(names)
-	for _, k := range names {
-		v := images.Headers[k]
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "referer", "user-agent", "origin":
-		default:
-			return nil, fmt.Errorf("images.headers 不允许 %q，只能用 Referer、User-Agent、Origin", k)
-		}
-		if len(v) > maxHeaderValue {
-			return nil, fmt.Errorf("images.headers 的 %q 太长", k)
-		}
-		if strings.ContainsAny(k+v, "\r\n") {
-			return nil, fmt.Errorf("images.headers 的 %q 含有换行", k)
-		}
-		// Taken literally, as before placeholders were.
-		r.Headers = append(r.Headers, Header{Name: http.CanonicalHeaderKey(strings.TrimSpace(k)), Value: strings.TrimSpace(v)})
-	}
-	if len(r.Headers) == 0 || len(r.Hosts) == 0 {
-		return nil, nil
-	}
-	return r, nil
-}
-
 // covered reports whether the entry e of permissions.network, or of a
 // rule's hosts, is within list: in it, under one of its wildcards, or,
 // when anyCovers, any host for AnyHost. A {setting:<key>} entry is

@@ -25,6 +25,7 @@ export function collection() { return {}; }
 export function media() { return {}; }
 export function play() { return {}; }
 export function search() { return {}; }
+export function danmaku() { return {}; }
 `
 
 type fakeRepo struct {
@@ -110,7 +111,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func pluginZip(t *testing.T, id, version string, icon []byte) []byte {
 	t.Helper()
 	man := map[string]any{"id": id, "name": "插件 " + id, "kind": "source", "version": version, "apiVersion": 1, "main": "index.js",
-		"capabilities": []string{"search", "future"}}
+		"capabilities": []string{"future"}}
 	if icon != nil {
 		man["icon"] = "icon.png"
 	}
@@ -212,8 +213,10 @@ func TestIndex(t *testing.T) {
 	if hg.Icon != "plugin-icons/hongguo.png" || hg.URL != plugin.ReleaseURL("giuem/ichiwa-hongguo", "1.0.0") || hg.Size == 0 {
 		t.Errorf("hongguo = %+v", hg)
 	}
-	if strings.Join(hg.Capabilities, ",") != "search,future" || hg.Network == nil {
-		t.Errorf("copied from the manifest: %+v", hg)
+	// The capabilities are those of the exports; the manifest's field
+	// is not read.
+	if strings.Join(hg.Capabilities, ",") != "search,danmaku" || hg.Network == nil {
+		t.Errorf("hongguo = %+v", hg)
 	}
 	icon, err := os.ReadFile(filepath.Join(e.cfg.Website, "plugin-icons", "hongguo.png"))
 	if err != nil {
@@ -451,5 +454,32 @@ func TestIndexNewNetworkEntries(t *testing.T) {
 	}
 	if got := strings.Join(idx.Plugins[1].Network, ","); got != "api.example.com,{setting:server}" {
 		t.Errorf("nas: network = %s", got)
+	}
+}
+
+// A plugin written in TypeScript is listed, with the capabilities of its
+// exports.
+func TestIndexTypeScript(t *testing.T) {
+	e := newEnv(t)
+	man, _ := json.Marshal(map[string]any{"id": "ts", "name": "ts", "kind": "source", "version": "1.0.0", "apiVersion": 1, "main": "index.ts"})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"plugin.json": string(man),
+		"index.ts":    `import { stub } from "./lib/stub";` + "\nexport const navigation = stub, collection = stub, media = stub, play = stub;\nexport function suggest(q: string): string[] { return [q]; }\nexport function search(): { items: [] } { return { items: [] }; }\n",
+		"lib/stub.ts": "export function stub(): {} { return {}; }\n",
+	} {
+		w, _ := zw.Create(name)
+		w.Write([]byte(body))
+	}
+	zw.Close()
+	e.publish("a/ts", "ts", "1.0.0", 1, nil)
+	e.g.repos["a/ts"].zip = buf.Bytes()
+	idx := e.run()
+	if ids(idx) != "ts@a/ts@1.0.0" {
+		t.Fatalf("plugins = %s", ids(idx))
+	}
+	if got := strings.Join(idx.Plugins[0].Capabilities, ","); got != "search,search.suggest" {
+		t.Errorf("capabilities = %s", got)
 	}
 }

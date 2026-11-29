@@ -4,7 +4,7 @@
 
 ## 插件是什么
 
-插件是一个文件夹（发布时打成 zip），里面一个 `plugin.json` 和一个 JavaScript 入口。一集在沙箱里调用它导出的函数，函数从视频平台取数据，返回 JSON：导航、列表、详情、播放地址。界面由一集按固定模板画，插件只管数据。
+插件是一个文件夹（发布时打成 zip），里面一个 `plugin.json` 和一个 JavaScript 或 TypeScript 入口。一集在沙箱里调用它导出的函数，函数从视频平台取数据，返回 JSON：导航、列表、详情、播放地址。界面由一集按固定模板画，插件只管数据。
 
 插件运行在 [moejs](https://github.com/MoeForge/moejs) 里，不是 Node.js，也不是浏览器：
 
@@ -80,7 +80,7 @@ export async function play(req) {
 
 把 [sdk/index.d.ts](../sdk/index.d.ts) 复制到文件夹里，编辑器就能补全 `host` 和返回值的字段。
 
-检查，再调用试试：
+检查，再调用试试（TypeScript 写法见下一节）：
 
 ```sh
 ichiwa-plugin check ./hello
@@ -92,6 +92,56 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 
 `call` 在和一集相同的沙箱里运行：同样的网络白名单、内存和时间限制。它打印一集实际收到的结果（经过检查和清洗，不合格的项已经丢掉），插件的 `console.log` 和宿主的日志打印在标准错误上。加 `-raw` 看插件返回的原始 JSON。
 
+## 用 TypeScript 写
+
+`main` 可以直接是 `.ts` 文件，不用构建、不用 `tsc`：一集编译时擦掉类型（不做类型检查），`check`、`call`、`pack`、开发者模式和发布 workflow 都直接用源码。报错里的行号就是 `.ts` 文件里的行号。把上面的例子改成 TypeScript：
+
+`plugin.json` 里写 `"main": "index.ts"`，把 [sdk/index.d.ts](../sdk/index.d.ts) 复制成文件夹里的 `ichiwa.d.ts`（入口叫 `index.ts` 时，`./index` 指的是入口自己），`lib/api.ts`：
+
+```ts
+import type { Card } from "../ichiwa";
+
+export interface Video {
+  id: string;
+  name: string;
+  cover?: string;
+}
+
+export async function getJSON<T>(path: string): Promise<T> {
+  const res = await fetch(`https://api.example.com${path}`);
+  if (!res.ok) throw host.error("network", "加载失败");
+  return (await res.json()) as T;
+}
+
+export function card(v: Video): Card {
+  return { kind: "media", id: v.id, title: v.name, image: v.cover };
+}
+```
+
+`index.ts`：
+
+```ts
+import type { CollectionPage, CollectionRequest, NavItem } from "./ichiwa";
+import { getJSON, card, type Video } from "./lib/api"; // 也可以写 "./lib/api.js" 或 "./lib/api.ts"
+
+export function navigation(): { items: NavItem[] } {
+  return { items: [{ id: "home", title: "推荐", icon: "home" }] };
+}
+
+export async function collection(req: CollectionRequest): Promise<CollectionPage> {
+  const page = Number(req.cursor ?? 1);
+  const data = await getJSON<{ list: Video[]; hasMore: boolean }>(`/list?page=${page}`);
+  return { items: data.list.map(card), cursor: data.hasMore ? String(page + 1) : undefined };
+}
+
+// media、play 同上，加上类型即可。
+```
+
+- `.ts` 和 `.js` 可以混用。`.ts` 文件导入别的模块时，可以写 `./lib/api.ts`、`./lib/api.js`（找 `api.ts`，tsc 的写法）或不带扩展名的 `./lib/api`（依次找 `api.ts`、`api.js`）；`.js` 文件只按写的文件名找。
+- 只用类型的导入会被去掉，和 tsc 一样；`import type` 也行。
+- 有运行时语义的 TypeScript 写法不支持，`check` 会报出所在行：`enum`、`const enum`、含值的 `namespace`、构造函数的参数属性（`constructor(private x: T)`）、`import x = require()`、`export =`，以及装饰器、TSX。用对象常量和普通的类字段代替。
+- `.d.ts` 不能当 `main`。在编辑器里做类型检查时，`tsconfig.json` 用 `"module": "esnext"`、`"moduleResolution": "bundler"`、`"allowImportingTsExtensions": true`、`"noEmit": true`。
+
 ## plugin.json
 
 | 字段 | 说明 |
@@ -100,14 +150,12 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 | `name` | 不超过 32 字；`description` 不超过 200 字 |
 | `version` | 语义化版本，如 `1.2.0`，和 Release 标签 `v1.2.0` 一致 |
 | `apiVersion` | 写 `1` |
-| `minAppVersion` | 可选。用到某个版本才加入的宿主 API 时填，如 `2026.1201.1` |
-| `main` | 入口文件，`.js` |
+| `minAppVersion` | 可选。插件需要的最低一集版本，如 `2026.1201.1`；更旧的一集装不上，会提示更新 |
+| `main` | 入口文件，`.js` 或 `.ts` |
 | `icon` | 可选，正方形 PNG/JPEG/WebP，至少 128×128 |
 | `permissions.network` | 插件能访问的主机，见下面的“网络权限” |
 | `requestHeaders` | 可选。一集替插件请求图片和视频时带的请求头，见下面的“图片和视频的请求头” |
-| `images.headers` | 旧写法，等于一项只对图片、对 `permissions.network` 里全部域名生效的 `requestHeaders`，只能有 `Referer`、`User-Agent`、`Origin`。写了 `requestHeaders` 时忽略它 |
 | `settings` | 可选。用户在片源管理里填的设置，见下面的“设置” |
-| `capabilities` | 可选，旧写法。一集按导出的函数判断能力，不用再写；写了的能力必须导出对应的函数 |
 
 ### 网络权限
 
@@ -117,7 +165,7 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 - `"*"`：任何公网主机，只能单独写。给聚合类、要按用户输入的地址抓取的插件用；安装时用户会看到“可以访问任何网站”。
 - `"{setting:server}"`：用户在设置项 `server`（`type` 必须是 `url`）里填的那台服务器，比如局域网里的媒体服务器。只放行这个地址的协议、主机和端口（没写端口按协议的默认端口），主机可以是 IP、`localhost`、局域网里的名字；设置没填时什么都不放行。安装时用户会看到“会访问你在设置里填的服务器，可以是局域网里的”。
 
-图片、视频、播放列表里的地址也要在这里面，否则一集不显示、不播放。用户安装时会看到这份列表，写得越少越好。用到 `*` 或 `{setting:…}` 的插件要写 `minAppVersion`：旧版一集不认识这两种写法，会拒绝安装。
+图片、视频、播放列表里的地址也要在这里面，否则一集不显示、不播放。用户安装时会看到这份列表，写得越少越好。
 
 ### 图片和视频的请求头
 
@@ -161,7 +209,7 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 | `link` | 可选，`https` 地址，显示成 `help` 后面的“获取”链接 |
 | `type` | `text`（默认）、`password`、`boolean`、`select`、`url`。不认识的类型、`options` 不合格的 `select` 当作 `text` |
 | `placeholder` | 可选，不超过 40 字 |
-| `options` | `select` 必需：1 到 32 项 `{ value, label }`，`value` 可以是空串，`value` 和 `label` 都不能重复 |
+| `options` | `select` 必需：1 到 32 项 `{ value, label }`，`value` 可以是空串、不能有首尾空格，`label` 不超过 64 字，`value` 和 `label` 都不能重复；不合格时这一项按 `text` 显示 |
 | `required` | 可选。必填项没填时，片源不能浏览，一集也不调用插件，页面上显示“填好设置后才能浏览” |
 
 最多 16 项。值都是字符串：`boolean` 是 `"true"` 或 `"false"`；`url` 是 `http` 或 `https` 的绝对地址，可以带端口和路径，不能带用户名密码，末尾的 `/` 会去掉；没填（或填了空串）时 `host.setting` 返回 `undefined`。值存在插件自己的数据里，卸载插件时一起删掉；`password` 只是在界面上遮住，不进系统钥匙串。
@@ -184,7 +232,7 @@ export function collection(req) {
 }
 ```
 
-返回一页（字段见 [index.d.ts](../sdk/index.d.ts) 的 `CollectionPage`）。卡片、海报的 `image` 可以写 `{size}`，比如 `https://img.example.com/cover.jpg?w={size}` 或 `https://img.example.com/{size}/cover.jpg`：一集换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），给能按尺寸出图的图片服务用（用它要写 `minAppVersion`）。不用它时，尽量给 800 像素左右的图。
+返回一页（字段见 [index.d.ts](../sdk/index.d.ts) 的 `CollectionPage`）。卡片、海报的 `image` 可以写 `{size}`，比如 `https://img.example.com/cover.jpg?w={size}` 或 `https://img.example.com/{size}/cover.jpg`：一集换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），给能按尺寸出图的图片服务用。不用它时，尽量给 800 像素左右的图。
 
 - `items`：卡片，一页最多 200 张。`kind: "media"` 点开是详情页，`kind: "collection"` 点开是另一个集合（演员主页、片单）。
 - `cursor`：还有下一页时给一个字符串，一集翻页时原样传回；不给就是没有了。
@@ -234,7 +282,7 @@ return {
 | `danmaku` | `danmaku({ mediaId, episodeId, cursor? })` | `{ items: [{ id?, text, time }], cursor? }`，一页可以为空，一集翻到 `cursor` 为空 |
 | `refresh` | `refresh({ ids })` | `{ items: Card[] }`，按 media ID 批量取卡片，最多 50 个，只返回查到的 |
 
-没导出的，一集不显示对应的入口。`capabilities` 是旧写法，写了的能力必须导出对应的函数，否则装不上。
+没导出的，一集不显示对应的入口。清单里不用声明能力。
 
 ## 宿主 API：host
 
@@ -317,16 +365,18 @@ if (host.cache.add("register-lock", token, 5)) {
 | `host.cache` | 总量 4 MiB（每项另计 64 字节），单项 256 KiB，最多 4096 项；满了先丢最早写入的 |
 | 插件包 | zip 不超过 8 MiB，解压后不超过 32 MiB；路径不能有 `..`、反斜杠、控制字符、符号链接，只差大小写的文件名算冲突 |
 | 导入 | 只能用 `./`、`../` 相对导入包里的文件 |
-| 代码 | 包里的 `.js`、`.mjs` 总共不超过 4 MiB；太长的表达式（比如几十万项的 `a || b || …`）检查不了 |
-| 清单 | `name` 32 字，`description` 200 字，`license` 64 字，`permissions.network` 最多 64 项，`requestHeaders` 最多 16 项（请求头的值 512 字节），`settings` 最多 16 项，`capabilities` 最多 32 项；文字里的换行和看不见的字符会被去掉 |
+| 代码 | 包里的 `.js`、`.mjs`、`.ts`、`.mts` 总共不超过 4 MiB；太长的表达式（比如几十万项的 `a || b || …`）检查不了 |
+| 清单 | `name` 32 字，`description` 200 字，`license` 64 字，`permissions.network` 最多 64 项，`requestHeaders` 最多 16 项（请求头的值 512 字节），`settings` 最多 16 项（`label` 16 字、`help` 80 字、`placeholder` 40 字，选项的 `label` 64 字）；文字里的换行和看不见的字符会被去掉 |
 | 设置的值 | 每个 2048 字节，一个插件的全部设置共 64 KiB |
 | 图标 | PNG、JPEG 或 WebP，正方形，边长 128–4096，不超过 1 MiB |
 
-要用 npm 包，先用打包工具打成一个文件，比如：
+要用 npm 包，先用打包工具打成一个文件，比如（`src/index.ts` 也一样）：
 
 ```sh
 npx esbuild src/index.js --bundle --format=esm --platform=neutral --target=es2022 --outfile=index.js
 ```
+
+不用 npm 包的 TypeScript 插件不用打包。
 
 文件夹里以 `.` 开头的文件和 `node_modules` 不算插件的一部分，`pack` 也不会打进去。
 
@@ -378,7 +428,7 @@ ichiwa-plugin pack ./hello -o plugin.zip
 - [ ] `ichiwa-plugin check` 通过。
 - [ ] 每个函数都用 `ichiwa-plugin call` 试过，包括翻页、筛选、出错的情况。
 - [ ] `permissions.network` 只有必须的主机，图片和视频的主机也在里面。
-- [ ] 用到 `*`、`{setting:…}`、`settings`、`requestHeaders`、图片的 `{size}` 时写了 `minAppVersion`。
+- [ ] 用到某个版本的一集才有的功能时写了 `minAppVersion`。
 - [ ] 平台限流、内容下架时抛了对应的 `host.error`，`message` 是用户看得懂的话。
 - [ ] 没有在全局变量里存跨调用的状态。
 - [ ] `version` 改了，和标签一致。

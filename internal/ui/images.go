@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,9 +26,9 @@ type Posters struct {
 	slots   chan struct{}
 	entries map[string]*poster
 	redraw  func()
-	// route returns the client for an image, which adds the headers it
-	// needs; nil takes the plain client, as in tests.
-	route func(url string) *http.Client
+	// route returns the client for an image of a source, which adds
+	// the headers it needs; nil takes the plain client, as in tests.
+	route func(sourceID, url string) *http.Client
 	// scale is the screen's scale, for the {size} of an image URL.
 	scale float64
 }
@@ -68,25 +67,26 @@ func newPosters(cacheDir string, redraw func()) *Posters {
 	}
 }
 
-// posterKey drops the signature of a URL, which changes on each fetch.
-func posterKey(url string) string {
-	if i := strings.IndexByte(url, '?'); i >= 0 {
-		return url[:i]
-	}
-	return url
+// posterKey is what keeps an image, in memory and on disk: the source
+// it came from, whose headers and servers download it, and its whole
+// URL, its {size} filled in, as services tell images apart by their
+// query too.
+func posterKey(sourceID, url string) string {
+	return sourceID + "\x00" + url
 }
 
-// Get returns the bitmap of url, a cover, or nil while it loads.
-func (p *Posters) Get(url string) *ui.Bitmap { return p.GetSized(url, posterWidth) }
+// Get returns the bitmap of url, a cover of the source sourceID ("" for
+// none: no plugin's headers or servers), or nil while it loads.
+func (p *Posters) Get(sourceID, url string) *ui.Bitmap { return p.GetSized(sourceID, url, posterWidth) }
 
-// GetSized returns the bitmap of url, shown width points wide, or nil
-// while it loads.
-func (p *Posters) GetSized(url string, width float64) *ui.Bitmap {
+// GetSized returns the bitmap of url, of the source sourceID, shown
+// width points wide, or nil while it loads.
+func (p *Posters) GetSized(sourceID, url string, width float64) *ui.Bitmap {
 	if url == "" {
 		return nil
 	}
 	url = p.sized(url, width)
-	key := posterKey(url)
+	key := posterKey(sourceID, url)
 	if e, ok := p.entries[key]; ok {
 		return e.bmp
 	}
@@ -94,7 +94,7 @@ func (p *Posters) GetSized(url string, width float64) *ui.Bitmap {
 	p.entries[key] = e
 	go func() {
 		p.slots <- struct{}{}
-		img, err := p.load(key, url)
+		img, err := p.load(sourceID, key, url)
 		<-p.slots
 		mygo.RunOnMain(func() {
 			if err != nil {
@@ -108,9 +108,10 @@ func (p *Posters) GetSized(url string, width float64) *ui.Bitmap {
 	return nil
 }
 
-// Image returns the decoded cover of url, nil until it loaded.
-func (p *Posters) Image(url string) *image.RGBA {
-	if e, ok := p.entries[posterKey(p.sized(url, posterWidth))]; ok {
+// Image returns the decoded cover of url, of the source sourceID, nil
+// until it loaded.
+func (p *Posters) Image(sourceID, url string) *image.RGBA {
+	if e, ok := p.entries[posterKey(sourceID, p.sized(url, posterWidth))]; ok {
 		return e.img
 	}
 	return nil
@@ -119,14 +120,14 @@ func (p *Posters) Image(url string) *image.RGBA {
 // maxPosterBytes caps the download of one image.
 const maxPosterBytes = 16 << 20
 
-func (p *Posters) load(key, url string) (*image.RGBA, error) {
+func (p *Posters) load(sourceID, key, url string) (*image.RGBA, error) {
 	sum := sha1.Sum([]byte(key))
 	file := filepath.Join(p.dir, hex.EncodeToString(sum[:]))
 	data, err := os.ReadFile(file)
 	if err != nil {
 		client := p.http
 		if p.route != nil {
-			if c := p.route(url); c != nil {
+			if c := p.route(sourceID, url); c != nil {
 				client = c
 			}
 		}

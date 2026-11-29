@@ -47,6 +47,7 @@ func TestManifestSettings(t *testing.T) {
 		{"key":"weird","label":"未来的类型","type":"color"},
 		{"key":"badSelect","label":"坏的选项","type":"select","options":[{"value":"a","label":"同名"},{"value":"b","label":"同名"}]},
 		{"key":"noOptions","label":"没有选项","type":"select"},
+		{"key":"spaced","label":"值带空格","type":"select","options":[{"value":" 720","label":"720P"}]},
 		{"key":"plain","label":"文字"}
 	]`}), "")
 	if err != nil {
@@ -57,7 +58,7 @@ func TestManifestSettings(t *testing.T) {
 		types[s.Key] = s.Type
 	}
 	want := map[string]SettingType{"server": SettingURL, "pw": SettingPassword, "on": SettingBoolean, "q": SettingSelect,
-		"weird": SettingText, "badSelect": SettingText, "noOptions": SettingText, "plain": SettingText}
+		"weird": SettingText, "badSelect": SettingText, "noOptions": SettingText, "spaced": SettingText, "plain": SettingText}
 	for k, v := range want {
 		if types[k] != v {
 			t.Errorf("%s: type %q, want %q", k, types[k], v)
@@ -224,23 +225,14 @@ func TestManifestRequestHeaders(t *testing.T) {
 	}), ""); err != nil {
 		t.Errorf("hosts under *: %v", err)
 	}
-	// images.headers stands for a rule of images on the network's
-	// domains, and goes unread beside requestHeaders.
-	m, err = ParseManifest(rawManifest(map[string]string{
-		"permissions": `{"network":["api.example.com","{setting:server}"]}`, "settings": serverSetting,
-		"images": `{"headers":{"Referer":"https://example.com/"}}`,
-	}), "")
-	if err != nil || len(m.RequestHeaders) != 1 || !slices.Equal(m.RequestHeaders[0].Hosts, []string{"api.example.com"}) ||
-		!slices.Equal(m.RequestHeaders[0].Kinds, []string{KindImage}) {
-		t.Fatalf("legacy = %+v, %v", m.RequestHeaders, err)
-	}
+	// images is a field the host does not know: not read.
 	m, err = ParseManifest(rawManifest(map[string]string{
 		"permissions":    `{"network":["api.example.com"]}`,
 		"images":         `{"headers":{"Cookie":"refused alone"}}`,
 		"requestHeaders": `[{"hosts":["api.example.com"],"headers":{"X-A":"1"}}]`,
 	}), "")
 	if err != nil || len(m.RequestHeaders) != 1 || m.RequestHeaders[0].Headers[0].Name != "X-A" {
-		t.Fatalf("images.headers beside requestHeaders = %+v, %v", m.RequestHeaders, err)
+		t.Fatalf("images beside requestHeaders = %+v, %v", m.RequestHeaders, err)
 	}
 }
 
@@ -320,14 +312,11 @@ export function signIn() { return {}; }
 	if p, err := Open(dir, Options{}); err != nil || !p.Info().Has(source.CapAccount) {
 		t.Errorf("account with its three exports: %v", err)
 	}
-	// A capability declared the old way must be exported.
+	// A capabilities field is a field the host does not know: it gives
+	// nothing, and asks for nothing.
 	dir = writeDir(t, map[string]string{"plugin.json": string(rawManifest(map[string]string{"capabilities": `["danmaku"]`})), "index.js": js})
-	if _, err := Check(dir, ""); err == nil || !strings.Contains(err.Error(), "danmaku") {
+	if p, err := Open(dir, Options{}); err != nil || p.Info().Has(source.CapDanmaku) {
 		t.Errorf("a declared capability not exported: %v", err)
-	}
-	dir = writeDir(t, map[string]string{"plugin.json": string(rawManifest(map[string]string{"capabilities": `["account"]`})), "index.js": js})
-	if _, err := Check(dir, ""); err == nil || !strings.Contains(err.Error(), "signOut") {
-		t.Errorf("account declared without signOut: %v", err)
 	}
 }
 
@@ -578,5 +567,25 @@ func TestUserServerImagesAndHeaders(t *testing.T) {
 	pb, err := e.p.Play(context.Background(), source.PlayRequest{MediaID: "1", EpisodeID: "1"})
 	if err != nil || len(pb.Streams) != 1 || pb.Streams[0].URL != e.nas.URL+"/v.mp4" {
 		t.Fatalf("play = %+v, %v", pb, err)
+	}
+}
+
+// Two plugins of one id, the developer mode's and the installed one,
+// share their settings file: neither loses what the other kept.
+func TestSettingsSharedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s", "settings.json")
+	a, b := OpenSettings(path), OpenSettings(path)
+	if err := a.Set("server", "http://nas.lan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Set("key", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Set("hd", "true"); err != nil {
+		t.Fatal(err)
+	}
+	got := OpenSettings(path).Values()
+	if got["server"] != "http://nas.lan" || got["key"] != "k" || got["hd"] != "true" {
+		t.Fatalf("saved %v", got)
 	}
 }

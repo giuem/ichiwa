@@ -145,32 +145,42 @@ func (p Policy) ServerOf(u *url.URL) (Server, bool) {
 }
 
 // serverBlocked reports whether a server the user filled in must not be
-// reached at ip even so: link-local and the cloud metadata addresses,
-// whatever form an address takes, and nothing that is not one host.
+// reached at ip even so: link-local, the cloud metadata addresses
+// (serverMetadata), whatever form an address takes, and nothing that is
+// not one host.
 func serverBlocked(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return true
 	}
 	ip = ip.Unmap()
+	if v4, ok := embeddedV4(ip); ok {
+		return serverBlocked(v4)
+	}
 	if ip.IsLoopback() {
 		return false
-	}
-	if ip.Is6() {
-		switch {
-		case nat64.Contains(ip):
-			b := ip.As16()
-			return serverBlocked(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-		case sixToFour.Contains(ip):
-			b := ip.As16()
-			return serverBlocked(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
-		case ipv4Compatible.Contains(ip), ipv4Translated.Contains(ip):
-			b := ip.As16()
-			return serverBlocked(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-		}
 	}
 	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
 		ip.IsMulticast() || ip.IsUnspecified() {
 		return true
+	}
+	for _, p := range serverBlockedPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return serverMetadata(ip)
+}
+
+// serverMetadata reports whether ip is, or carries, a cloud's metadata
+// address: a name that resolves to one is refused whole, whatever else
+// it resolves to.
+func serverMetadata(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	ip = ip.Unmap()
+	if v4, ok := embeddedV4(ip); ok {
+		return serverMetadata(v4)
 	}
 	for _, p := range metadataPrefixes {
 		if p.Contains(ip) {
@@ -180,26 +190,54 @@ func serverBlocked(ip netip.Addr) bool {
 	return false
 }
 
+// embeddedV4 is the IPv4 address an IPv6 address carries and reaches:
+// NAT64, 6to4, IPv4-compatible and IPv4-translated.
+func embeddedV4(ip netip.Addr) (netip.Addr, bool) {
+	if !ip.Is6() {
+		return netip.Addr{}, false
+	}
+	b := ip.As16()
+	switch {
+	case nat64.Contains(ip), ipv4Compatible.Contains(ip) && !ip.IsLoopback() && !ip.IsUnspecified(), ipv4Translated.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case sixToFour.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	}
+	return netip.Addr{}, false
+}
+
 var (
 	ipv4Compatible = netip.MustParsePrefix("::/96")
 	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
-	// metadataPrefixes are what a user's server may never be: link-local
-	// (most clouds' metadata), the metadata addresses outside it, and
-	// "this network".
-	metadataPrefixes = []netip.Prefix{
+	// serverBlockedPrefixes are what a user's server may never be
+	// besides link-local and the metadata addresses: "this network",
+	// the broadcast address, and the local-use NAT64 prefix, whose
+	// mapping of an IPv4 address is the network's to choose.
+	serverBlockedPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("169.254.0.0/16"),
+		netip.MustParsePrefix("255.255.255.255/32"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+	}
+	// metadataPrefixes are the clouds' metadata addresses.
+	metadataPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("169.254.169.254/32"), // most clouds
+		netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS
 		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud
 		netip.MustParsePrefix("168.63.129.16/32"),   // Azure
+		netip.MustParsePrefix("192.0.0.192/32"),     // Oracle Cloud
 		netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS
-		netip.MustParsePrefix("fe80::/10"),
-		netip.MustParsePrefix("255.255.255.255/32"),
+		netip.MustParsePrefix("fd00:ec2::23/128"),   // AWS DNS
+		netip.MustParsePrefix("fd20:ce::254/128"),   // Google Cloud
+		netip.MustParsePrefix("fd00:42::42/128"),    // Scaleway
+		netip.MustParsePrefix("64:ff9b:1::/48"),     // may carry any of them
 	}
 )
 
-// serverDial dials s only: any other address is refused, and s's host
-// may resolve to this machine or its network but never to what
-// serverBlocked refuses.
+// serverDial dials s only: any other address is refused. s's host may
+// resolve to this machine or its network; of the addresses it resolves
+// to, those serverBlocked refuses (a .local name's fe80:: beside its
+// private one) are left out, and a name with none left, or with a
+// metadata address among them, is refused.
 func (g *Guard) serverDial(s Server) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	want := net.JoinHostPort(s.Host, s.Port)
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -222,17 +260,24 @@ func (g *Guard) serverDial(s Server) func(ctx context.Context, network, addr str
 				return nil, &net.DNSError{Err: "no such host", Name: s.Host, IsNotFound: true}
 			}
 		}
+		var ok []netip.Addr
 		for _, ip := range addrs {
-			if serverBlocked(ip) {
+			if serverMetadata(ip) {
 				return nil, denied("%s 指向不能访问的地址", s.Host)
 			}
+			if !serverBlocked(ip) {
+				ok = append(ok, ip)
+			}
+		}
+		if len(ok) == 0 {
+			return nil, denied("%s 指向不能访问的地址", s.Host)
 		}
 		dial := (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 		if g != nil && g.Dial != nil {
 			dial = g.Dial
 		}
 		var lastErr error
-		for _, ip := range addrs {
+		for _, ip := range ok {
 			c, err := dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 			if err == nil {
 				return c, nil
@@ -296,11 +341,24 @@ type policyTransport struct {
 
 func (t *policyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	orig := req
-	if t.headers != nil && onFirstHost(req) {
+	first := chainFirst(req)
+	onFirst := onFirstHost(req)
+	// On a redirect, http.Client sets a Referer of the request before
+	// unless the caller set one. That one goes on another host, carrying
+	// what the URL before held, and on the first host it gives way to
+	// the headers' (the manifest's), which a Referer the request has
+	// would otherwise keep out.
+	autoRef := first != req && first.Header.Get("Referer") == "" && req.Header.Get("Referer") != ""
+	if autoRef && !onFirst {
+		req = req.Clone(req.Context())
+		req.Header.Del("Referer")
+	}
+	if t.headers != nil && onFirst {
 		if h := t.headers(req.URL); len(h) > 0 {
 			req = req.Clone(req.Context())
 			for k, v := range h {
-				if _, has := req.Header[http.CanonicalHeaderKey(k)]; !has {
+				k = http.CanonicalHeaderKey(k)
+				if _, has := req.Header[k]; !has || autoRef && k == "Referer" {
 					req.Header.Set(k, v)
 				}
 			}
@@ -317,6 +375,15 @@ func (t *policyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Request = orig
 	}
 	return resp, err
+}
+
+// chainFirst is the first request of req's chain of redirects, as its
+// caller made it.
+func chainFirst(req *http.Request) *http.Request {
+	for req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+	}
+	return req
 }
 
 // onFirstHost reports whether req is the first request of its chain of

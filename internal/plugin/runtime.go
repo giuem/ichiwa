@@ -133,6 +133,16 @@ func Check(path, appVersion string) (*Package, error) {
 	return pkg, nil
 }
 
+// Capabilities are the capabilities a package checked has: those whose
+// functions it exports (§5).
+func Capabilities(pkg *Package) ([]source.Capability, error) {
+	mod, err := compile(pkg)
+	if err != nil {
+		return nil, err
+	}
+	return capabilitiesOf(mod.Exports()), nil
+}
+
 // CheckZip reads and compiles a plugin.zip without running it.
 func CheckZip(data []byte, appVersion string) (*Package, error) {
 	pkg, err := ReadZip(data, appVersion)
