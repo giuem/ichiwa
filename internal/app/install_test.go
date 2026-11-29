@@ -38,12 +38,24 @@ type fakeSite struct {
 	releases map[string][]byte // "repo@version" → plugin.zip
 	latest   map[string]string
 	down     bool // the index can't be read
+	// hold, when set, keeps the index from coming until it closes.
+	hold chan struct{}
 }
 
 func newFakeSite(t *testing.T) *fakeSite {
 	s := &fakeSite{releases: map[string][]byte{}, latest: map[string]string{}}
 	s.index.Version = 1
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		hold := s.hold
+		s.mu.Unlock()
+		if hold != nil && r.URL.Path == "/plugins.json" {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if r.URL.Path == "/plugins.json" && s.down {
@@ -156,6 +168,18 @@ func TestInstallUpdateUninstall(t *testing.T) {
 	}
 	if rec, _ := app.Installed("test"); rec.Repo != "owner/test" || rec.Version != "1.0.0" {
 		t.Fatalf("record = %+v", rec)
+	}
+	// Its card shows, marked, until the page is left (§13).
+	if app.Page != PageSources || st.Tab != TabInstalled || st.Marked != "test" || !st.Reveal || st.FocusSetup {
+		t.Fatalf("after installing: page %q, tab %d, marked %q, reveal %v, focus %v", app.Page, st.Tab, st.Marked, st.Reveal, st.FocusSetup)
+	}
+	app.Go(PageSources)
+	if st.Marked != "test" {
+		t.Fatal("the sources page shown again forgets the mark")
+	}
+	app.Go(PageHistory)
+	if st.Marked != "" {
+		t.Fatal("the mark stays as the page is left")
 	}
 
 	// An update to the same hosts installs by itself, in place.
@@ -840,4 +864,153 @@ func TestLocalBusyHasAName(t *testing.T) {
 		t.Fatalf("busy %q", st.LocalBusy)
 	}
 	until(func() bool { return st.LocalBusy == "" })
+}
+
+// One plugin is looked at for updates from its card: its card says how
+// it went, and an update installs or waits as the daily look's do.
+func TestCheckOneUpdate(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0", "a.example.com")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	installNow(t, app, until, "owner/test")
+	p := app.Sources.Get("test").(*plugin.Plugin)
+
+	app.CheckUpdate("test")
+	if st.Check["test"] != CheckBusy {
+		t.Fatalf("checking: %v", st.Check["test"])
+	}
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckLatest {
+		t.Fatalf("up to date: %v", st.Check["test"])
+	}
+
+	site.publish(t, "owner/test", "test", "1.1.0", "a.example.com")
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if p.Info().Version != "1.1.0" || st.Check["test"] != 0 {
+		t.Fatalf("an update to the same hosts: %s, %v", p.Info().Version, st.Check["test"])
+	}
+
+	site.publish(t, "owner/test", "test", "1.2.0", "a.example.com", "b.example.com")
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if p.Info().Version != "1.1.0" || st.Updates["test"] == nil || st.inst.Store.Pending()["test"] != "1.2.0" {
+		t.Fatalf("an update to more hosts: %s, %+v, %v", p.Info().Version, st.Updates, st.inst.Store.Pending())
+	}
+
+	site.mu.Lock()
+	delete(site.releases, "owner/test@1.2.0")
+	site.mu.Unlock()
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckFailed {
+		t.Fatalf("a check that fails: %v", st.Check["test"])
+	}
+
+	// The look at all of them starts afresh.
+	app.CheckUpdates(false)
+	if st.Check["test"] != 0 {
+		t.Fatalf("the look at all keeps %v", st.Check["test"])
+	}
+	until(func() bool { return !st.Checking })
+}
+
+// Offline, a plugin of the index looked at in the index saved is not
+// said to be up to date: the index read now may list a newer version.
+func TestCheckOneUpdateOffline(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0", "a.example.com")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	installNow(t, app, until, "owner/test")
+	site.mu.Lock()
+	site.down = true
+	site.mu.Unlock()
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if st.Check["test"] != CheckFailed {
+		t.Fatalf("offline: %v", st.Check["test"])
+	}
+	if !st.IndexStale || st.IndexErr == "" {
+		t.Fatalf("the index is not said to be old: stale %v, err %q", st.IndexStale, st.IndexErr)
+	}
+}
+
+// A repository installed already, given again, shows its card.
+func TestInstalledRepoShowsItsCard(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	installNow(t, app, until, "owner/test")
+	app.Go(PageHistory)
+	app.Plugins.RepoOpen = true
+	app.PrepareInstall("owner/test")
+	if st := app.Plugins; app.Page != PageSources || st.Marked != "test" || st.RepoOpen || st.Preparing != "" {
+		t.Fatalf("page %q, marked %q, dialog %v", app.Page, st.Marked, st.RepoOpen)
+	}
+}
+
+// The dialog of a repository closed gives up its check: no dialog to
+// install comes of it, and another check can start.
+func TestCloseRepoDialogGivesUp(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.OpenLink("ichiwa://install-plugin?repo=owner%2Ftest")
+	if !st.RepoOpen || st.Preparing != "owner/test" {
+		t.Fatalf("the link: dialog %v, checking %q", st.RepoOpen, st.Preparing)
+	}
+	app.CloseRepoDialog()
+	if st.Preparing != "" {
+		t.Fatal("still checking")
+	}
+	until(func() bool { return true })
+	if st.Offer != nil || st.PrepareErr != "" {
+		t.Fatalf("given up, it comes: %+v, %q", st.Offer, st.PrepareErr)
+	}
+	// One not from the dialog goes on as it closes.
+	app.PrepareInstall("owner/test")
+	app.CloseRepoDialog()
+	until(func() bool { return st.Offer != nil || st.PrepareErr != "" })
+	if st.Offer == nil {
+		t.Fatalf("no offer: %q", st.PrepareErr)
+	}
+}
+
+func TestNormalizeRepo(t *testing.T) {
+	for _, in := range []string{"owner/repo", " https://github.com/owner/repo/ ", "github.com/owner/repo", "http://www.github.com/owner/repo.git", "owner/repo.git"} {
+		if got := NormalizeRepo(in); got != "owner/repo" {
+			t.Errorf("%q → %q", in, got)
+		}
+	}
+}
+
+// The dialog of a repository closed while the index is read leaves the
+// index as it was: not said to be old, nor gone.
+func TestCloseRepoDialogKeepsTheIndex(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "owner/test", "test", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.RefreshIndex(true)
+	until(func() bool { return !st.IndexBusy })
+	if st.Index == nil || st.IndexStale {
+		t.Fatalf("the index: %v, stale %v", st.Index, st.IndexStale)
+	}
+	hold := make(chan struct{})
+	site.mu.Lock()
+	site.hold = hold
+	site.mu.Unlock()
+	defer close(hold)
+	app.OpenLink("ichiwa://install-plugin?repo=owner%2Ftest")
+	time.Sleep(100 * time.Millisecond) // the index asked for
+	app.CloseRepoDialog()
+	until(func() bool { return true })
+	time.Sleep(100 * time.Millisecond)
+	until(func() bool { return true })
+	if st.Index == nil || st.IndexStale || st.IndexErr != "" {
+		t.Fatalf("after giving up: index %v, stale %v, err %q", st.Index != nil, st.IndexStale, st.IndexErr)
+	}
 }

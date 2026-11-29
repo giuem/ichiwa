@@ -153,6 +153,17 @@ func (s *Store) zipPath(file string) string {
 	return filepath.Join(s.dir, "installed", file)
 }
 
+// Path is where the package of the plugin id is, "" when it is not
+// installed.
+func (s *Store) Path(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rec, ok := s.getLocked(id); ok {
+		return s.zipPath(rec.File)
+	}
+	return ""
+}
+
 // List returns the installed plugins, by id.
 func (s *Store) List() []Installed {
 	s.mu.Lock()

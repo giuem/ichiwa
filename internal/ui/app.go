@@ -71,6 +71,9 @@ type App struct {
 	// menuFor is the source the menu bar was made for.
 	menuFor source.Source
 
+	// src is what the sources page keeps of its own.
+	src sourcesState
+
 	// uninstallAsk is the plugin the dialog asks to uninstall, while
 	// uninstallOpen.
 	uninstallAsk  string
@@ -178,11 +181,14 @@ func (app *App) view(c *ui.Context) {
 
 	app.updateDialog(c)
 	app.unavailableDialog(c)
+	app.repoDialog(c)
+	app.devDialog(c)
 	app.offerDialog(c)
 	app.uninstallDialog(c)
 	app.signInDialog(c)
 	if app.Watch != nil {
 		app.watchView(c)
+		app.keepDrafts()
 		return
 	}
 	if c.Vibrancy() {
@@ -201,6 +207,7 @@ func (app *App) view(c *ui.Context) {
 			app.content(c)
 		})
 	})
+	app.keepDrafts()
 	app.Lib.Flush()
 }
 

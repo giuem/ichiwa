@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"hash/fnv"
+
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
@@ -16,7 +18,6 @@ var sourceIcons = map[string]*ui.Bitmap{}
 // sourceIcon draws the icon of a source, or the first letter of its name
 // when it has none.
 func (app *App) sourceIcon(c *ui.Context, info source.Info, size float32) {
-	p := app.pal
 	var bmp *ui.Bitmap
 	if len(info.Icon) > 0 {
 		var ok bool
@@ -25,16 +26,24 @@ func (app *App) sourceIcon(c *ui.Context, info source.Info, size float32) {
 			sourceIcons[string(info.Icon)] = bmp
 		}
 	}
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(size * 0.28).Clip().Center().AccessHidden(true)
 	if bmp == nil {
-		box.Background(p.accent)
+		monogram(c, info.Name, info.ID, size)
+		return
 	}
-	box.Children(func() {
-		if bmp != nil {
-			ui.Image(c, bmp).Fill().Fit(ui.Cover)
-			return
-		}
-		ui.Text(c, firstRune(info.Name)).FontSize(size * 0.55).Bold().TextColor(p.onAccent)
+	ui.Box(c).Size(size, size).Shrink(0).Radius(size * 0.28).Clip().AccessHidden(true).Children(func() {
+		ui.Image(c, bmp).Fill().Fit(ui.Cover)
+	})
+}
+
+// monogram is the icon of a source that has none: the first letter of
+// its name, on colors its id chooses, which stay as it is renamed.
+func monogram(c *ui.Context, name, id string, size float32) {
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	hue := float32(h.Sum32() % 360)
+	top, bottom := ui.Oklch(0.72, 0.13, hue), ui.Oklch(0.56, 0.16, hue+24)
+	ui.Box(c).Size(size, size).Shrink(0).Radius(size*0.28).Center().AccessHidden(true).Gradient(top, bottom, 180).Children(func() {
+		ui.Text(c, firstRune(name)).FontSize(size * 0.5).Bold().TextColor(white)
 	})
 }
 
@@ -93,10 +102,19 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	if acct != nil {
 		b.Height(44).Label("片源：" + name + "，已登录：" + acct.Name)
 	}
+	if app.NeedsSetup(app.Src) {
+		b.Label("片源：" + name + "，" + plugin.SetupMessage)
+	}
 	b.Children(func() {
 		app.sourceIcon(c, info, 24)
 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).SingleLine()
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Shrink(1).SingleLine()
+				// Its required settings are not filled in (§14).
+				if app.NeedsSetup(app.Src) {
+					ui.Box(c.Key("setup-dot")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent)
+				}
+			})
 			// The account signed in, under the name (§14).
 			if acct != nil {
 				ui.Text(c, acct.Name).FontSize(11).TextColor(p.muted).SingleLine()
@@ -163,78 +181,6 @@ func (app *App) guidePage(c *ui.Context) {
 	})
 }
 
-// sourcesPage manages the sources: which are on, their logs, updates
-// and uninstalling; adding one from the index or a repository; and the
-// developer mode.
-func (app *App) sourcesPage(c *ui.Context) {
-	if app.LogOf != "" {
-		app.logPage(c, app.LogOf)
-		return
-	}
-	p := app.pal
-	app.header(c, "片源", "打开的片源会出现在侧栏顶部，可以随时切换", nil)
-	ui.Scroll(c.Key("sources")).Grow(1).Padding(0, pagePad, 28).Gap(30).Children(func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).MaxWidth(720).Children(func() {
-				ui.Box(c).Grow(1).Children(func() { app.sectionTitle(c, "已安装") })
-				if len(app.InstalledList()) > 0 {
-					st := &app.Plugins
-					app.secondary(c.Key("check"), iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
-						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
-				}
-			})
-			if msg := app.Plugins.StoreErr; msg != "" {
-				ui.Box(c).MaxWidth(720).Children(func() { app.note(c, msg).Role(ui.RoleAlert) })
-			}
-			all := app.Sources.All()
-			if len(all) == 0 && len(app.InstalledList()) == 0 {
-				ui.Text(c, "还没有安装片源").FontSize(13).TextColor(p.muted)
-			}
-			for _, s := range all {
-				app.sourceRow(c, s)
-			}
-			// Installed, but not loaded, or loaded behind the developer
-			// mode's plugin of the same id.
-			for _, rec := range app.InstalledList() {
-				if !app.InstalledShown(rec.ID) {
-					app.brokenRow(c, rec)
-				}
-			}
-		})
-		app.addSection(c)
-		app.devSection(c)
-	})
-}
-
-// devSection is the developer mode: a plugin loaded from a folder,
-// reloaded as its files change.
-func (app *App) devSection(c *ui.Context) {
-	p := app.pal
-	ui.Column(c).Gap(10).MaxWidth(720).Children(func() {
-		app.sectionTitle(c, "开发者模式")
-		ui.Text(c, "从本机的文件夹加载正在开发的片源插件，文件改动后自动重新加载。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
-		if app.Dev.Dir != "" {
-			ui.Column(c).Gap(4).Padding(12, 14).Radius(12).Background(p.surface).Children(func() {
-				ui.Text(c, "文件夹").FontSize(11.5).FontWeight(600).TextColor(p.muted)
-				ui.Text(c, app.Dev.Dir).FontSize(12.5).TextColor(p.text).Selectable()
-				if app.Dev.Err != "" {
-					ui.Text(c, "加载失败："+app.Dev.Err).FontSize(12).TextColor(p.accent).Role(ui.RoleAlert).Margin(4, 0, 0)
-				}
-			})
-		}
-		ui.Row(c).Gap(10).Wrap().Children(func() {
-			app.secondary(c, nil, ternary(app.Dev.Dir == "", "选择文件夹…", "换一个文件夹…")).OnClick(app.pickDevFolder)
-			if app.Dev.Dir != "" {
-				app.secondary(c, iconRefresh, "重新加载").OnClick(app.ReloadDev)
-				app.secondary(c, iconX, "关闭开发者模式").OnClick(func() {
-					app.UnloadDev()
-					app.SaveDevSettings()
-				})
-			}
-		})
-	})
-}
-
 // logPageLines is how much of a log the page shows: the newest lines.
 const logPageLines = 500
 
@@ -262,107 +208,5 @@ func (app *App) logPage(c *ui.Context, id string) {
 		for i, l := range lines {
 			ui.Text(c.Key(i), l).FontSize(12).TextColor(p.text).Selectable()
 		}
-	})
-}
-
-// sectionTitle is the title of a part of a page.
-func (app *App) sectionTitle(c *ui.Context, title string) {
-	ui.Text(c, title).FontSize(15).Bold().TextColor(app.pal.text).Role(ui.RoleHeading).Level(2)
-}
-
-// sourceRow is a source on the sources page: its icon, name and what it
-// is, and whether it is on.
-func (app *App) sourceRow(c *ui.Context, s source.Source) {
-	p := app.pal
-	info := s.Info()
-	id := info.ID
-	kind := ""
-	rec, installed := app.Installed(id)
-	installed = installed && app.IsInstalled(s)
-	switch {
-	case app.DevSource(s):
-		kind = "开发者模式"
-	case installed:
-		kind = rec.From()
-	}
-	st := &app.Plugins
-	ui.Row(c.Key("src-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
-		app.sourceIcon(c, info, 40)
-		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, info.Name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
-				if app.Src == s {
-					ui.Text(c, "正在浏览").FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12))
-				}
-			})
-			signedIn := ""
-			if acct := app.Account(s); acct != nil && app.SourceOn(id) {
-				signedIn = "已登录：" + acct.Name
-			}
-			ui.Text(c, joinNonEmpty(kind, ternary(info.Version != "", "版本 "+info.Version, ""), signedIn)).FontSize(12).TextColor(p.muted).SingleLine()
-			if info.Description != "" {
-				ui.Text(c, info.Description).FontSize(12).TextColor(p.muted).MaxLines(2)
-			}
-			switch {
-			case installed && st.Blocked[id]:
-				ui.Text(c, "已被移出插件列表，建议卸载").FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
-			case installed && st.Updates[id] != nil:
-				ui.Text(c, "新版本 "+st.Updates[id].Manifest().Version+" 要访问更多网站，确认后才更新").FontSize(12).TextColor(p.accent)
-			}
-		})
-		if installed && st.Updates[id] != nil && !st.Blocked[id] {
-			app.primary(c.Key("update"), nil, "更新").Label("更新" + info.Name).OnClick(func() { app.ConfirmUpdate(id) })
-		}
-		if core.CanSignIn(s) && app.SourceOn(id) {
-			if acct := app.Account(s); acct != nil {
-				app.secondary(c.Key("signout"), nil, "退出登录").Label("退出" + info.Name + "的登录").OnClick(func() { app.SignOut(id) })
-			} else {
-				app.primary(c.Key("signin"), iconUser, "登录").Label("登录" + info.Name).OnClick(func() { app.SignIn(id) })
-			}
-		}
-		if core.HasLog(s) {
-			app.secondary(c.Key("log"), iconScroll, "日志").Label(info.Name + "的日志").OnClick(func() { app.LogOf = id })
-		}
-		if installed {
-			app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + info.Name).OnClick(func() { app.askUninstall(id) })
-		}
-		on := app.SourceOn(id)
-		ui.Switch(c.Key("on"), &on).Label("打开" + info.Name).OnClick(func() {
-			app.SetSourceOn(id, on)
-			app.Toast = ternary(on, "已打开"+info.Name, "已关闭"+info.Name)
-		})
-	})
-}
-
-// brokenRow is a plugin installed that does not show: one that does not
-// load, why, and the way to install it again; or one the developer
-// mode's plugin of its id stands in for. Both can be uninstalled.
-func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
-	p := app.pal
-	id := rec.ID
-	loaded := app.InstalledSource(id) != nil
-	name := app.SourceName(id)
-	if !loaded {
-		name = id
-	}
-	ui.Row(c.Key("broken-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
-		app.sourceIcon(c, source.Info{ID: id, Name: name}, 40)
-		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
-			ui.Text(c, rec.From()+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
-			switch {
-			case app.Plugins.Blocked[id]:
-				ui.Text(c, "已被移出插件列表，建议卸载").FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
-			case loaded:
-				ui.Text(c, "开发者模式正在用同一个片源，这一个暂时不用").FontSize(12).TextColor(p.muted)
-			}
-			if !loaded {
-				ui.Text(c, "加载失败："+app.Plugins.LoadErr[id]).FontSize(12).TextColor(p.accent).MaxLines(3).Role(ui.RoleAlert)
-			}
-		})
-		if !loaded && !app.Plugins.Blocked[id] && !rec.Local() {
-			app.secondary(c.Key("reinstall"), nil, "重新安装").Label("重新安装" + name).OnClick(func() { app.PrepareInstall(rec.Repo) })
-		}
-		app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + name).OnClick(func() { app.askUninstall(id) })
 	})
 }

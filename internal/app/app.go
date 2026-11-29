@@ -311,6 +311,19 @@ func (app *App) Go(page string) {
 	if page != app.Page || len(app.Stack) > 0 {
 		app.leavePage()
 	}
+	if page == PageSources && app.Page != PageSources {
+		// The Installed tab, or with nothing installed, the plugins to
+		// install.
+		st := &app.Plugins
+		st.Tab = TabInstalled
+		if len(app.Sources.All()) == 0 && len(app.InstalledList()) == 0 && app.Dev.Dir == "" {
+			st.Tab = TabDiscover
+		}
+	}
+	if page != PageSources || app.Page != PageSources {
+		// What was marked is left with the page.
+		app.Plugins.Marked, app.Plugins.Reveal, app.Plugins.FocusSetup = "", false, false
+	}
 	app.Page = page
 	app.LogOf = ""
 	if page == PageSources {

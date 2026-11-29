@@ -118,10 +118,3 @@ func (app *App) NeedsSetup(s source.Source) bool {
 	p, ok := s.(*plugin.Plugin)
 	return ok && p.NeedsSetup()
 }
-
-// OpenSettings goes to the settings of the source id on the sources page:
-// where a setup error points (§10).
-func (app *App) OpenSettings(id string) {
-	app.Plugins.SettingsOf = id
-	app.Go(PageSources)
-}

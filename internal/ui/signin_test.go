@@ -77,6 +77,12 @@ func TestSignInViews(t *testing.T) {
 	}
 	tt := ui.NewTester(view, 1000, 700)
 	tt.Frame()
+	// Neither sign in nor out until the source said who is signed in.
+	if _, ok := tt.AccessByRole(ui.RoleButton, "登录账号"); ok {
+		t.Error("sign-in offered before the account is known")
+	}
+	drain(func() bool { return app.AccountKnown(s) })
+	tt.Frame()
 	if err := tt.Click("登录账号"); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +112,9 @@ func TestSignInViews(t *testing.T) {
 	drain(func() bool { return app.SigningIn == nil && app.Account(s) != nil })
 	tt.Frame()
 	accessOf(t, tt, ui.RoleButton, "退出账号的登录")
+	if !tt.HasText("已登录：小明") {
+		t.Errorf("the card does not say who is signed in: %q", tt.Texts())
+	}
 	side := ui.NewTester(app.sidebar, 220, 600)
 	side.Frame()
 	accessOf(t, side, ui.RoleMenuButton, "片源：账号，已登录：小明")

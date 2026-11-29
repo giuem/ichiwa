@@ -381,7 +381,10 @@ func (app *App) reloadSource(first bool) {
 	app.leaveSource()
 	app.eachFeed((*Feed).reset) // what comes back for the pages dropped is dropped
 	app.cols = map[string]*Collection{}
-	app.Search = &searchState{}
+	// What is typed in the search, and where the focus goes, stay: the
+	// user may have gone to the search as the reload came.
+	was := app.Search
+	app.Search = &searchState{Query: was.Query, Focus: was.Focus}
 	app.Stack = nil
 	app.warmed = false
 	app.reloadNav(first)
@@ -394,9 +397,10 @@ func (app *App) reloadNav(first bool) {
 	src, page := app.Src, app.Page
 	if first {
 		// Nothing of what it showed stays while it loads: its items
-		// may be gone with the settings that showed them.
+		// may be gone with the settings that showed them. The search,
+		// as the app's pages, stays.
 		app.Nav, app.NavErr, app.NavCode = nil, "", ""
-		if !appPage(app.Page) {
+		if !appPage(app.Page) && app.Page != PageSearch {
 			app.Page = ""
 		}
 	}
@@ -415,7 +419,10 @@ func (app *App) reloadNav(first bool) {
 		}
 		app.Nav, app.NavErr, app.NavCode = nav, "", ""
 		if first {
-			app.srcPage = startPage(nav, "", false)
+			// From its first page, unless the user went to another,
+			// or the search, as it reloaded: one it still has.
+			want := ternary(app.Page == PageSearch, PageSearch, page)
+			app.srcPage = startPage(nav, want, app.HasCap(source.CapSearch))
 			if !appPage(app.Page) {
 				app.Page, app.Lib.Page = app.srcPage, app.srcPage
 			}
