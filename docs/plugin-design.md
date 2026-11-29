@@ -10,17 +10,20 @@
 
 要做到：
 
-- 第三方不改一集就能接入一个视频平台：导航、列表、筛选、排行、详情、播放，可选搜索和弹幕。
-- 插件只能访问它声明的网络地址，碰不到本机文件、局域网、观看记录和其他插件的数据。
+- 第三方不改一集就能接入一个视频平台：导航、列表、筛选、排行、详情、播放，可选搜索、弹幕和登录。
+- 也能接入用户自己的服务器（比如局域网里的媒体服务器），地址由用户在插件设置里填。
+- 插件只能访问它声明的网络地址，碰不到本机文件、观看记录和其他插件的数据；局域网只能访问用户在设置里填的那台服务器。
 - 插件出错只影响它自己：超时、抛错、返回脏数据，界面都给出能看懂的提示。
 - 旧插件在新版一集上能用；新插件在旧版一集上尽量能用，用不了时提示更新一集。
 
 v1 不做：
 
-- 登录账号、付费解锁。锁住的集显示锁，不能播。
+- 付费解锁。`vip`、`paid` 的集显示锁，不能播。
 - 插件自定义界面、脚本、样式。
 - 插件改写播放数据流。解密只支持第 7 节列出的标准方案。
 - 字幕、多音轨、直播。模型里给它们留了位置（第 12 节），v1 宿主忽略。
+- 插件启动本机程序。看视频用不上，而且有了它插件就能做用户能做的任何事。
+- 插件界面文字的多语言。一集只有中文界面。
 - 片源以外的插件种类（主题、语言包）。清单的 `kind` 留着以后扩展。
 
 ## 2. 宿主分层
@@ -55,6 +58,9 @@ type Source interface {
 	Suggest(ctx context.Context, query string) ([]string, error)
 	Danmaku(ctx context.Context, r DanmakuRequest) (*DanmakuPage, error)
 	Refresh(ctx context.Context, ids []string) ([]Card, error)
+	Account(ctx context.Context) (*Account, error) // 没登录时返回 nil
+	SignIn(ctx context.Context) (*Account, error)
+	SignOut(ctx context.Context) error
 }
 ```
 
@@ -99,12 +105,17 @@ plugin.zip
   "license": "MIT",
   "homepage": "https://github.com/someone/ichiwa-example",
   "permissions": {
-    "network": ["api.example.com", "*.cdn-example.com"]
+    "network": ["api.example.com", "*.cdn-example.com", "{setting:server}"]
   },
-  "images": {
-    "headers": { "Referer": "https://www.example.com/" }
-  },
-  "capabilities": ["search", "search.suggest", "search.home", "danmaku", "refresh"]
+  "requestHeaders": [
+    { "hosts": ["img.example.com"], "kinds": ["image"], "headers": { "Referer": "https://www.example.com/" } },
+    { "hosts": ["{setting:server}"], "headers": { "Authorization": "Bearer {storage:token}" } }
+  ],
+  "settings": [
+    { "key": "server", "label": "服务器地址", "type": "url", "placeholder": "http://192.168.1.10:8096", "required": true },
+    { "key": "quality", "label": "默认清晰度", "type": "select",
+      "options": [{ "value": "", "label": "自动" }, { "value": "720", "label": "720P" }] }
+  ]
 }
 ```
 
@@ -116,9 +127,26 @@ plugin.zip
 | `version` | 语义化版本，和 Release 标签 `v<version>` 一致 |
 | `apiVersion` | 协议大版本，目前是 `1`。宿主不支持的大版本拒绝安装 |
 | `minAppVersion` | 可选。用到某个版本才加入的宿主 API 时填。格式同一集的版本号 `YYYY.MDD.N`，逐段按数字比较 |
-| `permissions.network` | 插件能访问的主机：精确域名，或 `*.example.com`（必须是可注册域名的子域）。只能是 ASCII（国际化域名写 punycode）；不能写 IP（包括 `0x08.0x08.0x08.0x08` 这类变形写法）、`localhost`、端口 |
-| `images.headers` | 可选。宿主下载图片时附带的请求头，只允许 `Referer`、`User-Agent`、`Origin` |
-| `capabilities` | 可选能力，见第 5 节 |
+| `permissions.network` | 插件能访问的主机，三种写法：精确域名或 `*.example.com`（必须是可注册域名的子域），只能是 ASCII（国际化域名写 punycode），不能写 IP（包括 `0x08.0x08.0x08.0x08` 这类变形写法）、`localhost`、端口；`*` 表示任何公网主机，只能单独写；`{setting:<key>}` 表示用户在设置项 `<key>`（`type` 必须是 `url`）里填的那台服务器，见第 11 节 |
+| `requestHeaders` | 可选，最多 16 项。宿主替插件请求图片（`image`）和媒体（`media`：`mp4` 下载、`hls` 代理的全部请求）时附带的请求头，见第 11 节 |
+| `images.headers` | 旧写法，等于一项 `{ "hosts": <network 里的全部域名>, "kinds": ["image"], "headers": ... }`。和 `requestHeaders` 同时写时忽略它 |
+| `settings` | 可选，最多 16 项。用户在片源管理里填的设置，插件用 `host.setting(key)` 读，见下 |
+| `capabilities` | 可选，旧写法。宿主按导出的函数判断能力，见第 5 节 |
+
+`settings` 的每一项：
+
+| 字段 | 规则 |
+| --- | --- |
+| `key` | `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`，不能重复 |
+| `label` | 必需，≤ 16 字 |
+| `help` | 可选，显示在控件下面的一句说明，≤ 80 字 |
+| `link` | 可选，`https` 地址，显示成 `help` 后面的“获取”链接（比如申请 API 密钥的页面） |
+| `type` | `text`（默认）、`password`、`boolean`、`select`、`url`。不认识的类型、`options` 不合格的 `select` 按 `text` 处理 |
+| `placeholder` | 可选，≤ 40 字 |
+| `options` | `select` 必需：`{ value, label }` 的数组，1 到 32 项；`value` 可以为空串，`value` 和 `label` 都不能重复 |
+| `required` | 可选。必填项没填时，片源不能浏览，见第 14 节 |
+
+设置的值都是字符串，`boolean` 存 `"true"` 或 `"false"`，没填时 `host.setting` 返回 `undefined`。`url` 必须是 `http` 或 `https` 的绝对地址，可以带端口和路径，不能带用户名密码；保存时去掉末尾的 `/`。`password` 的值在界面上遮住，和其他设置一样存在插件自己的数据里，不进系统钥匙串。值改了以后，进行中的调用不受影响，之后的调用读到新值；宿主清空这个片源的页面缓存，从导航的第一项重新加载。
 
 清单里不认识的字段忽略；不认识的能力忽略，对应功能不显示。这样新插件在旧版一集上能用基础功能。
 
@@ -133,7 +161,7 @@ plugin.zip
 | `media(req)` | 媒体详情：简介、演职人员、季、全部剧集、相关推荐 |
 | `play(req)` | 一集的播放地址 |
 
-可选能力在 `capabilities` 里声明，声明了就必须导出对应函数。安装时只编译不执行就能检查：
+可选能力由导出的函数决定：导出了哪个函数，就有对应的能力；没导出的，界面上不出现相关入口。安装时只编译不执行就能检查。清单里旧的 `capabilities` 仍然认：声明了却没导出对应函数的，拒绝安装。
 
 | 能力 | 函数 | 界面 |
 | --- | --- | --- |
@@ -142,6 +170,7 @@ plugin.zip
 | `search.home` | `searchHome()` | 搜索框为空时显示的热搜榜等分区，需要 `search` |
 | `danmaku` | `danmaku(req)` | 弹幕开关、D 快捷键 |
 | `refresh` | `refresh(req)` | 按 ID 批量取卡片：补全缺图的卡片，刷新追剧的更新进度 |
+| `account` | `account()`、`signIn()`、`signOut()`，三个都要导出 | 片源管理里的登录、退出登录，侧栏片源切换处显示登录的账号；见第 8 节“登录” |
 
 每个函数接收一个 JSON 对象，返回一个 JSON 对象，或者它的 Promise。
 
@@ -150,6 +179,8 @@ plugin.zip
 用 TypeScript 写；插件 SDK 附带同样的 `index.d.ts`，Go 侧结构一一对应。JSON 字段用 camelCase。
 
 约定：时长和弹幕时间用秒，可以有小数；时间点用 Unix 秒；可选字段省略或给 `null` 都行；字符串首尾空白会被去掉；所有 URL 必须是 `http` 或 `https`，主机在 `permissions.network` 内。
+
+图片地址可以用 `{size}` 说明尺寸放在哪里，给能按尺寸出图的图片服务用：`https://img.example.com/cover.jpg?w={size}`、`https://img.example.com/{size}/cover.jpg`。宿主把它换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），查询串里被 `URL` 写成的 `%7Bsize%7D` 也算。旧版一集会原样请求 `{size}`，用它的插件要写 `minAppVersion`。不用它时，尽量给 800 像素左右的图：宿主要下载并解码整张图。
 
 ### 卡片
 
@@ -273,7 +304,7 @@ interface Episode {
 }
 ```
 
-宿主行为：本季最后一集播完后，如果自动连播开着，接着播 `seasons` 里下一个 `available` 季的第一集。`lock` 的集显示锁，点了提示原因，自动连播跳过。
+宿主行为：本季最后一集播完后，如果自动连播开着，接着播 `seasons` 里下一个 `available` 季的第一集。`lock` 的集显示锁，点了提示原因，自动连播跳过。`lock: "login"` 的集在有 `account` 能力的片源里，点了提示登录并给出登录按钮，登录后宿主重新调用 `media`。
 
 ### 各函数的输入输出
 
@@ -344,6 +375,7 @@ interface Stream {
 - 媒体地址和跳转后的地址都必须在 `permissions.network` 内。
 - `mp4`：宿主下载到缓存后播放；有 `encryption` 时下载完解密。以后可以改成边下边播，协议不变。
 - `hls`：宿主起一个只监听 127.0.0.1 的回环代理，替播放器附加请求头。播放列表、分段、HLS 标准 AES-128 的密钥请求都经过代理，同样受白名单约束。
+- 请求媒体时，`Stream.headers` 和清单 `requestHeaders` 里 `kinds` 含 `media` 的同时生效，同名的以 `Stream.headers` 为准。
 - 挑流：先去掉设备放不了的编码，再选短边不超过 `maxHeight` 里最高的；没有就放宽分辨率。
 
 ## 8. 宿主 API
@@ -382,10 +414,37 @@ interface Host {
   };
   device(): { platform: "macos" | "windows" | "linux" | "tvos"; appVersion: string; locale: string };
   error(code: ErrorCode, message?: string, extra?: { retryAfter?: number }): Error;
+
+  setting(key: string): string | undefined;  // 用户填的设置，见第 4 节 settings；清单里没有的 key 返回 undefined
+  openURL(url: string): void;                // 在用户的浏览器里打开 https 网页；只在 signIn 里可用，别处调用抛错
+
+  // 以下只在 signIn 调用里可用，别处调用抛错。见下面的“登录”
+  signInPrompt(o: { qr?: string; text?: string }): void;
+  webSignIn(o: { url: string; cookiesOf: string; until: string[]; userAgent?: string }): Promise<{ cookie: string }>;
+  waitForRedirect(o: { port: number; path?: string }): Promise<Record<string, string>>;
 }
 
 type Bytes = string | Uint8Array;  // 字符串按 UTF-8 编码
 ```
+
+### 登录
+
+有 `account` 能力的片源可以登录。账号的凭据由插件自己存在 `host.storage` 里，宿主不经手。
+
+```ts
+interface Account { id: string; name: string; image?: string } // name ≤ 32 字
+account(): Account | null    // 现在登录的账号；宿主在启用片源、登录、退出登录后调用，结果缓存到下次登录状态变化
+signIn(): Account            // 用户点了“登录”；完成登录后返回账号，用户取消时宿主中断这次调用
+signOut(): void              // 用户点了“退出登录”；插件清掉自己存的凭据
+```
+
+`signIn` 的超时是 5 分钟，期间宿主显示登录窗口，有“取消”按钮。插件用下面三种办法之一让用户完成登录：
+
+- **扫码**：`host.signInPrompt({ qr, text })` 让登录窗口显示二维码（`qr` 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字），然后插件自己轮询平台的扫码状态。可以多次调用来换码。
+- **网页登录**：`host.webSignIn({ url, cookiesOf, until })` 在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内）。这个窗口的网页数据和别处隔离，关闭后丢弃。`until` 列出的 Cookie 全部出现后，窗口关闭，返回请求 `cookiesOf`（必须在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时抛出取消。
+- **浏览器跳转**（OAuth）：`host.waitForRedirect({ port, path })` 在 `127.0.0.1:<port>` 上等一次跳转，返回跳转地址的查询参数；插件先用 `host.openURL` 打开授权页。`port` 在 1024 到 65535 之间，等到一次请求或 `signIn` 结束就关闭监听。
+
+插件抛 `host.error("signIn")` 表示这次请求要先登录：宿主提示登录并给出按钮，登录后重新调用。
 
 `console.log` 等写进这个插件自己的日志（每个插件保留最近 1 MiB），在插件设置里可以查看和导出，方便用户报问题。
 
@@ -407,26 +466,32 @@ type Bytes = string | Uint8Array;  // 字符串按 UTF-8 编码
 | `rateLimited` | 被平台限流 | 等 `retryAfter` 秒（默认 30）后才允许重试，显示倒计时 |
 | `notFound` | ID 不存在 | 从列表移除；记录里标为“已不存在” |
 | `network` | 连不上平台 | 提示检查网络，可以立即重试 |
+| `setup` | 设置没填或填得不对（比如服务器地址错了、密钥失效） | 显示原因和“打开设置”按钮，跳到片源管理里这个插件的设置 |
+| `signIn` | 要先登录 | 显示原因和“登录”按钮；没有 `account` 能力的片源按 `plugin` 处理 |
 | `plugin` | 其他错误、超时、返回的数据不合格 | 提示“片源出错”，带插件日志入口 |
 
 `message` 会显示给用户：写给普通用户看的一句话，不超过 120 字。网络中断、超时、取消由宿主自己判断，插件不用报告。
 
 ## 11. 网络和安全
 
-- `fetch` 只能访问 `permissions.network` 里的主机，每次跳转重新检查，最多 10 跳；跳到别的主机时去掉 `Authorization`、`Cookie` 请求头。
-- **建立连接时检查解析出的 IP**：环回、私有网段、链路本地、CGNAT、组播、未指定地址、云服务元数据地址一律拒绝。只比对域名不够：插件作者控制的域名可以解析到内网。
+- `fetch` 只能访问 `permissions.network` 里的主机，每次跳转重新检查，最多 10 跳；跳到别的主机时去掉 `Authorization`、`Cookie` 请求头。`*` 放行任何公网主机。
+- **建立连接时检查解析出的 IP**：环回、私有网段、链路本地、CGNAT、组播、未指定地址、云服务元数据地址一律拒绝。只比对域名不够：插件作者控制的域名可以解析到内网。`*` 也一样。
+- **用户的服务器**：`{setting:<key>}` 放行用户在这个设置里填的地址的协议、主机和端口（没写端口按协议的默认端口），只放行这一个，主机可以是 IP、`localhost`、局域网里的名字，解析出的 IP 不检查（链路本地和云服务元数据地址除外，任何时候都拒绝）。设置没填或不是合格的地址时，什么都不放行。跳转到别的地址时按普通规则检查。
+- **`requestHeaders`**：`hosts` 是精确域名、`*.example.com` 或 `{setting:<key>}`，每一项都必须在 `permissions.network` 内，不能写 `*`；`kinds` 是 `image`、`media` 的子集，省略时两种都算。允许的请求头：`Referer`、`Origin`、`User-Agent`、`Cookie`、`Authorization` 和 `X-` 开头的。值里的 `{setting:<key>}`、`{storage:<key>}` 在发出请求时换成当时的设置值、`host.storage` 值；有占位符没有值的（比如还没登录），这个请求头不发。跳转到别的主机时不带。值里带换行的整项丢弃。
+- 一个主机同时符合几项 `requestHeaders` 时，按清单里的顺序合并，同名的以后面的为准。
 - 每个插件有自己的 Cookie 存储，只在内存里，按标准规则保存响应的 `Set-Cookie`、附加到之后的请求；请求自己带了 `Cookie` 头时（值为空也算），宿主不再附加存储里的，也不发送空的 `Cookie` 头。需要长期保存的令牌放 `host.storage`。
-- 图片和媒体地址受同一份白名单约束；宿主请求它们时不带插件的 Cookie。
+- 图片和媒体地址受同一份白名单约束；宿主请求它们时不带插件 Cookie 存储里的 Cookie，只带 `requestHeaders` 和 `Stream.headers` 给的。
 - 插件看不到观看记录、追剧、设置和其他插件的数据，不能读写文件、启动进程、调用系统接口。
 
-插件仍然能做到、安装时要告诉用户的：把用户的搜索词和观看的内容发给它声明的服务器；返回误导性的内容；消耗流量。
+插件仍然能做到、安装时要告诉用户的：把用户的搜索词和观看的内容发给它声明的服务器；返回误导性的内容；消耗流量。写了 `*` 的，安装时另外提示“可以访问任何网站”；写了 `{setting:…}` 的，提示“会访问你在设置里填的服务器，可以是局域网里的”。
 
 ## 12. 兼容和演进
 
 - 协议大版本 `apiVersion` 只在不兼容时才升。其余改动只加不减：新字段、新能力、新宿主 API。
 - 宿主忽略不认识的字段、枚举值和能力，所以插件可以放心多返回东西。
 - 插件用到新的宿主 API 时写 `minAppVersion`，旧版一集会提示“需要更新一集”，而不是运行到一半出错。
-- 留给以后的扩展：`Stream.subtitles`、`Stream.audioTracks`、`Media.live`、登录能力 `account`（扫码登录，凭据存 `host.storage`，锁住的集登录后能播）。
+- 留给以后的扩展：`Stream.subtitles`、`Stream.audioTracks`、`Media.live`。
+- 新加的东西（`settings`、`requestHeaders`、`*` 和 `{setting:…}`、`account`、`setup` 和 `signIn` 错误、图片的 `{size}`、按导出判断能力）都在同一个 `apiVersion: 1` 里；用到它们的插件写 `minAppVersion`。旧版一集忽略不认识的清单字段，但遇到不认识的 `network` 写法会拒绝安装，所以用到 `*` 或 `{setting:…}` 的插件必须写 `minAppVersion`。
 
 ## 13. 发布、安装和更新
 
@@ -512,7 +577,7 @@ jobs:
 - 检查第三方插件包时，编译在子进程里做（限制栈 64 MiB、内存 512 MiB、时间），通过后才在一集或生成器的进程里编译：编译器递归处理运算符，几 KB 的 `1**1**…` 就能让 Go 运行时栈溢出，这种错误恢复不了。插件包里的 JavaScript 总共不超过 4 MiB，图标不超过 1 MiB、边长不超过 4096。
 - `hongguo` 这个 `id` 一集自己也绑定到 `giuem/ichiwa-hongguo`，索引里没有它或读不到索引时也一样：别的仓库发布的 `hongguo` 装不上。
 - 一集安装时仍然按第 1 步自己检查下载的包：`url` 不是上面的格式、`sha256` 对不上、清单的 `id` 或 `version` 和索引不同，都拒绝安装，提示“插件包和列表里的不一致，稍后再试”。索引只是目录，不是信任的来源。
-- 官网插件页把这些文字都当作第三方内容：只以纯文本显示；换行和控制字符换成空格，双向控制、零宽空格、标签字符这类看不见的格式字符直接删掉（保留 emoji 和一些文字要用的 ZWJ、ZWNJ）；链接只指向 `https://github.com/<repo>`；图标只接受 `plugin-icons/<id>.png` 和作者的 GitHub 头像。`network` 的每一项都照原文列出：页面按一集的规则（`internal/netguard` 的 `ValidPattern`，公共后缀那一条除外）认不出的项排在最前面并标出“无法识别”，不会隐藏，也不会因此显示成“不访问网络”；`network` 不是数组时不给安装入口。
+- 官网插件页把这些文字都当作第三方内容：只以纯文本显示；换行和控制字符换成空格，双向控制、零宽空格、标签字符这类看不见的格式字符直接删掉（保留 emoji 和一些文字要用的 ZWJ、ZWNJ）；链接只指向 `https://github.com/<repo>`；图标只接受 `plugin-icons/<id>.png` 和作者的 GitHub 头像。`network` 的每一项都照原文列出，`*` 写成“任何网站”，`{setting:<key>}` 写成“你在设置里填的服务器”：页面按一集的规则（`internal/netguard` 的 `ValidPattern`，公共后缀那一条除外）认不出的项排在最前面并标出“无法识别”，不会隐藏，也不会因此显示成“不访问网络”；`network` 不是数组时不给安装入口。
 
 屏蔽：
 
@@ -558,10 +623,20 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 1. 下载 `plugin.zip`，记下 SHA-256；检查清单、路径、导出函数，不执行代码。
 2. 告诉用户：名称、来源仓库、版本、许可、要访问的主机，以及第 11 节末尾那段话。
 3. 用户确认后原子写入，`id` 和仓库绑定；之后同一 `id` 只接受这个仓库的更新。
+4. 装好后切到“已安装”，滚到这个插件，用强调色描边标出，直到用户离开这一页。有必填设置的，直接展开它的设置。
+
+从本机安装（片源管理的“+”菜单里“从文件夹安装…”“从 zip 安装…”）：
+
+- 按第 1 步检查后，同样要用户确认。确认框标出“从本机安装，没有经过插件列表核对”，来源写文件夹或 zip 的路径。
+- 读得到索引时照样核对 `blocked` 的 `id`；`id` 在索引里属于某个仓库、或已经装了来自某个仓库的同一 `id` 时，拒绝安装，提示“已有同名的插件来自 <repo>”。
+- 装好的插件不绑定仓库，不检查更新，片源管理里写“来自本机”；再从本机装一次就是更新（权限变多时同样先确认）。卸载后可以装来自仓库的同一 `id`。
+- 和开发者模式不同：复制一份进插件目录，原来的文件夹改了也不影响。
+
+不在索引里的仓库没有 Release，或者最新 Release 没有 `plugin.zip` 时，取默认分支最新提交的源码包（`https://codeload.github.com/<repo>/zip/<commit>`，提交从 `https://github.com/<repo>/commits/HEAD.atom` 得知），要求仓库根目录有 `plugin.json` 并通过第 1 步的检查。版本号照用清单的 `version`；之后的更新检查也按提交，清单 `version` 变大时才算有新版本。确认框标出“这个仓库没有发布版本，装的是最新的源码”。
 
 更新：
 
-- 每天检查一次。要访问的主机没有增加时自动更新；增加了就在插件列表里提示，用户确认后才更新。
+- 每天检查一次，片源管理的“检查更新”和单个插件“⋯”菜单里的“检查更新”随时检查。要访问的主机没有增加时自动更新；增加了就在插件卡片上提示，用户确认后才更新。从具体的主机变成 `*`、新加 `{setting:…}`、新加 `requestHeaders` 里带 `Cookie` 或 `Authorization` 的主机，都算增加。单个插件检查的结果写在它的卡片上：“正在检查…”“已是最新”“检查失败”。
 - 被屏蔽的插件（索引的 `blocked`）不再更新，见上面的“屏蔽”。
 - 先写到暂存位置，检查通过再替换；失败保留旧版本。
 - 插件可以停用、卸载。卸载删掉插件包和它的 `host.storage`；观看记录和追剧保留，片源显示不可用，重新安装后接上。
@@ -591,9 +666,38 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 | 详情播放页 | 播放器、选集（长剧按 50 集分段）、选季、简介、演职人员、相关推荐分区 |
 | 搜索页 | 输入框、联想词、`searchHome` 的分区、结果 |
 | 记录页 | 继续观看、追剧，跨片源，卡片上标出片源 |
-| 片源管理 | 已安装（启用、停用、更新、卸载、日志）、发现（插件索引）、从仓库安装、开发者模式 |
+| 片源管理 | 见下 |
 
 没有某项能力时，相关入口、按钮和快捷键全部隐藏，不显示灰掉的按钮。
+
+侧栏的片源切换：登录了的片源在名称下面小字写账号名；有必填设置没填的，名称旁有强调色圆点。必填设置没填时，这个片源的页面不调用插件，显示“填好设置后才能浏览”和“打开设置”按钮（跳到片源管理里这个插件的卡片，展开设置）。
+
+### 片源管理
+
+标题行：标题“片源”，右边是分段控件“已安装 | 发现”和“+”按钮。切换分段不新增返回历史：返回回到进入片源管理之前的页面。“+”菜单：
+
+- 从 GitHub 安装…：弹出对话框，一个输入框（`owner/repo` 或仓库地址），回车或“安装”开始检查，出错写在输入框下面。`ichiwa://install-plugin` 链接打开的也是这个对话框，仓库已经填好、已经开始检查。
+- 从文件夹安装…、从 zip 安装…：系统的打开对话框，选好后弹出确认框。
+- 开发者模式…：打开开发者模式的对话框（选文件夹、重新加载、关闭、加载错误）。开着时，“已安装”最上面是开发中的插件的卡片，标着“开发者模式”。
+
+**已安装**：每个插件一张卡片，按片源切换里的顺序。卡片头部一行：
+
+- 左：图标（插件没给图标时，来自仓库的用仓库主人的 GitHub 头像，来自本机的用名称首字和按 `id` 定的颜色）。
+- 中：名称和版本；下一行“来自 owner/repo”（点了在浏览器里打开仓库）或“来自本机”，登录了的接着写“· 已登录：<账号名>”。再下面按需要显示一行提示，强调色加圆点：必填设置没填（“填好设置后才能浏览”）、被移出插件列表、新版本要更多权限、加载失败的原因、更新失败的原因，或者检查更新的结果。
+- 右：按需要显示“更新到 <版本>”、“登录”（主按钮）或“退出登录”；然后是“⋯”菜单（检查更新、日志、在访达中显示、卸载…）；最后是开关。
+
+关掉的插件，卡片除了右边的控件都变淡。打开的插件，头部下面隔一条细线是卡片的正文，和名称左对齐：
+
+- 权限：地球图标加一行字，“可以访问 a.com、b.com”（超过 3 个写“可以访问 a.com、b.com 等 N 个网站”，点了展开全部）、“可以访问任何网站”或“会访问你在设置里填的服务器”。
+- 设置：按清单顺序，窗口够宽时两列。`text`、`url`、`password` 是输入框，回车或离开输入框时保存；`password` 遮住内容，旁边有“显示”按钮；`boolean` 是开关、`select` 是下拉菜单，改了马上保存。`url` 不合格时不保存，输入框下面写原因。`help` 写在控件下面，有 `link` 时后面跟“获取”链接。保存失败时控件恢复原来的值，下面写原因。
+
+加载失败的插件也有卡片，正文只有原因，“⋯”菜单里多一项“重新安装”（来自本机的没有）。
+
+卸载前确认：“卸载 <名称>？插件和它保存的数据会删掉；观看记录和追剧保留，重新安装后接上。”
+
+**发现**：插件索引里的插件，卡片网格（每张至少 260 宽）。上方一行说明“片源插件是别人写的，只装你信任的。”和搜索框；搜索在本地按名称、描述、仓库过滤，边输入边过滤。卡片：图标、名称、“owner”，两行描述，底部是版本和右边的“安装”（正在下载时写“正在下载…”）、“已安装”或“需要更新一集”。点名称在浏览器里打开仓库。索引读不到、正在读、不是最新的时候，网格的位置显示对应的说明和“重试”。
+
+确认框（安装和要更多权限的更新共用）：标题“安装 <名称> <版本>？”或“更新 <名称> 到 <版本>？”；一行来源；先是宿主的提醒（第 11 节末尾那段话，`*`、`{setting:…}` 的额外提示，从本机安装、不在插件列表里、装的是源码的标注），再是权限列表（更新新增的排在前面并标出“新增”），最后才是插件自己写的描述，每段限一两行，免得插件的文字冒充一集的话。窗口小时权限列表滚动，按钮始终看得见。
 
 ## 15. 红果插件
 
