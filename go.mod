@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/MoeForge/moejs v0.1.1
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.10.1-0.20261129015850-594011279f48
 	github.com/gen2brain/heic v0.7.2
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.59.0
