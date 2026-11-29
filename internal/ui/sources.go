@@ -131,7 +131,7 @@ func (app *App) guidePage(c *ui.Context) {
 		ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {
 			if legacy {
 				busy := st.Preparing != "" || st.Installing
-				app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(busy).OnClick(app.InstallLegacy)
+				app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(st.Busy()).OnClick(app.InstallLegacy)
 				app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 			} else {
 				app.primary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })

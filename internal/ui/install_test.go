@@ -292,3 +292,47 @@ func TestSourcesPageInstallsFromThisComputer(t *testing.T) {
 	accessOf(t, tt, ui.RoleButton, "从文件夹安装…")
 	accessOf(t, tt, ui.RoleButton, "从 zip 安装…")
 }
+
+// The path of a plugin from this computer shows cleaned, its file name
+// kept; an older version from there is not an update.
+func TestOfferDialogLocalPath(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.9.0"}
+	long := "/Users/me/" + strings.Repeat("深层目录/", 40) + "evil‮gpj.zip\nfake"
+	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "1.0.0", Package: &plugin.Package{Manifest: man}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	if strings.ContainsRune(text, '‮') || !strings.Contains(text, "evilgpj.zip fake") || !strings.Contains(text, "…") {
+		t.Errorf("path shows as %q", text)
+	}
+	accessOf(t, tt, ui.RoleHeading, "安装“我的片源”？")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "更新"); ok {
+		t.Error("an older version is an update")
+	}
+}
+
+// What is checked from this computer shows below its buttons, not below
+// the field of repositories.
+func TestLocalStatusShowsApart(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Go("sources")
+	app.Plugins.LocalErr = "已有同名的插件来自 a/b"
+	tt := ui.NewTester(app.content, 1000, 900)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleAlert, "已有同名的插件来自 a/b")
+	texts := tt.Texts()
+	at := func(s string) int {
+		for i, x := range texts {
+			if x == s {
+				return i
+			}
+		}
+		t.Fatalf("no %q", s)
+		return -1
+	}
+	if at("已有同名的插件来自 a/b") < at("从本机安装") {
+		t.Error("the error of this computer shows above its section")
+	}
+}

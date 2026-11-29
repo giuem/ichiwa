@@ -36,7 +36,7 @@ func (app *App) addSection(c *ui.Context) {
 				ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").Grow(1).MaxWidth(360).
 					OnSubmit(func() { app.PrepareInstall(st.Repo) })
 				app.secondary(c.Key("repo-install"), nil, ternary(busy, "正在检查…", "安装")).Label("从仓库安装").
-					Disabled(st.Preparing != "" || st.Installing).OnClick(func() { app.PrepareInstall(st.Repo) })
+					Disabled(st.Busy()).OnClick(func() { app.PrepareInstall(st.Repo) })
 			})
 			if st.Preparing != "" && !busy {
 				ui.Text(c, "正在检查 "+st.Preparing+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
@@ -51,10 +51,15 @@ func (app *App) addSection(c *ui.Context) {
 			ui.Text(c, "从本机安装").FontSize(13).FontWeight(600).TextColor(p.text)
 			ui.Text(c, "装自己写的或别人发给你的插件：复制一份进一集，不经过插件列表核对。").FontSize(12.5).TextColor(p.muted)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				busy := st.Preparing != "" || st.Installing
-				app.secondary(c.Key("local-folder"), nil, "从文件夹安装…").Disabled(busy).OnClick(app.pickLocalFolder)
-				app.secondary(c.Key("local-zip"), nil, "从 zip 安装…").Disabled(busy).OnClick(app.pickLocalZip)
+				app.secondary(c.Key("local-folder"), nil, "从文件夹安装…").Disabled(st.Busy()).OnClick(app.pickLocalFolder)
+				app.secondary(c.Key("local-zip"), nil, "从 zip 安装…").Disabled(st.Busy()).OnClick(app.pickLocalZip)
 			})
+			if st.LocalBusy != "" {
+				ui.Text(c, "正在检查 "+st.LocalBusy+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
+			}
+			if st.LocalErr != "" {
+				ui.Text(c, st.LocalErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+			}
 		})
 		ui.Text(c, "插件列表").FontSize(13).FontWeight(600).TextColor(p.text).Margin(6, 0, 0)
 		app.indexList(c, 0)
@@ -134,7 +139,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 		case st.Preparing == e.Repo:
 			ui.Text(c, "正在下载…").FontSize(12).TextColor(p.muted)
 		default:
-			pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Label("安装" + e.Name).Disabled(st.Preparing != "" || st.Installing).
+			pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Label("安装" + e.Name).Disabled(st.Busy()).
 				OnClick(func() { app.PrepareInstall(e.Repo) })
 		}
 	})
@@ -166,7 +171,7 @@ func (app *App) offerDialog(c *ui.Context) {
 	switch {
 	case o.Reinstall:
 		verb = "重新安装"
-	case update:
+	case update && plugin.CompareVersions(m.Version, o.Installed) > 0:
 		verb = "更新"
 	}
 	title := verb + "“" + m.Name + "”？"
@@ -184,7 +189,14 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
-				ui.Text(c, ternary(o.Local != "", "来自 "+o.Local, "来自 github.com/"+o.Repo)).FontSize(12.5).TextColor(p.muted).SingleLine()
+				if o.Local != "" {
+					// A path is the user's, but its names may be
+					// anyone's: cleaned, and shortened in the middle,
+					// so that the file's name shows.
+					ui.Text(c, "来自 "+shortPath(plugin.CleanText(o.Local, 1024), 90)).FontSize(12.5).TextColor(p.muted).MaxLines(2)
+				} else {
+					ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
+				}
 			})
 		})
 		ui.Column(c).Padding(0, 24, 12).Gap(8).Shrink(0).Children(func() {
@@ -263,6 +275,16 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
 		})
 	})
+}
+
+// shortPath is p at most max characters, what is cut out of its middle.
+func shortPath(p string, max int) string {
+	r := []rune(p)
+	if len(r) <= max {
+		return p
+	}
+	head := max / 3
+	return string(r[:head]) + "…" + string(r[len(r)-(max-head-1):])
 }
 
 // orderHosts puts the hosts an update adds first.

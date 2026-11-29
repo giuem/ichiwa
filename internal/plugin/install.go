@@ -73,6 +73,19 @@ type Offer struct {
 // id.
 func (o *Offer) Blocked(idx *Index) bool { return idx.Blocks(o.Repo, o.Manifest().ID) }
 
+// Refused is why idx, read again since the plugin was offered, refuses
+// it: its repository or id blocked, or, for a plugin from this computer,
+// its id now of a repository's plugin. nil when it does not.
+func (o *Offer) Refused(idx *Index) error {
+	if o.Blocked(idx) {
+		return ErrBlocked
+	}
+	if e := idx.ByID(o.Manifest().ID); o.Local != "" && e != nil {
+		return sameName(e.Repo)
+	}
+	return nil
+}
+
 // Manifest is the offered plugin's manifest.
 func (o *Offer) Manifest() *Manifest { return o.Package.Manifest }
 
@@ -165,7 +178,10 @@ func (in *Installer) fromIndex(ctx context.Context, e *IndexEntry) (*Offer, erro
 // may be neither blocked nor another repository's. A repository with no
 // release, or none with a plugin.zip, installs from source.
 func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string) (*Offer, error) {
-	if version == "" {
+	// Only a first install falls back to the source: an update of a
+	// release is of a release.
+	first := version == ""
+	if first {
 		var err error
 		version, err = in.Fetcher.LatestVersion(ctx, repo)
 		if errors.Is(err, errNoRelease) {
@@ -179,7 +195,10 @@ func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version 
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == 404 {
-			return in.fromSource(ctx, idx, repo, "")
+			if first {
+				return in.fromSource(ctx, idx, repo, "")
+			}
+			return nil, errors.New("这个仓库的最新发布里没有 plugin.zip")
 		}
 		return nil, err
 	}

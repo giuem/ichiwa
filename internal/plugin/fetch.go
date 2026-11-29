@@ -227,13 +227,22 @@ func (f *Fetcher) LatestVersion(ctx context.Context, repo string) (string, error
 	}
 	loc, err := res.Location()
 	if err != nil {
+		return "", errors.New("读不到这个仓库最新的发布")
+	}
+	// With no release, GitHub redirects to the list of releases; a
+	// repository renamed or moved redirects to its new name, which is
+	// not taken for it: it may be blocked under that name.
+	base := "/" + repo + "/releases"
+	p := strings.TrimSuffix(loc.Path, "/")
+	if strings.EqualFold(p, base) {
 		return "", errNoRelease
 	}
-	_, tag, ok := strings.Cut(loc.Path, "/releases/tag/")
-	if !ok {
-		return "", errNoRelease
+	prefix := base + "/tag/"
+	if len(p) <= len(prefix) || !strings.EqualFold(p[:len(prefix)], prefix) {
+		return "", errors.New("这个仓库改名或转移了，请填它的新名字")
 	}
-	if tag, err = url.PathUnescape(tag); err != nil || !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
+	tag := p[len(prefix):]
+	if !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
 		return "", fmt.Errorf("最新发布的标签 %q 不是 v<版本号>", tag)
 	}
 	return tag[1:], nil

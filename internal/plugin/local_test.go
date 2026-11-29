@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,6 +172,31 @@ func TestInstallFromThisComputerRefuses(t *testing.T) {
 	if _, err := in.PrepareLocal(nil, false, big); err == nil {
 		t.Error("too large")
 	}
+	// Too large, packed: what does not compress.
+	packed := pluginFolder(t, "packed", "1.0.0")
+	noise := make([]byte, MaxZipBytes+1<<20)
+	rand.Read(noise)
+	writeFiles(t, packed, map[string]string{"noise.bin": string(noise)})
+	if _, err := in.PrepareLocal(nil, false, packed); err == nil || !strings.Contains(err.Error(), "超过 8 MiB") {
+		t.Errorf("packed too large: %v", err)
+	}
+	// Too many files.
+	many := pluginFolder(t, "many", "1.0.0")
+	files := map[string]string{}
+	for i := range maxFiles {
+		files[fmt.Sprintf("f/%d.txt", i)] = "x"
+	}
+	writeFiles(t, many, files)
+	if _, err := in.PrepareLocal(nil, false, many); err == nil || !strings.Contains(err.Error(), "文件太多") {
+		t.Errorf("too many files: %v", err)
+	}
+	// A FIFO, which would block a read.
+	fifo := filepath.Join(t.TempDir(), "plugin.zip")
+	if err := syscallMkfifo(fifo); err == nil {
+		if _, err := in.PrepareLocal(nil, false, fifo); err == nil || !strings.Contains(err.Error(), "不是文件夹或 zip 文件") {
+			t.Errorf("fifo: %v", err)
+		}
+	}
 	// No plugin.json, or not a folder or zip.
 	if _, err := in.PrepareLocal(nil, false, t.TempDir()); err == nil {
 		t.Error("empty folder")
@@ -195,10 +221,16 @@ func commit(d byte) string { return strings.Repeat(string(d), 40) }
 // commit c of repo, in a folder as GitHub's archives have it.
 func (g *fakeGitHub) source(t *testing.T, repo, c, id, version string, extra ...zipEntry) {
 	t.Helper()
+	g.sourceOf(t, repo, c, manifestOf(id, version), extra...)
+}
+
+// sourceOf is source with the manifest man.
+func (g *fakeGitHub) sourceOf(t *testing.T, repo, c, man string, extra ...zipEntry) {
+	t.Helper()
 	top := repo[strings.IndexByte(repo, '/')+1:] + "-" + c + "/"
 	entries := []zipEntry{
 		{name: top, mode: os.ModeDir | 0o755},
-		{name: top + "plugin.json", body: manifestOf(id, version)},
+		{name: top + "plugin.json", body: man},
 		{name: top + "index.js", body: stubJS},
 		{name: top + "README.md", body: "readme"},
 		{name: top + ".github/workflows/release.yml", body: "x"},
@@ -262,6 +294,13 @@ func TestInstallFromSource(t *testing.T) {
 	if rec, _ := in.Store.Get("src"); rec.Commit != commit('3') || rec.Version != "0.2.0" {
 		t.Fatalf("updated = %+v", rec)
 	}
+	// One that reaches a new host is offered for the user to agree to.
+	rec, _ = in.Store.Get("src")
+	g.sourceOf(t, "owner/src", commit('4'), manifestOf("src", "0.3.0", "new.example.com"))
+	o, err = in.CheckUpdate(ctx, &Index{}, rec)
+	if err != nil || o == nil || fmt.Sprint(o.Added) != "[new.example.com]" {
+		t.Fatalf("0.3.0: %+v, %v", o, err)
+	}
 	// Blocked, it is not looked at.
 	if _, err := in.CheckUpdate(ctx, &Index{Blocked: Blocked{IDs: []string{"src"}}}, rec); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("blocked: %v", err)
@@ -286,39 +325,96 @@ func TestInstallFromSourceRefuses(t *testing.T) {
 	g := newFakeGitHub(t)
 	in := newInstaller(t, g)
 	ctx := context.Background()
-	cases := map[string]func(){
-		"no plugin.json at the root": func() {
+	cases := map[string]struct {
+		set  func()
+		want string
+	}{
+		"no plugin.json at the root": {want: "仓库根目录没有 plugin.json", set: func() {
 			top := "x-" + commit('1') + "/"
 			zip := makeZip(t, zipEntry{name: top + "sub/plugin.json", body: manifestOf("x", "1.0.0")}, zipEntry{name: top + "sub/index.js", body: stubJS})
 			g.mu.Lock()
 			g.heads["owner/x"], g.sources["owner/x@"+commit('1')] = commit('1'), zip
 			g.mu.Unlock()
-		},
-		"two top folders": func() {
+		}},
+		"two top folders": {want: "源码包的格式不对", set: func() {
 			zip := makeZip(t, zipEntry{name: "a/plugin.json", body: manifestOf("x", "1.0.0")}, zipEntry{name: "b/index.js", body: stubJS})
 			g.mu.Lock()
 			g.heads["owner/x"], g.sources["owner/x@"+commit('2')] = commit('2'), zip
 			g.mu.Unlock()
-		},
-		"a symbolic link": func() {
+		}},
+		"a top folder of ..": {want: "源码包的格式不对", set: func() {
+			zip := makeZip(t, zipEntry{name: "../plugin.json", body: manifestOf("x", "1.0.0")}, zipEntry{name: "../index.js", body: stubJS})
+			g.mu.Lock()
+			g.heads["owner/x"], g.sources["owner/x@"+commit('6')] = commit('6'), zip
+			g.mu.Unlock()
+		}},
+		"a path that leaves it, though left out": {want: `".."`, set: func() {
+			g.source(t, "owner/x", commit('7'), "x", "1.0.0", zipEntry{name: ".hidden/../../x", body: "x"})
+		}},
+		"names that differ in case only": {want: "只差大小写", set: func() {
+			g.source(t, "owner/x", commit('8'), "x", "1.0.0", zipEntry{name: "Index.js", body: stubJS})
+		}},
+		"a symbolic link": {want: "符号链接", set: func() {
 			g.source(t, "owner/x", commit('3'), "x", "1.0.0", zipEntry{name: "l", body: "/etc/passwd", mode: os.ModeSymlink | 0o777})
-		},
-		"an id of the index from another repository": func() {
+		}},
+		"an id of the index from another repository": {want: "owner/taken", set: func() {
 			g.source(t, "owner/x", commit('4'), "taken", "1.0.0")
-		},
-		"a blocked id": func() {
+		}},
+		"a blocked id": {want: ErrBlocked.Error(), set: func() {
 			g.source(t, "owner/x", commit('5'), "evil", "1.0.0")
-		},
+		}},
 	}
 	idx := &Index{Blocked: Blocked{IDs: []string{"evil"}}, Plugins: []IndexEntry{entry("owner/taken", "taken", "1.0.0", []byte("zip"))}}
-	for name, set := range cases {
-		set()
-		if _, err := in.Prepare(ctx, idx, false, "owner/x"); err == nil {
-			t.Errorf("%s: installed", name)
+	for name, c := range cases {
+		c.set()
+		if _, err := in.Prepare(ctx, idx, false, "owner/x"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// No such repository.
-	if _, err := in.Prepare(ctx, idx, false, "owner/none"); err == nil {
-		t.Error("no repository")
+	if _, err := in.Prepare(ctx, idx, false, "owner/none"); err == nil || !strings.Contains(err.Error(), "找不到这个仓库") {
+		t.Errorf("no repository: %v", err)
+	}
+	// A repository renamed: not taken for one with no release, though
+	// its old name has a source.
+	g.source(t, "owner/old", commit('9'), "moved", "1.0.0")
+	g.mu.Lock()
+	g.moved["owner/old"] = "owner/new"
+	g.mu.Unlock()
+	if _, err := in.Prepare(ctx, idx, false, "owner/old"); err == nil || !strings.Contains(err.Error(), "改名或转移") {
+		t.Errorf("renamed: %v", err)
+	}
+	if len(in.Store.List()) != 0 {
+		t.Error("installed")
+	}
+}
+
+// An update of a plugin installed from a release whose latest release
+// has no plugin.zip is an error: it does not turn to the source, which
+// could install any version with no question asked.
+func TestUpdateOfAReleaseDoesNotTurnToTheSource(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	ctx := context.Background()
+	g.release(t, "owner/p", "p", "1.0.0")
+	o, err := in.Prepare(ctx, &Index{}, false, "owner/p")
+	if err != nil || o.Commit != "" {
+		t.Fatalf("offer %+v, %v", o, err)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := in.Store.Get("p")
+	g.mu.Lock()
+	g.latest["owner/p"] = "2.0.0" // with no plugin.zip
+	g.mu.Unlock()
+	for _, v := range []string{"0.5.0", "1.0.0", "9.0.0"} {
+		g.source(t, "owner/p", commit(v[0]), "p", v)
+		if o, err := in.CheckUpdate(ctx, &Index{}, rec); o != nil || err == nil || !strings.Contains(err.Error(), "没有 plugin.zip") {
+			t.Errorf("source at %s: %+v, %v", v, o, err)
+		}
+	}
+	if rec, _ := in.Store.Get("p"); rec.Version != "1.0.0" || rec.Commit != "" {
+		t.Fatalf("record = %+v", rec)
 	}
 }

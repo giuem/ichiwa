@@ -64,6 +64,10 @@ func readLocal(path string) ([]byte, error) {
 		return nil, fmt.Errorf("读不到 %s", path)
 	}
 	if !info.IsDir() {
+		// Nor a FIFO, which would block the read, nor a device.
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s 不是文件夹或 zip 文件", path)
+		}
 		if info.Size() > MaxZipBytes {
 			return nil, fmt.Errorf("插件包超过 %d MiB", MaxZipBytes>>20)
 		}
@@ -148,10 +152,18 @@ func unwrapSource(archive []byte) ([]byte, error) {
 		if top == "" {
 			top = dir
 		}
-		if !ok || dir != top || top == "" {
+		if !ok || dir != top || checkPath(top) != nil {
 			return nil, errors.New("源码包的格式不对")
 		}
-		if rest == "" || strings.HasSuffix(rest, "/") && zf.Mode().IsDir() {
+		if rest == "" {
+			continue
+		}
+		// What is left out is checked too: no path of the archive
+		// may leave it.
+		if err := checkPath(strings.TrimSuffix(rest, "/")); err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(rest, "/") && zf.Mode().IsDir() {
 			continue
 		}
 		if skipped(rest) {

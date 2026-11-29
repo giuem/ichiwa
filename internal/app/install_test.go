@@ -725,9 +725,12 @@ func TestInstallFromThisComputer(t *testing.T) {
 	folder := devFolder(t, "mine")
 
 	app.PrepareLocal(folder)
-	until(func() bool { return st.Preparing == "" })
+	if st.LocalBusy != filepath.Base(folder) || st.Preparing != "" {
+		t.Fatalf("busy %q, preparing %q", st.LocalBusy, st.Preparing)
+	}
+	until(func() bool { return st.LocalBusy == "" })
 	if st.Offer == nil || st.Offer.Local != folder || st.Offer.Listed {
-		t.Fatalf("offer %+v, %q", st.Offer, st.PrepareErr)
+		t.Fatalf("offer %+v, %q", st.Offer, st.LocalErr)
 	}
 	app.ConfirmOffer()
 	until(func() bool { return !st.Installing })
@@ -743,9 +746,9 @@ func TestInstallFromThisComputer(t *testing.T) {
 	// asks first as it reaches a new host.
 	os.WriteFile(filepath.Join(folder, "plugin.json"), []byte(`{"id":"mine","name":"开发中","kind":"source","version":"0.0.2","apiVersion":1,"main":"index.js","permissions":{"network":["dev.example.com","new.example.com"]}}`), 0o644)
 	app.PrepareLocal(folder)
-	until(func() bool { return st.Preparing == "" })
+	until(func() bool { return st.LocalBusy == "" })
 	if st.Offer == nil || st.Offer.Installed != "0.0.1" || fmt.Sprint(st.Offer.Added) != "[new.example.com]" {
-		t.Fatalf("update offer %+v, %q", st.Offer, st.PrepareErr)
+		t.Fatalf("update offer %+v, %q", st.Offer, st.LocalErr)
 	}
 	app.ConfirmOffer()
 	until(func() bool { return !st.Installing })
@@ -775,9 +778,49 @@ func TestInstallFromThisComputer(t *testing.T) {
 		t.Fatalf("from the repository: %+v", rec)
 	}
 	// And then not from this computer.
+	// The error shows where the folder was picked, not under the field
+	// of repositories.
 	app.PrepareLocal(devFolder(t, "mine"))
-	until(func() bool { return st.Preparing == "" })
-	if st.PrepareErr != "已有同名的插件来自 owner/mine" {
-		t.Fatalf("over a repository's: %q", st.PrepareErr)
+	until(func() bool { return st.LocalBusy == "" })
+	if st.LocalErr != "已有同名的插件来自 owner/mine" || st.PrepareErr != "" {
+		t.Fatalf("over a repository's: %q, %q", st.LocalErr, st.PrepareErr)
+	}
+}
+
+// The index lists the id of a plugin from this computer while its dialog
+// is open: confirming refuses it.
+func TestConfirmLocalChecksTheIndexAgain(t *testing.T) {
+	site := newFakeSite(t)
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.LocalBusy == "" })
+	if st.Offer == nil {
+		t.Fatalf("no offer: %q", st.LocalErr)
+	}
+	site.publish(t, "owner/mine", "mine", "1.0.0")
+	st.Index = freshIndex(t, app)
+	app.ConfirmOffer()
+	if st.Offer != nil || app.Toast != "已有同名的插件来自 owner/mine" || len(app.InstalledList()) != 0 {
+		t.Fatalf("offer %+v, toast %q", st.Offer, app.Toast)
+	}
+}
+
+// A record of a plugin from this computer that does not load says to
+// install it from there again.
+func TestUnavailableLocal(t *testing.T) {
+	site := newFakeSite(t)
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	st := &app.Plugins
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.LocalBusy == "" })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	rec := mustRec(t, app, "mine")
+	os.WriteFile(filepath.Join(dir, "plugins", "installed", rec.File), []byte("broken"), 0o600)
+	again, _ := installApp(t, site, dir)
+	if u := again.unavailable("mine", "剧"); !u.Broken || !u.Local {
+		t.Fatalf("unavailable = %+v", u)
 	}
 }

@@ -26,10 +26,11 @@ type fakeGitHub struct {
 	releases map[string]map[string][]byte // repo → version → zip
 	heads    map[string]string            // repo → commit of the default branch
 	sources  map[string][]byte            // repo@commit → source archive
+	moved    map[string]string            // repo → its new name
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
-	g := &fakeGitHub{latest: map[string]string{}, releases: map[string]map[string][]byte{}, heads: map[string]string{}, sources: map[string][]byte{}}
+	g := &fakeGitHub{latest: map[string]string{}, releases: map[string]map[string][]byte{}, heads: map[string]string{}, sources: map[string][]byte{}, moved: map[string]string{}}
 	g.Server = httptest.NewTLSServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.Close)
 	return g
@@ -74,6 +75,10 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	repo := parts[0] + "/" + parts[1]
 	switch {
 	case len(parts) == 4 && parts[3] == "latest":
+		if to, ok := g.moved[repo]; ok {
+			http.Redirect(w, r, "/"+to+"/releases/latest", http.StatusMovedPermanently)
+			return
+		}
 		v, ok := g.latest[repo]
 		if !ok {
 			// A repository with no release, as github.com answers.

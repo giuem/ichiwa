@@ -47,6 +47,11 @@ type InstallState struct {
 	// none; PrepareErr is why it failed.
 	Preparing  string
 	PrepareErr string
+	// LocalBusy is the name of the folder or zip file from this
+	// computer being checked, "" for none; LocalErr is why it failed.
+	// They show where it was picked, apart from the repository's.
+	LocalBusy string
+	LocalErr  string
 	// Offer is a plugin checked and waiting for the user to agree to
 	// install it, or to update to it, which OfferOpen shows.
 	Offer     *plugin.Offer
@@ -224,7 +229,7 @@ func (app *App) setIndex(idx *plugin.Index, stale bool, err error) {
 	// error goes, and the one the app asked for by itself is asked again.
 	if idx != nil && !stale && st.PrepareErr == installErrText(plugin.ErrNoIndex) {
 		st.PrepareErr = ""
-		if st.Preparing == "" && st.Offer == nil {
+		if st.preparing() == "" && st.Offer == nil {
 			app.AskLegacy()
 		}
 	}
@@ -271,8 +276,8 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 		app.Toast = "先处理正在确认的片源"
 		return
 	}
-	if st.Preparing != "" {
-		app.Toast = "正在检查 " + st.Preparing + "，稍等"
+	if name := st.preparing(); name != "" {
+		app.Toast = "正在检查 " + name + "，稍等"
 		return
 	}
 	st.PrepareErr = ""
@@ -335,13 +340,13 @@ func (app *App) PrepareLocal(path string) {
 		app.Toast = "先处理正在确认的片源"
 		return
 	}
-	if st.Preparing != "" {
-		app.Toast = "正在检查 " + st.Preparing + "，稍等"
+	if name := st.preparing(); name != "" {
+		app.Toast = "正在检查 " + name + "，稍等"
 		return
 	}
-	st.PrepareErr = ""
-	st.Preparing = path
-	app.Toast = "正在检查 " + filepath.Base(path) + "…"
+	st.LocalErr = ""
+	st.LocalBusy = plugin.CleanText(filepath.Base(path), 60)
+	app.Toast = "正在检查 " + st.LocalBusy + "…"
 	async(app, func() (*plugin.Offer, error) {
 		// Not to wait long on a network that is down: the index read
 		// before stands in.
@@ -351,10 +356,10 @@ func (app *App) PrepareLocal(path string) {
 		app.dispatch(func() { app.setIndex(idx, stale, err) })
 		return st.inst.PrepareLocal(idx, stale, path)
 	}, func(o *plugin.Offer, err error) {
-		st.Preparing = ""
+		st.LocalBusy = ""
 		if err != nil {
-			st.PrepareErr = installErrText(err)
-			app.Toast = "没装上：" + st.PrepareErr
+			st.LocalErr = installErrText(err)
+			app.Toast = "没装上：" + st.LocalErr
 			return
 		}
 		if st.Offer != nil || st.Installing {
@@ -363,6 +368,18 @@ func (app *App) PrepareLocal(path string) {
 		st.Offer, st.OfferOpen = o, true
 	})
 }
+
+// preparing is what is being downloaded or checked, "" for nothing.
+func (st *InstallState) preparing() string {
+	if st.Preparing != "" {
+		return st.Preparing
+	}
+	return st.LocalBusy
+}
+
+// Busy tells a plugin is being checked or installed: another cannot
+// start meanwhile.
+func (st *InstallState) Busy() bool { return st.preparing() != "" || st.Installing }
 
 // installErrText is what the user is told of a failed install.
 // Errors may hold what a plugin package says, file names included: they
@@ -408,9 +425,9 @@ func (app *App) ConfirmOffer() {
 		return
 	}
 	// The index may have changed while the dialog was open.
-	if o.Blocked(st.Index) {
+	if err := o.Refused(st.Index); err != nil {
 		st.Offer, st.OfferOpen = nil, false
-		app.Toast = plugin.ErrBlocked.Error()
+		app.Toast = err.Error()
 		return
 	}
 	st.Installing = true
@@ -484,6 +501,9 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 	switch {
 	case o.Installed == "" || o.Reinstall:
 		app.Toast = "已安装" + p.Info().Name
+	case plugin.CompareVersions(o.Manifest().Version, o.Installed) < 0:
+		// An older version from this computer.
+		app.Toast = p.Info().Name + "已换成 " + p.Info().Version
 	default:
 		app.Toast = p.Info().Name + "已更新到 " + p.Info().Version
 	}
@@ -506,7 +526,7 @@ func (app *App) applied(o *plugin.Offer, p *plugin.Plugin) {
 // hosts, for the user to agree to.
 func (app *App) ConfirmUpdate(id string) {
 	st := &app.Plugins
-	if o := st.Updates[id]; o != nil && !st.Installing && st.Preparing == "" && st.Offer == nil {
+	if o := st.Updates[id]; o != nil && !st.Busy() && st.Offer == nil {
 		st.Offer, st.OfferOpen = o, true
 	}
 }
