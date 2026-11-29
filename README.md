@@ -12,7 +12,7 @@
 
 它是一个**原生应用**：界面用 [MyGo](https://github.com/egoist/mygo) 的 Native UI 写成，纯 Go、GPU 绘制，不套网页，没有 Electron 和 WebView。安装包只有 6–7 MB，视频交给系统的播放器解码，画面从解码到显示一直留在 GPU 上。
 
-一集**不自带片源**：剧来自片源插件，插件是别人写的，放在 GitHub 上，在应用里从[插件列表](https://ichiwa.giuem.com/plugins.html)一键安装。比如 [红果短剧](https://github.com/giuem/ichiwa-hongguo) 就是一个片源插件。装之前一集会列出插件要访问的网站，你同意了才装；插件在沙箱里运行，看不到你的观看记录和电脑上的文件。
+一集**不自带片源**：剧来自片源插件，插件由各自的作者写，放在 GitHub 上，在应用里从[插件列表](https://ichiwa.giuem.com/plugins.html)一键安装。比如 [红果短剧](https://github.com/giuem/ichiwa-hongguo) 就是一个片源插件。装之前一集会列出插件要访问的网站，你同意了才装；插件在沙箱里运行，看不到你的观看记录和电脑上的文件。
 
 macOS 版已经可以用，Windows 和 Linux 版正在开发，进度见 [#15](https://github.com/giuem/ichiwa/issues/15)。
 
@@ -52,11 +52,11 @@ curl -fsSL https://github.com/giuem/ichiwa/releases/latest/download/install.sh |
 xattr -dr com.apple.quarantine /Applications/Ichiwa.app
 ```
 
+第一次打开时还没有片源：在引导页的插件列表里装一个，比如红果短剧。
+
 ### Windows 和 Linux
 
 还没有正式版本，进度见 [#15](https://github.com/giuem/ichiwa/issues/15)。
-
-第一次打开时还没有片源：在引导页的插件列表里装一个，比如红果短剧。
 
 每个版本都附有 `SHA256SUMS`，可以用 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验下载的文件。装好以后应用会自己检查更新，不用再手动下载。
 
@@ -89,15 +89,17 @@ Windows 和 Linux 上用 Ctrl 代替 ⌘。
 
 ### 数据存在哪里
 
-macOS 上：
+macOS 上，目录名跟着系统语言：中文系统是 `一集`，其他语言是 `Ichiwa`。下面写作 `<一集>`：
 
 | 内容 | 位置 |
 | --- | --- |
-| 观看进度、追剧、设置（`library.db`）、窗口位置 | `~/Library/Application Support/Ichiwa/` |
-| 装好的片源插件和它们保存的数据 | `~/Library/Application Support/Ichiwa/plugins/` |
-| 封面和剧集缓存（剧集最多 2 GB，旧的先清） | `~/Library/Caches/Ichiwa/` |
+| 观看进度、追剧、设置（`library.db`）、窗口位置 | `~/Library/Application Support/<一集>/` |
+| 装好的片源插件和它们保存的数据 | `~/Library/Application Support/<一集>/plugins/` |
+| 封面和剧集缓存（剧集最多 2 GB，旧的先清） | `~/Library/Caches/<一集>/` |
 
-以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。
+Windows 上是 `%AppData%\Ichiwa\` 和 `%LocalAppData%\Ichiwa\`，Linux 上是 `~/.config/Ichiwa/` 和 `~/.cache/Ichiwa/`。
+
+以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。升级时一集把旧的记录另存了一份 `library.db.schema2-backup`：要退回 2026.1127.1 或更早的版本，先退出一集，把 `library.db` 换成这份备份（改名为 `library.db`）再打开旧版本；升级之后的新记录不在备份里。确认不再退回的话，可以删掉它。
 
 卸载时删掉 `/Applications/Ichiwa.app` 和上面两个目录。
 
@@ -120,7 +122,7 @@ macOS 上：
 <details>
 <summary><b>片源插件安全吗？</b></summary>
 
-插件是第三方写的，一集不审核它的代码，只限制它：插件在沙箱里运行，只能访问装的时候列出来的网站，看不到你的观看记录、电脑上的文件和其他插件的数据；但它能把你搜的词和在看的剧发给这些网站，也可能返回误导性的内容。只装信得过的插件；发现恶意插件请到 [Issues](https://github.com/giuem/ichiwa/issues) 告诉我们，它会被移出插件列表，装了的人会收到提示。
+插件由各自的作者写和维护，一集不审核插件的代码，只限制它：插件在沙箱里运行，只能访问装的时候列出来的网站，看不到你的观看记录、电脑上的文件和其他插件的数据；但它能把你搜的词和在看的剧发给这些网站，也可能返回误导性的内容。只装信得过的插件；发现恶意插件请到 [Issues](https://github.com/giuem/ichiwa/issues) 告诉我们，它会被移出插件列表，装了的人会收到提示。
 
 </details>
 
@@ -147,7 +149,7 @@ macOS 上：
 
 ## 参与开发
 
-欢迎 issue 和 PR，开发环境和约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。想给一集写片源插件，看[插件开发指南](docs/plugin-development.md)，写好后发布到 GitHub，就会出现在[插件列表](https://ichiwa.giuem.com/plugins.html)里。
+欢迎 issue 和 PR，开发环境和约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。想给一集写片源插件，看[插件开发指南](docs/plugin-development.md)：放进公开的 GitHub 仓库，加上 topic `ichiwa-plugin` 并发布 Release，通过检查后会在插件列表每天更新时出现在[插件列表](https://ichiwa.giuem.com/plugins.html)里。
 
 ## 许可
 
@@ -157,4 +159,4 @@ Copyright © 2026 giuem
 
 ## 免责声明
 
-一集是一个播放器，不自带片源，也不提供、存储或传播任何内容；剧来自用户自己安装的第三方片源插件。插件由各自的作者开发和维护，与一集无关，使用插件时请同时遵守插件的许可和免责声明。本项目仅供学习和研究，禁止用于商业用途，与各视频平台及其运营方无关；所有内容的版权归原平台和版权方所有。
+一集是一个播放器，不自带片源，也不提供、存储或传播任何内容；剧来自用户自己安装的片源插件。插件由各自的作者开发和维护，一集不审核插件的代码；使用插件时请同时遵守插件的许可和免责声明。本项目仅供学习和研究，禁止用于商业用途，与各视频平台及其运营方无关；所有内容的版权归原平台和版权方所有。

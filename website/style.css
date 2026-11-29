@@ -357,6 +357,7 @@ h1 {
 .list p { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
 .list p a { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 50%, transparent); text-underline-offset: 3px; }
 .list p a:hover { color: var(--accent-ink); }
+.list p code { color: var(--text); font: 0.88em var(--mono); padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--text) 6%, transparent); }
 
 /* Install */
 .install { max-width: 720px; margin: 0 auto; padding-bottom: 112px; text-align: center; }

@@ -26,9 +26,15 @@ go tool mygo build   # 打包到 build/<系统>-<架构>/
 HOME=$(mktemp -d) GOPATH=$(go env GOPATH) GOMODCACHE=$(go env GOMODCACHE) GOCACHE=$(go env GOCACHE) go tool mygo dev
 ```
 
-刚开始没有片源。`ICHIWA_PLUGIN_DIR=<插件文件夹>` 用开发者模式加载一个插件，比如克隆下来的 [ichiwa-hongguo](https://github.com/giuem/ichiwa-hongguo)；`ICHIWA_PLUGIN_INDEX=<网址或文件>` 让开发版从别处读插件列表，比如 `go run ./cmd/ichiwa-index -website <目录>` 在本地生成的 `plugins.json`。
+刚开始没有片源。`ICHIWA_PLUGIN_DIR=<插件文件夹>` 用开发者模式加载一个插件，比如克隆下来的 [ichiwa-hongguo](https://github.com/giuem/ichiwa-hongguo)；`ICHIWA_PLUGIN_INDEX=<网址或文件>` 让开发版从别处读插件列表，比如在本地生成的 `plugins.json`：
 
-`ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。没有片源时它截引导页和安装确认框；加载了插件时走一遍插件的各个页面。
+```sh
+cp .github/plugin-index/registry.json /tmp/registry.json   # 不加 -registry 会改仓库里的登记表
+GH_TOKEN=$(gh auth token) go run ./cmd/ichiwa-index -website /tmp/index -registry /tmp/registry.json
+ICHIWA_PLUGIN_INDEX=/tmp/index/plugins.json go tool mygo dev
+```
+
+`ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。没有片源时它截引导页、继续观看、点开一条记录的对话框和片源页；数据目录里有以前版本留下的红果记录时，第一张还会有红果插件的安装确认框（全新的 `HOME` 里没有记录，不会出现）。加载了插件时它走一遍插件的各个页面。
 
 ## 写片源插件
 
