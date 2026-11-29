@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,8 +18,12 @@ import (
 // DevIndex): a URL, or the path of a file.
 const IndexURL = "https://ichiwa.giuem.com/plugins.json"
 
-// githubURL is where releases are downloaded from.
-const githubURL = "https://github.com"
+// githubURL is where releases are downloaded from, codeloadURL source
+// archives.
+const (
+	githubURL   = "https://github.com"
+	codeloadURL = "https://codeload.github.com"
+)
 
 // Fetcher downloads the index and plugin packages: over HTTPS only, every
 // redirect included, and never from the GitHub API, whose quota for
@@ -28,8 +33,10 @@ type Fetcher struct {
 	Client *http.Client
 	// Index is the index's URL or file path; "" is IndexURL.
 	Index string
-	// GitHub replaces https://github.com, for tests.
-	GitHub string
+	// GitHub replaces https://github.com, and Codeload
+	// https://codeload.github.com, for tests.
+	GitHub   string
+	Codeload string
 }
 
 // DevIndex is where a development build of version appVersion reads the
@@ -95,32 +102,49 @@ func (f *Fetcher) client() *http.Client {
 // get downloads u, at most max bytes. Only https URLs are fetched, but
 // the index of development may be any URL.
 func (f *Fetcher) get(ctx context.Context, u string, max int64, insecure bool) ([]byte, error) {
+	data, _, err := f.getFrom(ctx, u, max, insecure)
+	return data, err
+}
+
+// getFrom is get, which also returns the URL the data came from, after
+// the redirects.
+func (f *Fetcher) getFrom(ctx context.Context, u string, max int64, insecure bool) ([]byte, *url.URL, error) {
 	pu, err := url.Parse(u)
 	if err != nil || pu.Scheme != "https" && !(insecure && pu.Scheme == "http") {
-		return nil, fmt.Errorf("下载地址 %q 不是 https", u)
+		return nil, nil, fmt.Errorf("下载地址 %q 不是 https", u)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	res, err := f.client().Do(req)
 	if err != nil {
-		return nil, errNetwork(err)
+		return nil, nil, errNetwork(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, &StatusError{Code: res.StatusCode}
+		return nil, nil, &StatusError{Code: res.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
-		return nil, errNetwork(err)
+		return nil, nil, errNetwork(err)
 	}
 	if int64(len(data)) > max {
-		return nil, fmt.Errorf("下载的文件超过 %d MiB", max>>20)
+		return nil, nil, fmt.Errorf("下载的文件超过 %d MiB", max>>20)
 	}
-	return data, nil
+	return data, res.Request.URL, nil
+}
+
+// ErrMoved is a repository GitHub redirects to another, renamed or
+// moved: it is not taken for the other, which may be blocked.
+var ErrMoved = errors.New("这个仓库改名或转移了，请填它的新名字")
+
+// inRepo tells the path p is of repo: /<repo>/...
+func inRepo(p, repo string) bool {
+	prefix := "/" + repo + "/"
+	return len(p) >= len(prefix) && strings.EqualFold(p[:len(prefix)], prefix)
 }
 
 // StatusError is a download answered with another status than 200.
@@ -220,14 +244,61 @@ func (f *Fetcher) LatestVersion(ctx context.Context, repo string) (string, error
 	}
 	loc, err := res.Location()
 	if err != nil {
-		return "", errors.New("这个仓库还没有发布插件")
+		return "", errors.New("读不到这个仓库最新的发布")
 	}
-	_, tag, ok := strings.Cut(loc.Path, "/releases/tag/")
-	if !ok {
-		return "", errors.New("这个仓库还没有发布插件")
+	// With no release, GitHub redirects to the list of releases; a
+	// repository renamed or moved redirects to its new name, which is
+	// not taken for it: it may be blocked under that name.
+	base := "/" + repo + "/releases"
+	p := strings.TrimSuffix(loc.Path, "/")
+	if strings.EqualFold(p, base) {
+		return "", errNoRelease
 	}
-	if tag, err = url.PathUnescape(tag); err != nil || !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
+	prefix := base + "/tag/"
+	if len(p) <= len(prefix) || !strings.EqualFold(p[:len(prefix)], prefix) {
+		return "", ErrMoved
+	}
+	tag := p[len(prefix):]
+	if !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
 		return "", fmt.Errorf("最新发布的标签 %q 不是 v<版本号>", tag)
 	}
 	return tag[1:], nil
+}
+
+// SourceURL is the source archive of commit of repo.
+func (f *Fetcher) SourceURL(repo, commit string) string {
+	base := codeloadURL
+	if f != nil && f.Codeload != "" {
+		base = f.Codeload
+	}
+	return base + "/" + repo + "/zip/" + commit
+}
+
+// maxFeedBytes bounds the feed of commits.
+const maxFeedBytes = 1 << 20
+
+// commitPattern is a commit of a feed of commits: in the id of an entry,
+// tag:github.com,2008:Grit::Commit/<sha>.
+var commitPattern = regexp.MustCompile(`<id>tag:github\.com,2008:Grit::Commit/([0-9a-f]{40})</id>`)
+
+// HeadCommit is the latest commit of the default branch of repo, read
+// from its feed of commits, https://github.com/<repo>/commits/HEAD.atom,
+// so that no API is called.
+func (f *Fetcher) HeadCommit(ctx context.Context, repo string) (string, error) {
+	data, final, err := f.getFrom(ctx, f.github()+"/"+repo+"/commits/HEAD.atom", maxFeedBytes, false)
+	if err == nil && !inRepo(final.Path, repo) {
+		return "", ErrMoved
+	}
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && se.Code == http.StatusNotFound {
+			return "", errors.New("找不到这个仓库，或者它不是公开的")
+		}
+		return "", err
+	}
+	m := commitPattern.FindSubmatch(data)
+	if m == nil {
+		return "", errors.New("读不到这个仓库最新的提交")
+	}
+	return string(m[1]), nil
 }

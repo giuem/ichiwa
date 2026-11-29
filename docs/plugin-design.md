@@ -640,8 +640,16 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 - 读得到索引时照样核对 `blocked` 的 `id`；`id` 在索引里属于某个仓库、或已经装了来自某个仓库的同一 `id` 时，拒绝安装，提示“已有同名的插件来自 <repo>”。
 - 装好的插件不绑定仓库，不检查更新，片源管理里写“来自本机”；再从本机装一次就是更新（权限变多时同样先确认）。卸载后可以装来自仓库的同一 `id`。
 - 和开发者模式不同：复制一份进插件目录，原来的文件夹改了也不影响。
+- 文件夹按 `pack` 的规则读取、打包（不跟随符号链接，路径不能离开文件夹，以 `.` 开头的文件和 `node_modules` 不算，打出的包不超过 8 MiB、解压后不超过 32 MiB），保存打出的 zip；zip 照原样保存。
+- 读不到索引、也没有保存的索引时照样能装，只是核对不了 `blocked`。`hongguo` 这类一集自己绑定了仓库的 `id` 同样拒绝。
 
 不在索引里的仓库没有 Release，或者最新 Release 没有 `plugin.zip` 时，取默认分支最新提交的源码包（`https://codeload.github.com/<repo>/zip/<commit>`，提交从 `https://github.com/<repo>/commits/HEAD.atom` 得知），要求仓库根目录有 `plugin.json` 并通过第 1 步的检查。版本号照用清单的 `version`；之后的更新检查也按提交，清单 `version` 变大时才算有新版本。确认框标出“这个仓库没有发布版本，装的是最新的源码”。
+
+- 没有 Release 指 `releases/latest` 跳到的不是 `/releases/tag/…`（GitHub 这时跳到 `/releases`）；没有 `plugin.zip` 指最新 Release 的 `plugin.zip` 是 404。标签不是 `v<版本号>`、下载出错这些情况照常报错，不改装源码。`releases/latest` 跳到别的仓库（改名、转移后 GitHub 跳到 `/<新名字>/releases/latest`）时报错，请用户填新名字，不当作没有 Release：屏蔽是按新名字记的。
+- 只有没装过、或者原来就是按源码装的才会改装源码。从 Release 装的插件，更新或重新安装时最新 Release 没有 `plugin.zip`，报“这个仓库的最新发布里没有 plugin.zip”，保留旧版本，不换成源码。
+- `commits/HEAD.atom` 跳到别的仓库时同样当作改名、转移，不跟着装。更新时遇到改名、转移，提示先卸载，再用新名字安装。
+- 源码包和 `plugin.zip` 一样不超过 8 MiB。去掉 GitHub 加的那一层顶级目录（所有文件必须在同一个顶级目录里），再按 `pack` 的规则去掉以 `.` 开头的文件和 `node_modules`，有符号链接就拒绝；剩下的重新打成 zip 保存、检查。
+- 这样装的插件记下仓库和提交。仓库之后进了索引，就按索引更新；不在索引里时一直按提交检查，即使仓库后来发了 Release 也不换成 Release。被屏蔽的同样不更新。
 
 更新：
 

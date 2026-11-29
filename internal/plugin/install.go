@@ -45,13 +45,19 @@ const RiskNote = "插件能把你搜的词和在看的内容发给它要访问�
 // Offer is a plugin downloaded and checked, ready to install once the
 // user agrees, or an update of one installed.
 type Offer struct {
+	// Repo is where it comes from, "" when from this computer: from
+	// the folder or zip file at Local.
 	Repo    string
+	Local   string
 	Package *Package
 	Zip     []byte
 	SHA256  string
 	// Listed tells the plugin is in the index, which it was checked
 	// against.
 	Listed bool
+	// Commit is the commit of the source it was made of, "" when it is
+	// of a release.
+	Commit string
 	// Stale tells the index checked against is not the latest.
 	Stale bool
 	// Installed is the version installed now, "" for a new install;
@@ -67,13 +73,26 @@ type Offer struct {
 // id.
 func (o *Offer) Blocked(idx *Index) bool { return idx.Blocks(o.Repo, o.Manifest().ID) }
 
+// Refused is why idx, read again since the plugin was offered, refuses
+// it: its repository or id blocked, or, for a plugin from this computer,
+// its id now of a repository's plugin. nil when it does not.
+func (o *Offer) Refused(idx *Index) error {
+	if o.Blocked(idx) {
+		return ErrBlocked
+	}
+	if e := idx.ByID(o.Manifest().ID); o.Local != "" && e != nil {
+		return sameName(e.Repo)
+	}
+	return nil
+}
+
 // Manifest is the offered plugin's manifest.
 func (o *Offer) Manifest() *Manifest { return o.Package.Manifest }
 
 // Record is what the store keeps of the plugin once installed.
 func (o *Offer) Record() Installed {
 	m := o.Manifest()
-	return Installed{ID: m.ID, Repo: o.Repo, Version: m.Version, SHA256: o.SHA256, Network: m.Permissions()}
+	return Installed{ID: m.ID, Repo: o.Repo, Commit: o.Commit, Version: m.Version, SHA256: o.SHA256, Network: m.Permissions()}
 }
 
 // Installer downloads and checks plugins for installing and updating.
@@ -108,7 +127,10 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 		}
 		o, err = in.fromIndex(ctx, e)
 	} else {
-		o, err = in.fromRelease(ctx, idx, repo, "")
+		// A plugin installed from a release installs from a release
+		// again, as its updates do.
+		rec, had := in.Store.ByRepo(repo)
+		o, err = in.fromRelease(ctx, idx, repo, "", !had || rec.Commit != "")
 	}
 	if err != nil {
 		return nil, err
@@ -121,6 +143,9 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 	}
 	o.Stale = stale
 	if rec, ok := in.Store.Get(o.Manifest().ID); ok {
+		if rec.Local() {
+			return nil, fmt.Errorf("已经从本机装了 id 为 %s 的插件，卸载后才能装 %s 的", rec.ID, o.Repo)
+		}
 		if !SameRepo(rec.Repo, o.Repo) {
 			return nil, fmt.Errorf("已经从 %s 装了 id 为 %s 的插件，不能再装 %s 的", rec.Repo, rec.ID, o.Repo)
 		}
@@ -153,11 +178,17 @@ func (in *Installer) fromIndex(ctx context.Context, e *IndexEntry) (*Offer, erro
 
 // fromRelease downloads the plugin of a repository the index does not
 // list: of its latest release, or of version when it is not "". Its id
-// may be neither blocked nor another repository's.
-func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string) (*Offer, error) {
+// may be neither blocked nor another repository's. A repository with no
+// release, or none with a plugin.zip, installs from source when source
+// says so.
+func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string, source bool) (*Offer, error) {
 	if version == "" {
 		var err error
-		if version, err = in.Fetcher.LatestVersion(ctx, repo); err != nil {
+		version, err = in.Fetcher.LatestVersion(ctx, repo)
+		if errors.Is(err, errNoRelease) && source {
+			return in.fromSource(ctx, idx, repo, "")
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -165,6 +196,9 @@ func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version 
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == 404 {
+			if source {
+				return in.fromSource(ctx, idx, repo, "")
+			}
 			return nil, errors.New("这个仓库的最新发布里没有 plugin.zip")
 		}
 		return nil, err
@@ -193,10 +227,15 @@ func (in *Installer) check(data []byte) (*Package, error) {
 }
 
 // CheckUpdate looks for a newer version of the installed plugin rec: the
-// one idx lists, or the latest release of a plugin it does not list. It
-// returns nil when there is none. A blocked plugin is ErrBlocked, and is
-// not updated.
+// one idx lists, or the latest release of a plugin it does not list, or,
+// for one installed from source, the source of a newer commit whose
+// manifest has a greater version. It returns nil when there is none,
+// and for a plugin installed from this computer. A blocked plugin is
+// ErrBlocked, and is not updated.
 func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed) (*Offer, error) {
+	if rec.Local() {
+		return nil, nil
+	}
 	if idx == nil {
 		return nil, ErrNoIndex
 	}
@@ -219,15 +258,23 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 		if err == nil {
 			o.Listed = true
 		}
-	} else {
-		var latest string
-		if latest, err = in.Fetcher.LatestVersion(ctx, rec.Repo); err != nil {
-			return nil, err
-		}
-		if CompareVersions(latest, rec.Version) <= 0 {
+	} else if rec.Commit != "" {
+		o, err = in.fromSource(ctx, idx, rec.Repo, rec.Commit)
+		if err == nil && (o == nil || CompareVersions(o.Manifest().Version, rec.Version) <= 0) {
 			return nil, nil
 		}
-		o, err = in.fromRelease(ctx, idx, rec.Repo, latest)
+	} else {
+		var latest string
+		latest, err = in.Fetcher.LatestVersion(ctx, rec.Repo)
+		if err == nil {
+			if CompareVersions(latest, rec.Version) <= 0 {
+				return nil, nil
+			}
+			o, err = in.fromRelease(ctx, idx, rec.Repo, latest, false)
+		}
+	}
+	if errors.Is(err, ErrMoved) {
+		return nil, errors.New("这个仓库改名或转移了：先卸载这个片源，再用仓库的新名字安装")
 	}
 	if err != nil {
 		return nil, err

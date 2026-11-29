@@ -390,6 +390,16 @@ npx esbuild src/index.js --bundle --format=esm --platform=neutral --target=es202
 
 一集记住加载过的文件夹，下次启动自动加载。也可以用环境变量 `ICHIWA_PLUGIN_DIR=<文件夹>` 启动一集，直接加载并切换到那个插件。
 
+## 从本机安装测试
+
+开发者模式跟着文件夹走；要试插件装好以后的样子（安装确认框、权限、更新时要不要再问），或者把插件发给别人试，用“从本机安装”：
+
+1. 在“管理片源…”的“添加片源”里点“从文件夹安装…”选插件文件夹，或者先 `ichiwa-plugin pack` 打出 `plugin.zip`，再点“从 zip 安装…”。
+2. 一集按安装 `plugin.zip` 的同一套规则检查（文件夹按 `pack` 的规则打包：不能有符号链接，以 `.` 开头的文件和 `node_modules` 不算，大小限制和 `plugin.zip` 一样），然后弹出确认框，标着“从本机安装，没有经过插件列表核对”。
+3. 装好的是一份拷贝，之后文件夹改了也不影响；片源管理里写“来自本机”，不检查更新。改了以后再从本机装一次就是更新，要访问的网站变多时一样先问。
+
+`id` 已经在插件列表里、或者已经装了来自某个仓库的同一 `id` 时装不上（“已有同名的插件来自 <repo>”）；先卸载那个才行。反过来，从本机装的卸载后，可以装来自仓库的同一 `id`。
+
 ## 打包和发布
 
 ```sh
@@ -419,7 +429,7 @@ ichiwa-plugin pack ./hello -o plugin.zip
    插件要先构建时，在 `uses:` 下面加上 `with:`，填 `node-version: "22"` 和 `build: npm ci && npm run build`；插件不在仓库根目录时填 `directory`。要固定一集的版本，把 `@main` 和 `ichiwa-ref` 一起改成同一个标签或提交。
 3. 改好 `plugin.json` 的 `version`，打标签 `v<version>` 并推送（`git tag v1.2.0 && git push origin v1.2.0`）。workflow 检查、打包，核对标签和 `version`，发布 Release，附上 `plugin.zip` 和 `SHA256SUMS`。
 
-插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。
+插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。这样的仓库还没有 Release，或者最新的 Release 没有 `plugin.zip` 时，一集装默认分支最新提交的源码：仓库根目录要有 `plugin.json`，要先构建的插件就装不上。之后一集按提交检查更新，`version` 变大才算新版本。
 
 - 第一次收录时，插件的 `id` 和仓库绑定，之后这个 `id` 只收这个仓库的发布。
 - 更新要多访问别的网站时，一集会先问用户；`permissions.network` 没有增加的更新会自动装上。从具体的主机变成 `*`、新加 `{setting:…}`、新加 `requestHeaders` 里带 `Cookie` 或 `Authorization` 的主机，都算增加。

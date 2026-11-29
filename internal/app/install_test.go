@@ -713,3 +713,131 @@ func TestBrokenListIsTold(t *testing.T) {
 		t.Fatal("the list was overwritten")
 	}
 }
+
+// A plugin from this computer: offered, installed as a copy bound to no
+// repository, updated by installing it again, left out of the look for
+// updates; uninstalled, its id installs from a repository.
+func TestInstallFromThisComputer(t *testing.T) {
+	site := newFakeSite(t)
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	st := &app.Plugins
+	folder := devFolder(t, "mine")
+
+	app.PrepareLocal(folder)
+	if st.LocalBusy != filepath.Base(folder) || st.Preparing != "" {
+		t.Fatalf("busy %q, preparing %q", st.LocalBusy, st.Preparing)
+	}
+	until(func() bool { return st.LocalBusy == "" })
+	if st.Offer == nil || st.Offer.Local != folder || st.Offer.Listed {
+		t.Fatalf("offer %+v, %q", st.Offer, st.LocalErr)
+	}
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	p, ok := app.Src.(*plugin.Plugin)
+	if !ok || p.Info().ID != "mine" || !app.IsInstalled(p) {
+		t.Fatalf("shown %v, toast %q", app.Src, app.Toast)
+	}
+	if rec, _ := app.Installed("mine"); !rec.Local() || rec.From() != "来自本机" {
+		t.Fatalf("record = %+v", rec)
+	}
+
+	// Installed again from the folder changed: an update in place, which
+	// asks first as it reaches a new host.
+	os.WriteFile(filepath.Join(folder, "plugin.json"), []byte(`{"id":"mine","name":"开发中","kind":"source","version":"0.0.2","apiVersion":1,"main":"index.js","permissions":{"network":["dev.example.com","new.example.com"]}}`), 0o644)
+	app.PrepareLocal(folder)
+	until(func() bool { return st.LocalBusy == "" })
+	if st.Offer == nil || st.Offer.Installed != "0.0.1" || fmt.Sprint(st.Offer.Added) != "[new.example.com]" {
+		t.Fatalf("update offer %+v, %q", st.Offer, st.LocalErr)
+	}
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	if app.Src != source.Source(p) || p.Info().Version != "0.0.2" {
+		t.Fatalf("after the update: %v %s", app.Src, p.Info().Version)
+	}
+
+	// The look for updates passes it by.
+	app.CheckUpdates(true)
+	until(func() bool { return !st.Checking })
+	if app.Toast != "片源都是最新的" {
+		t.Fatalf("check: %q", app.Toast)
+	}
+
+	// It loads at the next launch, though the folder is gone.
+	os.RemoveAll(folder)
+	again, _ := installApp(t, site, dir)
+	if s := again.Sources.Get("mine"); s == nil || s.Info().Version != "0.0.2" {
+		t.Fatalf("next launch: %v", s)
+	}
+
+	// Uninstalled, the id installs from a repository.
+	app.Uninstall("mine")
+	site.publish(t, "owner/mine", "mine", "1.0.0")
+	installNow(t, app, until, "owner/mine")
+	if rec, _ := app.Installed("mine"); rec.Repo != "owner/mine" {
+		t.Fatalf("from the repository: %+v", rec)
+	}
+	// And then not from this computer.
+	// The error shows where the folder was picked, not under the field
+	// of repositories.
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.LocalBusy == "" })
+	if st.LocalErr != "已有同名的插件来自 owner/mine" || st.PrepareErr != "" {
+		t.Fatalf("over a repository's: %q, %q", st.LocalErr, st.PrepareErr)
+	}
+}
+
+// The index lists the id of a plugin from this computer while its dialog
+// is open: confirming refuses it.
+func TestConfirmLocalChecksTheIndexAgain(t *testing.T) {
+	site := newFakeSite(t)
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.LocalBusy == "" })
+	if st.Offer == nil {
+		t.Fatalf("no offer: %q", st.LocalErr)
+	}
+	site.publish(t, "owner/mine", "mine", "1.0.0")
+	st.Index = freshIndex(t, app)
+	app.ConfirmOffer()
+	if st.Offer != nil || app.Toast != "已有同名的插件来自 owner/mine" || len(app.InstalledList()) != 0 {
+		t.Fatalf("offer %+v, toast %q", st.Offer, app.Toast)
+	}
+}
+
+// A record of a plugin from this computer that does not load says to
+// install it from there again.
+func TestUnavailableLocal(t *testing.T) {
+	site := newFakeSite(t)
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	st := &app.Plugins
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.LocalBusy == "" })
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	rec := mustRec(t, app, "mine")
+	os.WriteFile(filepath.Join(dir, "plugins", "installed", rec.File), []byte("broken"), 0o600)
+	again, _ := installApp(t, site, dir)
+	if u := again.unavailable("mine", "剧"); !u.Broken || !u.Local {
+		t.Fatalf("unavailable = %+v", u)
+	}
+}
+
+// A folder whose name is nothing but what cleaning takes out still shows
+// as being checked, and keeps another install from starting meanwhile.
+func TestLocalBusyHasAName(t *testing.T) {
+	site := newFakeSite(t)
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	dir := filepath.Join(t.TempDir(), "‮​")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Skip(err)
+	}
+	app.PrepareLocal(dir)
+	if st.LocalBusy != "所选的文件" || !st.Busy() {
+		t.Fatalf("busy %q", st.LocalBusy)
+	}
+	until(func() bool { return st.LocalBusy == "" })
+}

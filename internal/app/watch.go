@@ -199,8 +199,10 @@ type Unavailable struct {
 	Name      string // its name, or its ID when it is not installed
 	Title     string // the record's
 	Installed bool   // it is installed and turned off
-	// Broken tells it is installed, but did not load.
+	// Broken tells it is installed, but did not load; Local that it was
+	// installed from this computer, and installs from there again.
 	Broken bool
+	Local  bool
 	// Repo is where it installs from when it is not installed, "" when
 	// the app does not know.
 	Repo string
@@ -210,11 +212,11 @@ type Unavailable struct {
 // is not available, titled title.
 func (app *App) unavailable(id, title string) *Unavailable {
 	u := &Unavailable{Source: id, Name: app.SourceName(id), Title: title, Installed: app.Sources.Get(id) != nil}
-	_, rec := app.Installed(id)
+	rec, ok := app.Installed(id)
 	switch {
 	case u.Installed:
-	case rec:
-		u.Broken = true
+	case ok:
+		u.Broken, u.Local = true, rec.Local()
 	default:
 		u.Repo = app.InstallRepo(id)
 	}

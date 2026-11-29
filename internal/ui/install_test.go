@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -252,5 +253,118 @@ func TestOfferCountsWebsites(t *testing.T) {
 		if _, ok := tt.Find(c.want); !ok {
 			t.Errorf("added %v: no %q in\n%s", c.added, c.want, strings.Join(tt.Texts(), "\n"))
 		}
+	}
+}
+
+// A plugin from this computer, or from a repository's source: the
+// dialog says where it comes from and that the index did not check it.
+func TestOfferDialogLocalAndSource(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.1.0"}
+	local := filepath.FromSlash("/Users/me/mine")
+	app.Plugins.Offer = &plugin.Offer{Local: local, Package: &plugin.Package{Manifest: man}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"来自 " + filepath.Dir(local), "从本机安装，没有经过插件列表核对"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the dialog does not say %q", want)
+		}
+	}
+	if strings.Contains(text, "github.com") || strings.Contains(text, "不在插件列表里") {
+		t.Error("a local plugin is said to come from GitHub")
+	}
+	app.Plugins.Offer = &plugin.Offer{Repo: "a/src", Commit: strings.Repeat("1", 40), Package: &plugin.Package{Manifest: man}}
+	tt.Frame()
+	text = strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"github.com/a/src", "这个仓库没有发布版本，装的是最新的源码", "不在插件列表里"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the dialog does not say %q", want)
+		}
+	}
+}
+
+// The sources page has the ways to install from this computer.
+func TestSourcesPageInstallsFromThisComputer(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Go("sources")
+	tt := ui.NewTester(app.content, 1000, 900)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleButton, "从文件夹安装…")
+	accessOf(t, tt, ui.RoleButton, "从 zip 安装…")
+}
+
+// The path of a plugin from this computer shows cleaned, its folder on a
+// line shortened in the middle and its file's name whole on its own, in
+// as many lines as it takes: rendered in a narrow window, the name's
+// text is all there and takes more than two lines, so no line limit cut
+// it. An older version from there is not an update.
+func TestOfferDialogLocalPath(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.9.0", Network: []string{"a.example.com"}}
+	file := strings.Repeat("很长的插件文件名", 18) + "evil\u202Egpj\n.zip"
+	long := filepath.Join("/Users/me", strings.Repeat("深层目录/", 40), file)
+	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "1.0.0", Added: []string{"a.example.com"}, Package: &plugin.Package{Manifest: man}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 380, 800)
+	tt.Frame()
+	shown := strings.Repeat("很长的插件文件名", 18) + "evilgpj .zip"
+	r, ok := tt.Find(shown)
+	if !ok {
+		t.Fatalf("the file's name does not show whole: %q", tt.Texts())
+	}
+	if r.H < 3*12.5 {
+		t.Errorf("the file's name takes %.0f high: cut to fewer lines", r.H)
+	}
+	var dir string
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, "来自 ") {
+			dir = x
+		}
+	}
+	if !strings.Contains(dir, "…") || !strings.HasSuffix(dir, "深层目录") || len([]rune(dir)) > 63 {
+		t.Errorf("the folder shows as %q", dir)
+	}
+	text := strings.Join(tt.Texts(), "\n")
+	if strings.ContainsRune(text, '\u202E') {
+		t.Error("a bidirectional control shows")
+	}
+	accessOf(t, tt, ui.RoleHeading, "安装“我的片源”？")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "更新"); ok {
+		t.Error("an older version is an update")
+	}
+	// Not "the new version" of an older one, nor of a reinstall.
+	if strings.Contains(text, "新版本") || !strings.Contains(text, "其中 1 个是装着的版本不访问的") {
+		t.Errorf("summary: %q", text)
+	}
+	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "0.9.0", Reinstall: true, Added: []string{"a.example.com"}, Package: &plugin.Package{Manifest: man}}
+	tt.Frame()
+	if text := strings.Join(tt.Texts(), "\n"); strings.Contains(text, "新版本") {
+		t.Errorf("reinstall summary: %q", text)
+	}
+}
+
+// What is checked from this computer shows below its buttons, not below
+// the field of repositories.
+func TestLocalStatusShowsApart(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Go("sources")
+	app.Plugins.LocalErr = "已有同名的插件来自 a/b"
+	tt := ui.NewTester(app.content, 1000, 900)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleAlert, "已有同名的插件来自 a/b")
+	texts := tt.Texts()
+	at := func(s string) int {
+		for i, x := range texts {
+			if x == s {
+				return i
+			}
+		}
+		t.Fatalf("no %q", s)
+		return -1
+	}
+	if at("已有同名的插件来自 a/b") < at("从本机安装") {
+		t.Error("the error of this computer shows above its section")
 	}
 }

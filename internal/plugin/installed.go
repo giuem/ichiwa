@@ -15,10 +15,16 @@ import (
 	"time"
 )
 
-// Installed is a plugin installed from GitHub, as the store keeps it.
+// Installed is a plugin installed, as the store keeps it.
 type Installed struct {
-	ID      string `json:"id"`
-	Repo    string `json:"repo"` // bound to the id: updates come from it only
+	ID string `json:"id"`
+	// Repo is bound to the id: updates come from it only. It is ""
+	// for a plugin installed from this computer, which is bound to
+	// none and not looked at for updates.
+	Repo string `json:"repo"`
+	// Commit is the commit of the source it was installed from, "" for
+	// a release: its updates are looked for by commit.
+	Commit  string `json:"commit,omitempty"`
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"` // of its plugin.zip
 	// File is the name of its package in the folder of packages.
@@ -29,6 +35,17 @@ type Installed struct {
 	Network     []string  `json:"network"`
 	InstalledAt time.Time `json:"installedAt"`
 	UpdatedAt   time.Time `json:"updatedAt,omitzero"`
+}
+
+// Local tells the plugin was installed from this computer.
+func (r Installed) Local() bool { return r.Repo == "" }
+
+// From is where the plugin comes from, as the user reads it.
+func (r Installed) From() string {
+	if r.Local() {
+		return "来自本机"
+	}
+	return "来自 " + r.Repo
 }
 
 // Store keeps the installed plugins: their packages as downloaded, in

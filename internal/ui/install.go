@@ -2,9 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
@@ -35,13 +37,29 @@ func (app *App) addSection(c *ui.Context) {
 				ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").Grow(1).MaxWidth(360).
 					OnSubmit(func() { app.PrepareInstall(st.Repo) })
 				app.secondary(c.Key("repo-install"), nil, ternary(busy, "正在检查…", "安装")).Label("从仓库安装").
-					Disabled(st.Preparing != "" || st.Installing).OnClick(func() { app.PrepareInstall(st.Repo) })
+					Disabled(st.Busy()).OnClick(func() { app.PrepareInstall(st.Repo) })
 			})
 			if st.Preparing != "" && !busy {
 				ui.Text(c, "正在检查 "+st.Preparing+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
 			}
 			if st.PrepareErr != "" {
 				ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
+			}
+		})
+		// From this computer: for now here, and in the + menu once the
+		// sources page has one.
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Text(c, "从本机安装").FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Text(c, "装自己写的或别人发给你的插件：复制一份进一集，不经过插件列表核对。").FontSize(12.5).TextColor(p.muted)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				app.secondary(c.Key("local-folder"), nil, "从文件夹安装…").Disabled(st.Busy()).OnClick(app.pickLocalFolder)
+				app.secondary(c.Key("local-zip"), nil, "从 zip 安装…").Disabled(st.Busy()).OnClick(app.pickLocalZip)
+			})
+			if st.LocalBusy != "" {
+				ui.Text(c, "正在检查 "+st.LocalBusy+"…").FontSize(12.5).TextColor(p.muted).Role(ui.RoleStatus)
+			}
+			if st.LocalErr != "" {
+				ui.Text(c, st.LocalErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
 			}
 		})
 		ui.Text(c, "插件列表").FontSize(13).FontWeight(600).TextColor(p.text).Margin(6, 0, 0)
@@ -122,7 +140,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 		case st.Preparing == e.Repo:
 			ui.Text(c, "正在下载…").FontSize(12).TextColor(p.muted)
 		default:
-			pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Label("安装" + e.Name).Disabled(st.Preparing != "" || st.Installing).
+			pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Label("安装" + e.Name).Disabled(st.Busy()).
 				OnClick(func() { app.PrepareInstall(e.Repo) })
 		}
 	})
@@ -154,7 +172,7 @@ func (app *App) offerDialog(c *ui.Context) {
 	switch {
 	case o.Reinstall:
 		verb = "重新安装"
-	case update:
+	case update && plugin.CompareVersions(m.Version, o.Installed) > 0:
 		verb = "更新"
 	}
 	title := verb + "“" + m.Name + "”？"
@@ -172,12 +190,29 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
-				ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
+				if o.Local != "" {
+					// A path is the user's, but its names may be
+					// anyone's: cleaned. The folder it is in shows on a
+					// line, shortened in the middle; the file's name,
+					// which says what installs, shows whole on its own,
+					// as many lines as it takes.
+					dir, file := localPath(o.Local)
+					ui.Text(c, "来自 "+dir).FontSize(12.5).TextColor(p.muted).SingleLine()
+					ui.Text(c, file).FontSize(12.5).TextColor(p.text)
+				} else {
+					ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
+				}
 			})
 		})
 		ui.Column(c).Padding(0, 24, 12).Gap(8).Shrink(0).Children(func() {
-			if !o.Listed {
+			switch {
+			case o.Local != "":
+				app.note(c, "从本机安装，没有经过插件列表核对。")
+			case !o.Listed:
 				app.note(c, "这个插件不在插件列表里，没人核对过它。")
+			}
+			if o.Commit != "" {
+				app.note(c, "这个仓库没有发布版本，装的是最新的源码。")
 			}
 			if o.Stale {
 				app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
@@ -187,17 +222,24 @@ func (app *App) offerDialog(c *ui.Context) {
 			// the list below tells.
 			sites, added := len(m.Hosts()), addedSites(o.Added)
 			summary := fmt.Sprintf("它要访问 %d 个网站", sites)
+			// "The new version" only of an update to a newer one: a
+			// reinstall or an older version from this computer is
+			// compared with the version installed.
+			newer := verb == "更新"
+			than := ternary(newer, "之前", "装着的版本")
 			switch {
 			case len(m.Network) == 0:
 				summary = "它不访问网络"
-			case m.AnyHost() && update && len(o.Added) > 0:
-				summary = "新版本可以访问任何网站，权限比之前多"
+			case m.AnyHost() && len(o.Added) > 0:
+				summary = ternary(newer, "新版本", "它") + "可以访问任何网站，权限比" + than + "多"
 			case m.AnyHost():
 				summary = "它可以访问任何网站"
-			case update && added > 0:
+			case added > 0 && newer:
 				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", sites, added)
-			case update && len(o.Added) > 0:
-				summary = "新版本要的权限比之前多"
+			case added > 0:
+				summary = fmt.Sprintf("它要访问 %d 个网站，其中 %d 个是装着的版本不访问的", sites, added)
+			case len(o.Added) > 0:
+				summary = ternary(newer, "新版本", "它") + "要的权限比" + than + "多"
 			case sites == 0:
 				summary = "它只访问你在设置里填的服务器"
 			}
@@ -245,6 +287,24 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
 		})
 	})
+}
+
+// localPath is the folder of a path from this computer, cleaned and at
+// most 60 characters, and its file's name, cleaned.
+func localPath(p string) (dir, file string) {
+	dir = shortPath(plugin.CleanText(filepath.Dir(p), 1024), 60)
+	file = plugin.CleanText(filepath.Base(p), 256)
+	return dir, file
+}
+
+// shortPath is p at most max characters, what is cut out of its middle.
+func shortPath(p string, max int) string {
+	r := []rune(p)
+	if len(r) <= max {
+		return p
+	}
+	head := max / 3
+	return string(r[:head]) + "…" + string(r[len(r)-(max-head-1):])
 }
 
 // orderHosts puts the hosts an update adds first.
@@ -320,4 +380,33 @@ func addedSites(added []string) int {
 		}
 	}
 	return n
+
+}
+
+// pickLocalFolder asks for a plugin folder to install from.
+func (app *App) pickLocalFolder() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      app.win,
+		Title:       "选择插件文件夹",
+		Message:     "从文件夹安装插件：复制一份进一集，之后文件夹改了也不影响",
+		ButtonLabel: "安装",
+		Directory:   true,
+	})
+	if err == nil && len(paths) > 0 {
+		app.PrepareLocal(paths[0])
+	}
+}
+
+// pickLocalZip asks for a plugin.zip to install from.
+func (app *App) pickLocalZip() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      app.win,
+		Title:       "选择插件包",
+		Message:     "从 zip 安装插件",
+		ButtonLabel: "安装",
+		Filters:     []mygo.FileFilter{{Name: "插件包", Extensions: []string{"zip"}}},
+	})
+	if err == nil && len(paths) > 0 {
+		app.PrepareLocal(paths[0])
+	}
 }
