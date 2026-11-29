@@ -126,10 +126,20 @@ func TestWebSignInRules(t *testing.T) {
 		}
 	}
 	sp := &signInPages{name: "示例", userAgent: "UA"}
-	if sp.popup(mygo.WindowOpenRequest{URL: "ichiwa://x"}, nil) != nil {
+	if sp.popup(mygo.WindowOpenRequest{URL: "ichiwa://x"}) != nil {
 		t.Error("a popup of another scheme opened")
 	}
-	o := sp.popup(mygo.WindowOpenRequest{URL: "https://sso.example.com/"}, nil)
+	for _, blank := range []string{"", "about:blank"} {
+		if o := sp.popup(mygo.WindowOpenRequest{URL: blank}); o == nil || !o.Page.Untrusted {
+			t.Errorf("blank popup %q refused", blank)
+		}
+	}
+	sp.open = maxPopups
+	if sp.popup(mygo.WindowOpenRequest{URL: "https://sso.example.com/"}) != nil {
+		t.Error("a fourth popup opened")
+	}
+	sp.open = maxPopups - 1
+	o := sp.popup(mygo.WindowOpenRequest{URL: "https://sso.example.com/"})
 	if o == nil || !o.Page.Untrusted || o.Page.UserAgent != "UA" || o.Title != "登录示例 — sso.example.com" {
 		t.Fatalf("popup = %+v", o)
 	}

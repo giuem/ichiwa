@@ -167,13 +167,19 @@ func (app *App) SignIn(id string) {
 		canceled := ctx.Err() != nil || errors.Is(err, context.Canceled)
 		cancel()
 		if app.SigningIn != si {
+			// Canceled from the window: the plugin may have kept its
+			// credentials all the same, as one that had just signed in.
+			for _, s := range app.sourcesOf(id) {
+				app.loadAccount(s)
+			}
 			return
 		}
 		if canceled || err != nil {
 			if canceled {
 				app.SigningIn = nil
 			} else {
-				si.Err, si.Web = errText(err), false
+				// The plugin's words, on one line (§13).
+				si.Err, si.Web = source.CleanText(errText(err), 0), false
 			}
 			// The plugin may have kept or dropped its credentials.
 			for _, s := range app.sourcesOf(id) {
@@ -231,10 +237,16 @@ func (app *App) SignOut(id string) {
 func (app *App) signedInOrOut(id string, in bool) {
 	app.forgetCaches(id)
 	if app.Src != nil && app.Src.Info().ID == id {
-		app.leavePage()
+		// What was asked before goes, the navigation included: an answer
+		// of the account before does not come over the new.
+		app.leaveSource()
 		app.NavErr, app.NavCode = "", ""
 		app.reloadNav(false)
-		app.Search = &searchState{}
+		old := app.Search
+		app.Search = &searchState{Query: old.Query}
+		if old.Shown != "" {
+			app.RunSearch(old.Shown)
+		}
 		app.warmed = false
 		for _, cs := range app.cols {
 			cs.forget()
@@ -251,7 +263,11 @@ func (app *App) signedInOrOut(id string, in bool) {
 		return
 	}
 	if w.Detail == nil {
+		// As asked, from where it was asked: a second sign-in keeps the
+		// second the first kept.
+		at := w.startAt
 		app.openIn(w.SourceID, w.Show, w.asked, w.Seasons)
+		app.Watch.startAt = at
 		return
 	}
 	// The episode shown, from where it was.

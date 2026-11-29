@@ -146,8 +146,8 @@ func ValidPattern(p string) error {
 // PublicName reports whether host reads as the name of a public site: a
 // domain with a dot, in ASCII, that no resolver takes for an IP address
 // ("127.1", "0x7f.0.0.1", "0177.0.0.1") and that is not this machine's
-// (localhost) or the local network's (".local", ".lan", ".home.arpa",
-// ".internal"). It cannot tell what the name resolves to.
+// (localhost, ".localdomain") or the local network's (".local", ".lan",
+// ".home", ".home.arpa", ".internal"). It cannot tell what the name resolves to.
 func PublicName(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if _, err := netip.ParseAddr(host); err == nil || !validDomain(host) {
@@ -157,7 +157,7 @@ func PublicName(host string) bool {
 	if numeric(labels[len(labels)-1]) {
 		return false
 	}
-	for _, local := range []string{"localhost", "local", "lan", "home.arpa", "internal", "intranet", "corp"} {
+	for _, local := range []string{"localhost", "localdomain", "local", "lan", "home", "home.arpa", "internal", "intranet", "corp"} {
 		if host == local || strings.HasSuffix(host, "."+local) {
 			return false
 		}

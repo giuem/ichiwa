@@ -318,6 +318,7 @@ func (app *App) reloaded(p *plugin.Plugin, err error) {
 		return
 	}
 	app.Toast = "插件已重新加载"
+	app.retryAccount(p) // an account() that failed may work now
 	// The navigation and pages may have changed: they load again, now
 	// or when it shows.
 	if app.Src == source.Source(p) {

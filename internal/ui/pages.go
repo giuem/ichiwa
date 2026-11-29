@@ -377,6 +377,10 @@ func (app *App) hotBoards(c *ui.Context) {
 		return
 	}
 	if s.Hot == nil {
+		if s.HotErr != "" && app.signInFixes(s.HotCode) {
+			app.signInNeeded(c, app.Src, "需要先登录", s.HotErr)
+			return
+		}
 		if s.HotErr != "" {
 			app.centered(c, iconSearch, "搜索", "输入关键词后按回车", nil)
 			return

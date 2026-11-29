@@ -186,6 +186,7 @@ func (app *App) webSignIn(ctx context.Context, o source.WebSignIn) (string, erro
 		opts.URL = o.URL
 		opts.Page.Session = sp.session
 		win = mygo.NewWindow(opts)
+		sp.main = win
 		// The rules are in place before the page loads: it loads after.
 		sp.guard(win)
 		win.OnClosed(func() { close(closed) })
@@ -226,7 +227,14 @@ type signInPages struct {
 	// after the open handler returns).
 	opening bool
 	popups  []*mygo.Window
+	// main is the sign-in's window, under which every window opens;
+	// open counts the windows the pages opened that are still open.
+	main *mygo.Window
+	open int
 }
+
+// maxPopups is how many windows a sign-in's pages may have open at once.
+const maxPopups = 3
 
 // options are those of a window of the sign-in showing url, over parent.
 func (sp *signInPages) options(url string, parent *mygo.Window) mygo.WindowOptions {
@@ -248,6 +256,8 @@ func (sp *signInPages) created(w *mygo.Window) {
 	}
 	sp.opening = false
 	sp.popups = append(sp.popups, w)
+	sp.open++
+	w.OnClosed(func() { mygo.RunOnMain(func() { sp.open-- }) })
 	sp.guard(w)
 }
 
@@ -263,7 +273,7 @@ func (sp *signInPages) guard(w *mygo.Window) {
 	pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	pg.OnDidNavigate(func(url string) { w.SetTitle(signInTitle(sp.name, url)) })
 	pg.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		opts := sp.popup(req, w)
+		opts := sp.popup(req)
 		if opts != nil {
 			sp.opening = true
 		}
@@ -271,14 +281,18 @@ func (sp *signInPages) guard(w *mygo.Window) {
 	})
 }
 
-// popup is the window a sign-in page asks to open, nil to refuse: only
-// web pages, in a window of the sign-in's (mygo keeps it in the opener's
-// session).
-func (sp *signInPages) popup(req mygo.WindowOpenRequest, opener *mygo.Window) *mygo.WindowOptions {
-	if !webSignInNavigable(req.URL) {
+// popup is the window a sign-in page asks to open, nil to refuse: a web
+// page, or a blank one the page then sends somewhere, under the sign-in's
+// window (mygo keeps it in the opener's session), at most maxPopups at
+// once.
+func (sp *signInPages) popup(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+	if sp.open >= maxPopups {
 		return nil
 	}
-	opts := sp.options(req.URL, opener)
+	if req.URL != "" && req.URL != "about:blank" && !webSignInNavigable(req.URL) {
+		return nil
+	}
+	opts := sp.options(req.URL, sp.main)
 	return &opts
 }
 
