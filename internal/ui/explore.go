@@ -83,7 +83,7 @@ func (app *App) actorCard(c *ui.Context, i int, a Card, width float32, ranked bo
 		}
 		app.avatar(c, a.Image, a.Title, 56)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Text(c, a.Title).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
+			fullTip(c, ui.Text(c, a.Title).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine(), a.Title)
 			if a.Note != "" {
 				ui.Text(c, a.Note).FontSize(12).FontWeight(500).TextColor(p.accent).SingleLine()
 			}

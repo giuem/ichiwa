@@ -91,7 +91,7 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	pressable(b, ui.Transparent, p.hover, 0.98)
 	b.Children(func() {
 		app.sourceIcon(c, info, 24)
-		ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Grow(1).SingleLine()
+		fullTip(c, ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Grow(1).SingleLine(), name)
 		ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(p.muted)
 	})
 	b.Menu(app.sourceMenu)
@@ -282,7 +282,7 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 		app.sourceIcon(c, info, 40)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, info.Name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
+				fullTip(c, ui.Text(c, info.Name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine(), info.Name)
 				if app.Src == s {
 					ui.Text(c, "正在浏览").FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12))
 				}
@@ -329,7 +329,7 @@ func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
 	ui.Row(c.Key("broken-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
 		app.sourceIcon(c, source.Info{ID: id, Name: name}, 40)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
+			fullTip(c, ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine(), name)
 			ui.Text(c, "来自 "+rec.Repo+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
 			switch {
 			case app.Plugins.Blocked[id]:

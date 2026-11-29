@@ -119,11 +119,21 @@ func pressable(b ui.Element, rest, hover ui.Color, give float32) ui.Element {
 func tooltip(c *ui.Context, anchor ui.Element, s string) {
 	t := c.Theme()
 	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.Padding(5, 8).Radius(5).Background(t.Text).TextColor(t.Background).FontSize(t.FontSize-1).
+		tip.MaxWidth(t.Space(80)).Padding(5, 8).Radius(5).Background(t.Text).TextColor(t.Background).FontSize(t.FontSize-1).
 			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2)).
 			AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 6, 0)
 		tip.Children(func() { ui.Text(c, s) })
 	})
+}
+
+// fullTip shows s, the text of t, in full as a tip while an ellipsis cuts
+// it (Truncated reads the previous frame). Screen readers read the whole
+// text already, so it is tooltip's rather than Tooltip's.
+func fullTip(c *ui.Context, t ui.Element, s string) ui.Element {
+	if t.Truncated() {
+		tooltip(c, t, s)
+	}
+	return t
 }
 
 // roundButton is a borderless round button, which a soft circle marks
