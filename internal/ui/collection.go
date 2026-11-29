@@ -86,7 +86,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 			if cs.First != nil {
 				layout = cs.First.Layout
 			}
-			app.cards(c, core.Visible(r, n), layout)
+			app.cards(c, scrollOf(r), core.Visible(r, n), layout)
 			app.feedFooter(c, r.Loading, r.ErrText(), r.More, retry)
 		case r.Err != "":
 			if !portrait || cs.First != nil {
@@ -105,7 +105,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 
 // cards draws the cards of a list as its layout says: a grid of covers,
 // a ranking, or a list of rows. People, round, go in rows of their own.
-func (app *App) cards(c *ui.Context, items []Card, layout source.Layout) {
+func (app *App) cards(c *ui.Context, sc *ui.ScrollState, items []Card, layout source.Layout) {
 	if len(items) == 0 {
 		return
 	}
@@ -115,11 +115,11 @@ func (app *App) cards(c *ui.Context, items []Card, layout source.Layout) {
 	}
 	switch layout {
 	case source.LayoutRanked:
-		app.grid(c, items, app.rankExtras(c))
+		app.grid(c, sc, items, app.rankExtras(c))
 	case source.LayoutList:
 		app.cardList(c, items)
 	default:
-		app.grid(c, items, episodesExtras)
+		app.grid(c, sc, items, episodesExtras)
 	}
 }
 
@@ -350,7 +350,7 @@ func (app *App) section(c *ui.Context, cs *Collection, sec Section, n int) {
 			if sec.Layout == source.SectionRanked {
 				layout = source.LayoutRanked
 			}
-			app.cards(c, shown, layout)
+			app.cards(c, scrollOf(&cs.Results), shown, layout)
 		case f != nil && f.Err != "":
 			app.feedFooter(c, false, f.ErrText(), true, func() { f.Err = ""; f.More = true; app.LoadMore(f) })
 		case f != nil && f.Loading:
