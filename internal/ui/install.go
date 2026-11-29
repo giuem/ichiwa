@@ -107,7 +107,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 			app.sourceIcon(c, info, 36)
 		}
 		ui.Column(c).Grow(1).Shrink(1).Gap(3).Children(func() {
-			ui.Text(c, e.Name).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
+			fullTip(c, ui.Text(c, e.Name).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine(), e.Name)
 			if e.Description != "" {
 				ui.Text(c, e.Description).FontSize(12).TextColor(p.muted).MaxLines(2)
 			}
@@ -170,7 +170,7 @@ func (app *App) offerDialog(c *ui.Context) {
 		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
+				fullTip(c, ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine(), title)
 				ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
 			})
 		})

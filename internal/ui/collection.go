@@ -165,7 +165,7 @@ func (app *App) cardList(c *ui.Context, items []Card) {
 			row.Children(func() {
 				app.poster(c, s.Image, s.Title, 7).Width(56).Shrink(0)
 				ui.Column(c).Grow(1).Gap(4).Padding(2, 0).Children(func() {
-					ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).MaxLines(2).TextColor(p.text)
+					fullTip(c, ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).MaxLines(2).TextColor(p.text), s.Title)
 					if line := joinNonEmpty(badge, s.Note); line != "" {
 						ui.Text(c, line).FontSize(11.5).TextColor(p.muted)
 					}

@@ -181,9 +181,9 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 					}
 				})
 				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
-						FixedLineHeight(titleLine).MaxLines(2).MinHeight(2 * titleLine).
-						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick))
+					fullTip(c, ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
+						FixedLineHeight(titleLine).MaxLines(2).MinHeight(2*titleLine).
+						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick)), s.Title)
 					if x.under != nil {
 						note = x.under()
 					} else if s.Note != "" {
@@ -385,7 +385,7 @@ func (app *App) hotBoards(c *ui.Context) {
 						row.Children(func() {
 							n := ui.Text(c, itoa(i+1)).FontSize(15).Bold().Width(18).TextAlign(ui.Center)
 							n.TextColor(ternary(i < 3, p.accent, p.faint))
-							ui.Text(c, it.Title).FontSize(13.5).SingleLine().Grow(1).TextColor(p.text)
+							fullTip(c, ui.Text(c, it.Title).FontSize(13.5).SingleLine().Grow(1).TextColor(p.text), it.Title)
 							if it.Note != "" {
 								ui.Text(c, it.Note).FontSize(11).TextColor(p.muted).NoWrap()
 							}
