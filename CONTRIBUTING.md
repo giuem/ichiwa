@@ -34,7 +34,7 @@ GH_TOKEN=$(gh auth token) go run ./cmd/ichiwa-index -website /tmp/index -registr
 ICHIWA_PLUGIN_INDEX=/tmp/index/plugins.json go tool mygo dev
 ```
 
-`ICHIWA_TOUR=<目录> go tool mygo dev` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍。没有片源时它截引导页、继续观看、点开一条记录的对话框和片源页；数据目录里有以前版本留下的红果记录时，第一张还会有红果插件的安装确认框（全新的 `HOME` 里没有记录，不会出现）。加载了插件时它走一遍插件的各个页面。
+`ICHIWA_TOUR=<目录> go tool mygo dev -background` 会让应用自动浏览各个页面，截图到该目录后退出，改界面后可以用它检查一遍；`-background` 让应用在后台启动，不抢走你正在用的窗口的焦点。没有片源时它截引导页、继续观看、点开一条记录的对话框和片源页；数据目录里有以前版本留下的红果记录时，第一张还会有红果插件的安装确认框（全新的 `HOME` 里没有记录，不会出现）。加载了插件时它走一遍插件的各个页面。
 
 ## 写片源插件
 
