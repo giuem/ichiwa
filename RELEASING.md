@@ -35,7 +35,7 @@
 没人发布的改动也不会一直等着：每天 00:00（Asia/Shanghai）[`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) 在 `main` 上运行 `scripts/release.sh auto -push`。
 
 - 上次发布（最近的 `v*` tag）以来没有代码改动就什么都不做。不算代码改动的是 `*.md`、`LICENSE`、`website/`、`scripts/`、`.github/`、`renovate.json`、`*_test.go` 和 `testdata/`。
-- `## Unreleased` 下有说明就用它；空着就替用户写上：openhongguo 升级了写“更新片源接口（openhongguo 升级到 x）”，别的改动写“一些小的修复和改进”。想要更具体的说明，推送改动时自己写好 `## Unreleased`。
+- `## Unreleased` 下有说明就用它；空着就替用户写上“一些小的修复和改进”。想要更具体的说明，推送改动时自己写好 `## Unreleased`。
 - 然后和 `tag -push` 一样提交、打 tag、推送，再用 `gh workflow run release.yml` 启动发布（`GITHUB_TOKEN` 推送的 tag 不会自己启动 workflow）。
 
 `scripts/release.sh auto -n` 在本地显示今晚会发什么。在 Actions 页面手动运行 Nightly release 可以立刻跑一次。

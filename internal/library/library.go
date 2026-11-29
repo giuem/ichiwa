@@ -4,8 +4,10 @@ package library
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,7 +21,8 @@ import (
 )
 
 // LegacySource is the source ID assigned to records migrated from pre-plugin
-// schemas (versions 0, 1, and 2).
+// schemas (versions 0, 1, and 2), which had Hongguo built in: its plugin
+// has this ID.
 const LegacySource = "hongguo"
 
 // Record is where the user is in a media item.
@@ -116,10 +119,13 @@ type Library struct {
 	// Source is the source shown last, "" before any was chosen.
 	Source string
 	// Off is the sources turned off, by ID.
-	Off      map[string]bool
-	OnTop    bool // the player page keeps the window above others
-	Autoplay bool // an episode ending starts the next
-	Danmaku  bool // comments fly over the video
+	Off   map[string]bool
+	OnTop bool // the player page keeps the window above others
+	// LegacyAsked tells the app asked once to install the plugin of
+	// LegacySource, for the records an earlier version left.
+	LegacyAsked bool
+	Autoplay    bool // an episode ending starts the next
+	Danmaku     bool // comments fly over the video
 
 	// How the comments show: their opacity, from 0.1 to 1, and the steps
 	// of the danmaku settings for their speed, the room they take and the
@@ -263,7 +269,9 @@ func Load(dir string) *Library {
 
 func (l *Library) open(dir string) error {
 	ctx := context.Background()
-	db, err := sqlite.Open(ctx, filepath.Join(dir, "library.db"), sqlite.OpenOptions{})
+	path := filepath.Join(dir, "library.db")
+	backupSchema2(ctx, path)
+	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
 	if err != nil {
 		return err
 	}
@@ -321,6 +329,83 @@ func (l *Library) open(dir string) error {
 		}
 	}
 	return l.read(ctx)
+}
+
+// BackupSchema2 is the copy of a schema 2 database kept before it
+// migrates, in the library's folder: the versions before plugins, which
+// refuse schema 3, open it renamed to library.db.
+const BackupSchema2 = "library.db.schema2-backup"
+
+// backupSchema2 copies the database file path to BackupSchema2 beside it
+// before it is opened, when it is of schema 2: with what its
+// write-ahead log holds, as one file. A copy there already is older (the
+// user put it back to use an older version) and is replaced. A copy that
+// fails is logged; the update goes on.
+func backupSchema2(ctx context.Context, path string) {
+	backup := filepath.Join(filepath.Dir(path), BackupSchema2)
+	_, werr := os.Stat(path + "-wal")
+	// The header tells the version once the log went into the file; a
+	// log may hold a newer header, read from the copy.
+	if v := fileVersion(path); v != 2 && (werr != nil || v > 2 || v < 0) {
+		return
+	}
+	tmp := backup + ".tmp"
+	clean := func() {
+		for _, s := range []string{"", "-wal", "-shm", "-journal"} {
+			_ = os.Remove(tmp + s)
+		}
+	}
+	clean()
+	defer clean()
+	err := copyFile(path, tmp)
+	if err == nil && werr == nil {
+		err = copyFile(path+"-wal", tmp+"-wal")
+	}
+	version := -1
+	if err == nil {
+		// The log goes into the copy, which a version before plugins
+		// opens as one file.
+		var db *sqlite.DB
+		if db, err = sqlite.Open(ctx, tmp, sqlite.OpenOptions{}); err == nil {
+			var rows sqlite.Rows
+			if rows, err = db.Query(ctx, "PRAGMA user_version"); err == nil && len(rows.Values) > 0 {
+				version = int(asInt(rows.Values[0][0]))
+			}
+			if err == nil && version == 2 {
+				_, err = db.Query(ctx, "PRAGMA journal_mode = DELETE")
+			}
+			db.Close()
+		}
+	}
+	if err == nil && version == 2 {
+		err = os.Rename(tmp, backup)
+	}
+	if err != nil {
+		log.Printf("library: keeping a copy before the update: %v", err)
+	}
+}
+
+// fileVersion is the user_version in the header of the SQLite file path,
+// -1 when it can't be read.
+func fileVersion(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	var h [64]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil || string(h[:16]) != "SQLite format 3\x00" {
+		return -1
+	}
+	return int(binary.BigEndian.Uint32(h[60:64]))
+}
+
+func copyFile(from, to string) error {
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, data, 0o600)
 }
 
 func migrateV2ToV3(ctx context.Context, db *sqlite.DB) error {
@@ -529,6 +614,8 @@ func (l *Library) read(ctx context.Context) error {
 			}
 		case "on_top":
 			l.OnTop = value == "1"
+		case "legacy_asked":
+			l.LegacyAsked = value == "1"
 		case "autoplay":
 			l.Autoplay = value == "1"
 		case "danmaku":
@@ -596,6 +683,7 @@ func (l *Library) Flush() {
 			settingStatement("source", l.Source),
 			settingStatement("sources_off", offValue(l.Off)),
 			settingStatement("on_top", onTopValue(l.OnTop)),
+			settingStatement("legacy_asked", onTopValue(l.LegacyAsked)),
 			settingStatement("autoplay", onTopValue(l.Autoplay)),
 			settingStatement("danmaku", onTopValue(l.Danmaku)),
 			settingStatement("danmaku_opacity", formatFloat(l.DanmakuOpacity)),

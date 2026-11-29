@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/giuem/ichiwa/internal/library"
 	"github.com/giuem/ichiwa/internal/source"
-	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
 
 // feedPage is one page of a feed as its source returns it.
@@ -435,37 +435,26 @@ func loadFeedCache(path string) *feedCache {
 	return &c
 }
 
-// legacyFeedNames are the files that kept Hongguo's channels before the
-// collections were named by hash: by source, and before that for the
-// only source.
-var legacyFeedNames = map[string]string{"channel:推荐": "recommend", "channel:真人剧": "live", "channel:漫剧": "comic"}
+// legacyFeedNames are the files in which versions with Hongguo built in
+// kept its channels, by the collection of its plugin that shows them.
+var legacyFeedNames = map[string]string{"channel:recommend": "recommend", "channel:live": "live", "channel:comic": "comic"}
 
 // legacyFeedCache reads what an earlier version kept of a Hongguo channel
 // and moves it to path.
 func (app *App) legacyFeedCache(colID, path string) *feedCache {
 	name := legacyFeedNames[colID]
-	if name == "" || app.SourceID() != hongguo.SourceID {
+	if name == "" || app.SourceID() != library.LegacySource {
 		return nil
 	}
-	var items []Card
-	bySource := filepath.Join(app.CacheDir, "feeds", hongguo.SourceID, name+".json")
-	oldest := filepath.Join(app.CacheDir, "feeds", name+".json")
-	if data, err := os.ReadFile(bySource); err == nil {
-		if json.Unmarshal(data, &items) != nil {
-			items = nil
-		}
-	}
-	if len(items) == 0 {
-		items = loadLegacyFeedCache(oldest)
-	}
+	old := filepath.Join(app.CacheDir, "feeds", name+".json")
+	items := loadLegacyFeedCache(old)
 	if len(items) == 0 {
 		return nil
 	}
-	c := &feedCache{Header: hongguo.Header(colID), Items: items}
-	// The old files go only once the new one holds their items.
+	c := &feedCache{Items: items}
+	// The old file goes only once the new one holds its items.
 	if err := writeFeedCache(path, c); err == nil {
-		_ = os.Remove(bySource)
-		_ = os.Remove(oldest)
+		_ = os.Remove(old)
 	}
 	return c
 }

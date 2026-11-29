@@ -20,8 +20,8 @@ import (
 	"github.com/giuem/ichiwa/internal/source/sourcetest"
 )
 
-// Images and media of a plugin go through its own policy; a built-in
-// source's take the plain client; an unknown source reaches nothing.
+// Images and media of a plugin go through its own policy; an image of no
+// plugin loaded goes through the guard; an unknown source reaches nothing.
 func TestSourcePolicies(t *testing.T) {
 	p, err := plugin.Open(filepath.Join("..", "plugin", "testdata", "example"), plugin.Options{})
 	if err != nil {
@@ -34,15 +34,15 @@ func TestSourcePolicies(t *testing.T) {
 		t.Fatal("a plugin's image does not go through the plugin")
 	}
 	if c, h := r.ImageRoute("https://p3-hongguo.example/cover.jpg"); c == nil || c.Transport == p.ImageClient().Transport || h != nil {
-		t.Fatal("a built-in image went through a plugin")
+		t.Fatal("an image of no plugin went through a plugin")
 	}
-	if pol := r.mediaPolicy("example"); !pol.Sandboxed || !pol.Hosts.Allows("test-videos.co.uk") {
+	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Hosts.Allows("test-videos.co.uk") {
 		t.Fatalf("plugin policy = %+v", pol)
 	}
-	if pol := r.mediaPolicy("hongguo"); pol.Sandboxed {
-		t.Fatal("the built-in source is sandboxed")
+	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Hosts) != 0 {
+		t.Fatalf("a source of no hosts reaches %+v", pol)
 	}
-	if pol := r.mediaPolicy("gone"); !pol.Sandboxed || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Hosts) != 0 {
 		t.Fatalf("unknown source policy = %+v", pol)
 	}
 }
@@ -127,23 +127,23 @@ func writeDevDir(t *testing.T, js string) string {
 func devApp(t *testing.T) (*App, source.Source, chan func()) {
 	t.Helper()
 	done := make(chan func(), 64)
-	builtin := &sourcetest.Source{InfoData: source.Info{ID: "hongguo", Name: "红果"}}
+	installed := &sourcetest.Source{InfoData: source.Info{ID: "hongguo", Name: "红果"}}
 	app := &App{
-		Src:     builtin,
+		Src:     installed,
 		Lib:     testLibrary(t),
 		DataDir: t.TempDir(),
 		post:    func(fn func()) { done <- fn },
 		Search:  &searchState{},
 	}
-	app.Sources.Add(builtin)
+	app.Sources.Add(installed)
 	t.Cleanup(app.UnloadDev)
-	return app, builtin, done
+	return app, installed, done
 }
 
-// A plugin in the developer mode with the id of a built-in source stands
-// in for it while loaded, and the built-in one comes back after.
-func TestDevPluginStandsInForBuiltin(t *testing.T) {
-	app, builtin, _ := devApp(t)
+// A plugin in the developer mode with the id of an installed one stands
+// in for it while loaded, and the installed one comes back after.
+func TestDevPluginStandsInForInstalled(t *testing.T) {
+	app, installed, _ := devApp(t)
 	dir := writeDevDir(t, devJS("一"))
 	if err := app.LoadDev(dir); err != nil {
 		t.Fatal(err)
@@ -159,23 +159,20 @@ func TestDevPluginStandsInForBuiltin(t *testing.T) {
 	if s := app.loadDevSettings(); s.Dir != dir || app.Lib.Source != "hongguo" {
 		t.Fatalf("saved %+v, shown %q", s, app.Lib.Source)
 	}
-	if pol := app.Sources.mediaPolicy("hongguo"); !pol.Sandboxed {
+	if pol := app.Sources.mediaPolicy("hongguo"); pol.Trusted {
 		t.Fatal("the plugin's media are not sandboxed")
 	}
 
 	app.UnloadDev()
 	app.SaveDevSettings()
-	if app.Src != builtin || app.Sources.Get("hongguo") != builtin {
+	if app.Src != installed || app.Sources.Get("hongguo") != installed {
 		t.Fatalf("after unloading: shown %v, registered %v", app.Src, app.Sources.Get("hongguo"))
 	}
-	if all := app.Sources.All(); len(all) != 1 || all[0] != builtin {
+	if all := app.Sources.All(); len(all) != 1 || all[0] != installed {
 		t.Fatalf("sources = %v", all)
 	}
 	if s := app.loadDevSettings(); s.Dir != "" {
 		t.Fatalf("saved %+v", s)
-	}
-	if pol := app.Sources.mediaPolicy("hongguo"); pol.Sandboxed {
-		t.Fatal("the built-in source's media are sandboxed")
 	}
 
 	// Loaded while another source is shown, it does not take over.
@@ -314,14 +311,14 @@ func TestDevReloadedAwayShowsAnew(t *testing.T) {
 // The developer mode works from the sources page and stays on it; a
 // plugin turned off doesn't show when its folder loads at last.
 func TestDevModeKeepsSourcesPage(t *testing.T) {
-	app, builtin, _ := devApp(t)
+	app, installed, _ := devApp(t)
 	dir := writeDevDir(t, devJS("一"))
 	if err := app.LoadDev(dir); err != nil {
 		t.Fatal(err)
 	}
 	app.Go(PageSources)
 	app.UnloadDev()
-	if app.Src != builtin || app.Page != PageSources {
+	if app.Src != installed || app.Page != PageSources {
 		t.Fatalf("closing the developer mode: shown %v on %q", app.Src, app.Page)
 	}
 
@@ -355,14 +352,14 @@ func TestDevModeKeepsSourcesPage(t *testing.T) {
 // it goes to, when that is not the one the plugin stood in for, staying
 // on the sources page over no collection that source had open.
 func TestDevUnloadKeepsNextPlace(t *testing.T) {
-	app, builtin, done := devApp(t)
+	app, installed, done := devApp(t)
 	other := navSource("other", "o1", "o2")
 	app.Sources.Add(other)
-	app.SetSourceOn(builtin.Info().ID, false)
+	app.SetSourceOn(installed.Info().ID, false)
 	(<-done)() // the navigation of other
 	app.Go("o2")
 	app.OpenCollection(Card{Kind: source.CardCollection, ID: "p", Title: "人"})
-	// A plugin of an id of its own, which stands in for no built-in source.
+	// A plugin of an id of its own, which stands in for no other.
 	dir := writeDevDir(t, devJS("一"))
 	manifest := strings.Replace(devManifest, `"id":"hongguo"`, `"id":"mine"`, 1)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
@@ -386,10 +383,10 @@ func TestDevUnloadKeepsNextPlace(t *testing.T) {
 // A developer mode's plugin that comes back with another id, as its
 // manifest changed, keeps where the user left the source shown before it.
 func TestDevNewIDKeepsPlaceLeft(t *testing.T) {
-	app, builtin, done := devApp(t)
+	app, installed, done := devApp(t)
 	other := navSource("other", "o1", "o2")
 	app.Sources.Add(other)
-	app.SetSourceOn(builtin.Info().ID, false)
+	app.SetSourceOn(installed.Info().ID, false)
 	(<-done)() // the navigation of other
 	app.Go("o2")
 	dir := writeDevDir(t, devJS("一"))

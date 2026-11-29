@@ -62,11 +62,6 @@ code_changes() {
 		':(exclude)*_test.go' ':(exclude)testdata' ':(exclude)**/testdata/**'
 }
 
-# openhongguo_at 打印某个提交的 go.mod 里 openhongguo 的版本。
-openhongguo_at() {
-	git show "$1:go.mod" | awk '$1 == "github.com/beilunyang/openhongguo" { sub(/^v/, "", $2); print $2 }'
-}
-
 auto() {
 	dry=0
 	for a in "$@"; do [ "$a" = -n ] && dry=1; done
@@ -85,16 +80,8 @@ auto() {
 		return
 	fi
 
-	# 说明写给用户：openhongguo 升级单独写一句，别的改动合成一句。
-	notes=
-	old=$(openhongguo_at "$last")
-	new=$(openhongguo_at HEAD)
-	[ "$old" = "$new" ] || notes="- 更新片源接口（openhongguo 升级到 ${new}）"
-	others=$(printf '%s\n' "$changed" | grep -vxE 'go\.(mod|sum)' || true)
-	gomod=$(git diff "$last" HEAD -- go.mod | grep -E '^[-+][^-+]' | grep -v openhongguo || true)
-	if [ -n "$others$gomod" ] || [ -z "$notes" ]; then
-		notes=$(printf '%s\n%s' "$notes" "- 一些小的修复和改进" | sed '/^$/d')
-	fi
+	# 说明写给用户，所有改动合成一句。
+	notes="- 一些小的修复和改进"
 
 	say "$last 以来的代码改动："
 	printf '%s\n' "$changed" >&2

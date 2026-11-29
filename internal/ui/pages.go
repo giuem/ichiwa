@@ -574,7 +574,12 @@ func (app *App) unavailableDialog(c *ui.Context) {
 	}
 	p := app.pal
 	detail := fmt.Sprintf("“%s”来自片源“%s”，这个片源已关闭。打开它就能接着看，观看记录都还在。", u.Title, u.Name)
-	if !u.Installed {
+	switch {
+	case u.Broken:
+		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源没有加载成功。在“管理片源”里重新安装它就能接着看，观看记录都还在。", u.Title, u.Name)
+	case !u.Installed && u.Repo != "":
+		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源还没有安装。装上它就能接着看，观看记录都还在。", u.Title, u.Name)
+	case !u.Installed:
 		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源现在没有安装，暂时打不开。观看记录会一直保留。", u.Title, u.Name)
 	}
 	ui.DialogBase(c, &app.unavailOpen, func(backdrop, panel ui.Element) {
@@ -588,6 +593,13 @@ func (app *App) unavailableDialog(c *ui.Context) {
 		ui.Text(c, detail).FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
 			app.secondary(c, nil, "好").OnClick(func() { app.Unavailable = nil })
+			if !u.Installed && u.Repo != "" {
+				app.primary(c, nil, "安装"+u.Name).OnClick(func() {
+					app.Unavailable = nil
+					app.PrepareInstall(u.Repo)
+				})
+				return
+			}
 			app.primary(c, nil, "管理片源").OnClick(func() {
 				app.Unavailable = nil
 				app.CloseWatch()

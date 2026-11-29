@@ -102,10 +102,22 @@ func (app *App) sourceSwitch(c *ui.Context) {
 
 // guidePage shows, while no source is on, what sources are and where to
 // add one, or, with some installed and all turned off, to turn one on.
+// With records of the versions that had Hongguo built in, it leads to
+// installing its plugin first.
 func (app *App) guidePage(c *ui.Context) {
 	p := app.pal
+	st := &app.Plugins
+	none := len(app.Sources.All()) == 0
+	legacy := none && app.LegacyMissing()
+	blocked := legacy && app.LegacyBlocked()
+	legacy = legacy && !blocked
 	title, text := "还没有片源", "片源提供可以看的剧。添加一个片源，就能在这里浏览、搜索和播放。"
-	if len(app.Sources.All()) > 0 {
+	switch {
+	case blocked:
+		title, text = "红果短剧暂时不能安装", "红果短剧插件已被移出插件列表，暂时不能安装。之前的观看记录和追剧都还在，可以先装别的片源。"
+	case legacy:
+		title, text = "装上红果短剧，接着看", "一集不再自带片源，红果短剧现在是一个片源插件。装上它，之前的观看记录、追剧和播放进度都还在。"
+	case !none:
 		title, text = "没有打开的片源", "装好的片源都关掉了。在片源页打开一个，就能在这里浏览、搜索和播放。"
 	}
 	app.tell(c, title)
@@ -116,12 +128,24 @@ func (app *App) guidePage(c *ui.Context) {
 		})
 		ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
-		app.primary(c, nil, "管理片源").Margin(10, 0, 0).OnClick(func() { app.Go(core.PageSources) })
-		if len(app.Sources.All()) == 0 {
+		ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {
+			if legacy {
+				busy := st.Preparing != "" || st.Installing
+				app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(busy).OnClick(app.InstallLegacy)
+				app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+			} else {
+				app.primary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+			}
+		})
+		// Without the index, the list below tells so, and how to try again.
+		if legacy && st.PrepareErr != "" && st.Index != nil {
+			ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert).TextAlign(ui.Center).MaxWidth(420)
+		}
+		if none {
 			ui.Column(c).Gap(10).Margin(24, 0, 0).Width(520).MaxWidth(520).Children(func() {
 				ui.Text(c, "从插件列表安装").FontSize(13).FontWeight(600).TextColor(p.text)
 				app.indexList(c, 5)
-				if st := &app.Plugins; st.PrepareErr != "" {
+				if !legacy && st.PrepareErr != "" {
 					ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
 				}
 			})
@@ -242,7 +266,7 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 	p := app.pal
 	info := s.Info()
 	id := info.ID
-	kind := "内置"
+	kind := ""
 	rec, installed := app.Installed(id)
 	installed = installed && app.IsInstalled(s)
 	switch {

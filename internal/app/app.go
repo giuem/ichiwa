@@ -13,7 +13,6 @@ import (
 	"github.com/giuem/ichiwa/internal/media"
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
-	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
 
 // The pages of the sidebar that are not a source's navigation items.
@@ -156,13 +155,7 @@ type App struct {
 func New(cfg Config) *App {
 	app := &App{host: cfg.Host, version: cfg.Version, locale: cfg.Locale, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, Search: &searchState{}}
 	app.Lib = library.Load(cfg.DataDir)
-	app.Page = normalizeSavedPage(app.Lib.Page)
-	src, err := hongguo.New(cfg.DataDir)
-	if err != nil {
-		app.InitErr = err.Error()
-		return app
-	}
-	app.Sources.Add(src)
+	app.Page = app.Lib.Page
 	app.initInstalled(&plugin.Fetcher{})
 	mgr, err := media.New(cfg.CacheDir)
 	if err != nil {
@@ -197,7 +190,7 @@ func (app *App) start(shown string) {
 	if s == nil || !app.SourceOn(shown) {
 		s = app.firstOn()
 	}
-	saved := normalizeSavedPage(app.Lib.Page)
+	saved := app.Lib.Page
 	app.UseSource(s)
 	switch {
 	case appPage(saved):
@@ -246,11 +239,12 @@ func (app *App) Flush(wait bool) {
 	app.SaveFeeds(wait)
 }
 
+// SourceID is the ID of the source shown, "" when none is.
 func (app *App) SourceID() string {
 	if app.Src != nil {
 		return app.Src.Info().ID
 	}
-	return library.LegacySource
+	return ""
 }
 
 func (app *App) HasCap(c source.Capability) bool {
@@ -328,16 +322,6 @@ const (
 	MinWindowWidth  = 480
 	MinWindowHeight = 480
 )
-
-// normalizeSavedPage is the page saved by an earlier version as this
-// version names it: the first ones named Hongguo's channels by title.
-func normalizeSavedPage(saved string) string {
-	switch saved {
-	case "推荐", "真人剧", "漫剧":
-		return "channel:" + saved
-	}
-	return saved
-}
 
 // Headless is an app without a window, for the tests of the views: lib
 // keeps its records, post runs what the loads bring, and the first of

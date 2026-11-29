@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/giuem/ichiwa/internal/library"
 	"github.com/giuem/ichiwa/internal/source"
 )
 
@@ -186,8 +187,7 @@ func (app *App) Open(sourceID string, s Card, ep int) {
 		app.Toast = app.SourceName(sourceID) + "已被移出插件列表，建议卸载"
 	}
 	if !app.Available(sourceID) {
-		app.Unavailable = &Unavailable{Source: sourceID, Name: app.SourceName(sourceID), Title: s.Title,
-			Installed: app.Sources.Get(sourceID) != nil}
+		app.Unavailable = app.unavailable(sourceID, s.Title)
 		return
 	}
 	app.openIn(sourceID, s, ep, nil)
@@ -199,6 +199,26 @@ type Unavailable struct {
 	Name      string // its name, or its ID when it is not installed
 	Title     string // the record's
 	Installed bool   // it is installed and turned off
+	// Broken tells it is installed, but did not load.
+	Broken bool
+	// Repo is where it installs from when it is not installed, "" when
+	// the app does not know.
+	Repo string
+}
+
+// unavailable is what the app tells of a record of the source id, which
+// is not available, titled title.
+func (app *App) unavailable(id, title string) *Unavailable {
+	u := &Unavailable{Source: id, Name: app.SourceName(id), Title: title, Installed: app.Sources.Get(id) != nil}
+	_, rec := app.Installed(id)
+	switch {
+	case u.Installed:
+	case rec:
+		u.Broken = true
+	default:
+		u.Repo = app.InstallRepo(id)
+	}
+	return u
 }
 
 // Available tells the source id can open what it gave: it is loaded and on.
@@ -206,10 +226,17 @@ func (app *App) Available(id string) bool {
 	return app.Sources.Get(id) != nil && app.SourceOn(id)
 }
 
-// SourceName is the name of the source id, its ID when it is not loaded.
+// SourceName is the name of the source id: when it is not loaded, as the
+// index lists it, or its ID.
 func (app *App) SourceName(id string) string {
 	if s := app.Sources.Get(id); s != nil {
 		return s.Info().Name
+	}
+	if e := app.Plugins.Index.ByID(id); e != nil && e.Name != "" {
+		return e.Name
+	}
+	if id == library.LegacySource {
+		return legacyName
 	}
 	return id
 }

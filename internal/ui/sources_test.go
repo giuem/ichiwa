@@ -181,7 +181,7 @@ func TestRecordsAcrossSources(t *testing.T) {
 }
 
 // A plugin's log opens from its row on the sources page and goes back;
-// a built-in source has none. The developer mode offers a folder.
+// a source that is no plugin has none. The developer mode offers a folder.
 func TestSourcesPageLogs(t *testing.T) {
 	p, err := plugin.Open(filepath.Join("..", "plugin", "testdata", "example"), plugin.Options{})
 	if err != nil {
@@ -190,13 +190,13 @@ func TestSourcesPageLogs(t *testing.T) {
 	if _, err := p.Navigation(context.Background()); err != nil { // something to log
 		t.Fatal(err)
 	}
-	builtin := namedSource("hongguo", "红果短剧")
-	app := viewApp(t, lightPalette(), builtin, p)
+	other := namedSource("hongguo", "红果短剧")
+	app := viewApp(t, lightPalette(), other, p)
 	app.Go(core.PageSources)
 	tt := ui.NewTester(app.content, 1000, 700)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "红果短剧的日志"); ok {
-		t.Error("a built-in source offers a log")
+		t.Error("a source that is no plugin offers a log")
 	}
 	accessOf(t, tt, ui.RoleButton, "选择文件夹…")
 	if err := tt.Click("示例片源的日志"); err != nil {
@@ -217,8 +217,8 @@ func TestSourcesPageLogs(t *testing.T) {
 	accessOf(t, tt, ui.RoleHeading, "片源")
 }
 
-// A source's icon is the one it has now: a plugin that stood in for a
-// built-in source leaves its icon with it.
+// A source's icon is the one it has now: a plugin that stood in for
+// another of its id leaves its icon with it.
 func TestSourceIconFollowsSource(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	info := source.Info{ID: "hongguo", Name: "红果", Icon: logoPNG}

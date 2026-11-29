@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/giuem/ichiwa/internal/source"
-	"github.com/giuem/ichiwa/internal/sources/hongguo"
 )
 
 // tour walks the pages and saves a screenshot of each into the directory
@@ -34,11 +33,34 @@ func (app *App) tour() {
 			fmt.Fprintln(os.Stderr, "shot", name)
 		}
 		goTo := func(page string) { app.win.Update(func() { app.Go(page) }) }
+		// Without a source the app shows the guide, and to a user of the
+		// versions with Hongguo built in, the install of its plugin.
+		var none bool
+		mygo.RunOnMain(func() { none = app.Src == nil })
+		if none {
+			shot("01-guide", 8*time.Second)
+			app.win.Update(func() { app.Plugins.OfferOpen = false; app.CancelOffer() })
+			shot("02-guide-no-dialog", 2*time.Second)
+			goTo(core.PageHistory)
+			shot("03-history", 2*time.Second)
+			app.win.Update(func() {
+				if recs := app.Lib.Recent(); len(recs) > 0 {
+					app.Open(recs[0].Source, recs[0].Card, -1)
+				}
+			})
+			shot("04-record", 2*time.Second)
+			app.win.Update(func() { app.Unavailable = nil; app.Go(core.PageSources) })
+			shot("05-sources", 3*time.Second)
+			mygo.RunOnMain(func() { mygo.App.Quit() })
+			return
+		}
 		// What the tour changes of the settings goes back as it was.
 		var danmaku bool
 		var off map[string]bool
 		mygo.RunOnMain(func() { danmaku, off = app.Lib.Danmaku, maps.Clone(app.Lib.Off) })
-		hg := app.SourceID() == hongguo.SourceID
+		// The tour knows the pages of Hongguo's plugin, loaded with
+		// ICHIWA_PLUGIN_DIR; of any other, those of the example plugin.
+		hg := app.SourceID() == "hongguo"
 		query, filterKey, filterValue, actors := "兔子", "genre", "奇幻", ""
 		if hg {
 			query, filterValue, actors = "总裁", "comic_series", "ranklist_celebrity"

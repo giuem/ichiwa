@@ -66,7 +66,7 @@ func (app *App) indexList(c *ui.Context, limit int) {
 		return
 	case st.Index == nil:
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, ternary(st.IndexErr == plugin.ErrIndexVersion.Error(), "需要更新一集才能读插件列表", "暂时读不到插件列表")).FontSize(12.5).TextColor(p.muted)
+			ui.Text(c, ternary(st.IndexErr == plugin.ErrIndexVersion.Error(), "需要更新一集才能读插件列表", "暂时读不到插件列表，检查网络后重试")).FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1)
 			app.secondary(c.Key("index-retry"), iconRefresh, "重试").OnClick(func() { app.RefreshIndex(true) })
 		})
 		return
@@ -180,9 +180,6 @@ func (app *App) offerDialog(c *ui.Context) {
 			}
 			if o.Stale {
 				app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
-			}
-			if name := app.ReplacesBuiltin(m.ID); name != "" {
-				app.note(c, "装好后替代内置的“"+name+"”，观看记录接着用。")
 			}
 			summary := fmt.Sprintf("它要访问 %d 个网站", len(m.Network))
 			switch {

@@ -61,6 +61,7 @@ func TestNoPlayableStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	_, err = mgr.Episode(context.Background(), "s", "m", "e", func(context.Context, source.PlayPrefer) (*source.Playback, error) {
 		return &source.Playback{Streams: []source.Stream{{URL: "https://x.example/a.mp4", Container: source.ContainerMP4, Codec: "av1"}}}, nil
 	})
@@ -106,6 +107,7 @@ func TestEpisodeDownloadDecryptBackupAndDedup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 
 	var resolveHits atomic.Int32
 	resolve := func(ctx context.Context, prefer source.PlayPrefer) (*source.Playback, error) {
@@ -171,6 +173,7 @@ func TestTrimCacheLRU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	now := time.Now()
 	mk := func(name string, size int, age time.Duration) string {
 		p := filepath.Join(mgr.cacheDir, name)
@@ -207,6 +210,7 @@ func TestPreloadCanceledBeforeDelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	var called atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -225,6 +229,7 @@ func TestEpisodeMigratesLegacyCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	legacyPath := filepath.Join(mgr.cacheDir, "ep123.mp4")
 	wantData := []byte("cached-mp4-bytes")
 	if err := os.WriteFile(legacyPath, wantData, 0o644); err != nil {
@@ -294,6 +299,7 @@ func TestOpenSharesPreload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	var resolves atomic.Int32
 	resolve := func(context.Context, source.PlayPrefer) (*source.Playback, error) {
 		resolves.Add(1)
@@ -319,16 +325,16 @@ func TestOpenSharesPreload(t *testing.T) {
 	}
 }
 
-// The built-in source's media go direct, as they always did, not through
-// a proxy the environment names.
-func TestBuiltinMediaUseNoProxy(t *testing.T) {
+// Media go direct, not through a proxy the environment names.
+func TestMediaUseNoProxy(t *testing.T) {
 	mgr, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, ok := mgr.client(Policy{}).Transport.(*http.Transport)
+	trust(mgr)
+	tr, ok := mgr.client(Policy{Trusted: true}).Transport.(*http.Transport)
 	if !ok || tr.Proxy != nil {
-		t.Fatalf("transport = %#v", mgr.client(Policy{}).Transport)
+		t.Fatalf("transport = %#v", mgr.client(Policy{Trusted: true}).Transport)
 	}
 }
 
@@ -341,6 +347,7 @@ func TestOpenCancelsCallNoOneWaitsFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	started, ended := make(chan struct{}), make(chan struct{})
 	resolve := func(ctx context.Context, _ source.PlayPrefer) (*source.Playback, error) {
 		close(started)
@@ -393,6 +400,7 @@ func TestGraceStartsAnewWithEachCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	var calls atomic.Int32
 	started, ended := make(chan struct{}, 2), make(chan struct{}, 2)
 	resolve := func(ctx context.Context, _ source.PlayPrefer) (*source.Playback, error) {
@@ -473,6 +481,7 @@ func TestOpenTakesOverCanceledPreload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust(mgr)
 	var resolves atomic.Int32
 	resolve := func(ctx context.Context, _ source.PlayPrefer) (*source.Playback, error) {
 		resolves.Add(1)

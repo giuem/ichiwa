@@ -52,9 +52,9 @@ func newSandboxEnv(t *testing.T, handler http.Handler) *sandboxEnv {
 	})
 	mgr.SetPolicy(func(id string) Policy {
 		if id == "p" {
-			return Policy{Sandboxed: true, Hosts: netguard.Hosts{"cdn.example.test", "*.ok.example.test"}}
+			return Policy{Hosts: netguard.Hosts{"cdn.example.test", "*.ok.example.test"}}
 		}
-		return Policy{Sandboxed: true}
+		return Policy{}
 	})
 	e.mgr = mgr
 	return e
@@ -381,4 +381,28 @@ func TestHLSProxyPlaylistStatus(t *testing.T) {
 	if code, body := get(uris[3]); code != 200 || strings.Contains(body, "127.0.0.1:9") || strings.Contains(body, "\r") {
 		t.Errorf("a segment that is a playlist = %d\n%s", code, body)
 	}
+}
+
+// A manager no one told what its sources may reach lets their media
+// reach nothing: the zero Policy denies.
+func TestZeroPolicyDenies(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	t.Cleanup(srv.Close)
+	mgr, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Episode(context.Background(), "s", "m", "e", streams(srv.URL+"/a.mp4")); err == nil || hits != 0 {
+		t.Fatalf("err %v, hits %d", err, hits)
+	}
+	if (Policy{}).allows(&url.URL{Scheme: "https", Host: "cdn.example.com"}) {
+		t.Fatal("the zero Policy allows a host")
+	}
+}
+
+// trust lets the media of every source of mgr reach any host directly,
+// as the tests that serve them from this machine need.
+func trust(mgr *Manager) {
+	mgr.SetPolicy(func(string) Policy { return Policy{Trusted: true} })
 }

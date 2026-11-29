@@ -9,8 +9,8 @@ import (
 
 // The adapter from a plugin to source.Source: each method calls the
 // export of the same name and decodes what it returns with the tolerant
-// decoders of package source (§6), so a plugin and a built-in source
-// are cleaned the same way.
+// decoders of package source (§6), so that what a plugin returns is
+// cleaned before the app uses it.
 
 var _ source.Source = (*Plugin)(nil)
 

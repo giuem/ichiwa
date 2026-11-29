@@ -52,14 +52,12 @@ func launch(t *testing.T, dir string) *App {
 	return app
 }
 
-// The page the current release saved, without a source, shows again
-// after the update: its old names too.
-func TestUpgradeKeepsPage(t *testing.T) {
+// The app updated from a release with Hongguo built in starts without a
+// source: on the guide, or on the app's page saved.
+func TestUpgradeStartsWithoutSource(t *testing.T) {
 	for saved, want := range map[string]string{
-		"rank":    "rank",
-		"filter":  "filter",
-		"漫剧":      "channel:漫剧",
-		"search":  PageSearch,
+		"推荐":      "",
+		"rank":    "",
 		"history": PageHistory,
 	} {
 		dir := t.TempDir()
@@ -69,11 +67,8 @@ func TestUpgradeKeepsPage(t *testing.T) {
 		lib.Close()
 
 		app := launch(t, dir)
-		if app.Page != want || app.SourceID() != "hongguo" {
+		if app.Src != nil || app.Page != want || app.SourceID() != "" {
 			t.Errorf("saved %q: shows %q of %q, want %q", saved, app.Page, app.SourceID(), want)
-		}
-		if appPage(want) && app.srcPage == want {
-			t.Errorf("saved %q: the source's page is the app's", saved)
 		}
 	}
 }
