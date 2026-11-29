@@ -166,6 +166,11 @@ type App struct {
 func New(cfg Config) *App {
 	app := &App{host: cfg.Host, version: cfg.Version, locale: cfg.Locale, DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, Search: &searchState{}}
 	app.Lib = library.Load(cfg.DataDir)
+	if app.Lib.BackupErr != nil {
+		// Its log has why; the user is told once, as it is not tried
+		// again.
+		app.Toast = "没能给旧版本留一份观看记录，退回旧版本会看不到它们"
+	}
 	app.Page = app.Lib.Page
 	app.initInstalled(&plugin.Fetcher{})
 	mgr, err := media.New(cfg.CacheDir)

@@ -18,6 +18,14 @@ const (
 	// titleLine is the line height of a card's title. Titles always take
 	// two lines of room so cards in a row line up whatever their length.
 	titleLine = 18
+	// noteLine is the line height of the line under a card's title, so
+	// that cards of a shape are as tall in any font (cardShape).
+	noteLine = 14
+	// cardText is how much taller than its cover a card with nothing
+	// under its title is: the gap and the two lines of the title.
+	cardText = 9 + 2*titleLine
+	// watchBarHeight is the height of watchBar with its margins.
+	watchBarHeight = 3 + 2*2
 )
 
 // header draws a page's title row, which also drags the window.
@@ -102,7 +110,7 @@ func (app *App) contentWidth(c *ui.Context) float32 {
 // always beside the title, so assistive technology skips it.
 func (app *App) poster(c *ui.Context, sourceID, url, title string, radius float32) ui.Element {
 	p := app.pal
-	box := ui.Box(c).AspectRatio(3.0 / 4).Radius(radius).Clip()
+	box := ui.Box(c).AspectRatio(cover).Radius(radius).Clip()
 	bmp := app.posters.Get(sourceID, url)
 	in := artIn(box, bmp)
 	if in < 1 {
@@ -137,6 +145,9 @@ type cardExtras struct {
 	// under draws below the title, in place of the note, and returns what
 	// screen readers read of it.
 	under func() string
+	// shape says what under draws, which cards drawing the same are as
+	// tall as: see cardShape.
+	shape cardShape
 	// corner draws controls of their own at the card's bottom right, which
 	// a card, being one button, could not hold inside it.
 	corner func()
@@ -172,8 +183,12 @@ func (app *App) openFrom(sourceID string, s Card) {
 // click opens it.
 func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 	p := app.pal
-	ui.Box(c.Key(x.source + "\x00" + s.ID)).Width(width).Children(func() {
+	key := cardKey(s, x)
+	box := ui.Box(c.Key(key)).Width(width)
+	app.cardGrid.measured(box, shapeOf(s, x))
+	box.Children(func() {
 		b := ui.ButtonBase(c).Width(width).AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(s.Title)
+		app.cardGrid.focus(key, b.Focused())
 		hover := b.Hovered() || b.FocusVisible()
 		lift := b.AnimateTo("lift", boolf(hover), ui.Smooth)
 		b.AnimatePose(ui.Pose{Scale: 1 - 0.02*boolf(b.Pressed())}, ui.Snappy)
@@ -197,13 +212,13 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 					}
 				})
 				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
-						FixedLineHeight(titleLine).MaxLines(2).MinHeight(2 * titleLine).
-						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick))
+					fullTip(c, ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
+						FixedLineHeight(titleLine).MaxLines(2).MinHeight(2*titleLine).
+						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick)), s.Title)
 					if x.under != nil {
 						note = x.under()
 					} else if s.Note != "" {
-						ui.Text(c, s.Note).FontSize(11.5).TextColor(p.muted).SingleLine()
+						ui.Text(c, s.Note).FontSize(11.5).FixedLineHeight(noteLine).TextColor(p.muted).SingleLine()
 					}
 				})
 			})
@@ -222,30 +237,16 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 	})
 }
 
-// grid lays cards out in rows that fill the width.
-func (app *App) grid(c *ui.Context, cards []Card, extras func(i int, s Card) cardExtras) {
-	n, w := columns(app.contentWidth(c))
-	ui.Column(c).Gap(28).Children(func() {
-		for start := 0; start < len(cards); start += n {
-			ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Start).Children(func() {
-				for i := start; i < min(start+n, len(cards)); i++ {
-					app.card(c, cards[i], w, extras(i, cards[i]))
-				}
-			})
-		}
-	})
-}
-
 // skeletonGrid stands in for a grid while it loads.
 func (app *App) skeletonGrid(c *ui.Context, rows int) {
 	s := app.shimmer(c)
 	n, w := columns(app.contentWidth(c))
-	ui.Column(c).Grow(1).Padding(4, pagePad, 0).Gap(28).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
+	ui.Column(c).Grow(1).Padding(4, pagePad, 0).Gap(rowGap).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
 		for r := range rows {
 			ui.Row(c.Key(r)).Gap(cardGap).Children(func() {
 				for i := range n {
 					ui.Column(c.Key(i)).Width(w).Gap(9).Children(func() {
-						s.bone(c, 10).AspectRatio(3.0 / 4)
+						s.bone(c, 10).AspectRatio(cover)
 						// Two title lines, as tall as a card's title.
 						ui.Column(c).Height(2*titleLine).Gap(5).Padding(2, 0).Children(func() {
 							s.bone(c, 4).Height(13).WidthPercent(92)
@@ -361,7 +362,7 @@ func (app *App) searchPage(c *ui.Context) {
 	n, _ := columns(app.contentWidth(c))
 	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, pagePad, 0).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
-		app.cards(c, core.Visible(r, n), source.LayoutGrid)
+		app.cards(c, gridIn{scrollOf(r), "results"}, core.Visible(r, n), source.LayoutGrid)
 		app.feedFooter(c, r.Loading, r.ErrText(), r.Code, r.More, retry)
 	})
 	app.pump(c, r)
@@ -424,7 +425,7 @@ func (app *App) hotBoards(c *ui.Context) {
 						row.Children(func() {
 							n := ui.Text(c, itoa(i+1)).FontSize(15).Bold().Width(18).TextAlign(ui.Center)
 							n.TextColor(ternary(i < 3, p.accent, p.faint))
-							ui.Text(c, it.Title).FontSize(13.5).SingleLine().Grow(1).TextColor(p.text)
+							fullTip(c, ui.Text(c, it.Title).FontSize(13.5).SingleLine().Grow(1).TextColor(p.text), it.Title)
 							if it.Note != "" {
 								ui.Text(c, it.Note).FontSize(11).TextColor(p.muted).NoWrap()
 							}
@@ -450,7 +451,7 @@ func (app *App) hotBoards(c *ui.Context) {
 				if b.Layout != source.SectionGrid && len(shown) > n {
 					shown = shown[:n]
 				}
-				app.cards(c, shown, source.LayoutGrid)
+				app.cards(c, gridIn{}, shown, source.LayoutGrid)
 			})
 		}
 	})
@@ -481,7 +482,7 @@ func (app *App) watchBar(c *ui.Context, r *Record) {
 		}
 		frac = float32(done / float64(n))
 	}
-	ui.Box(c).Height(3).Radius(2).Background(p.hairline).Margin(2, 0).Draw(func(pt *ui.Painter, rc ui.Rect) {
+	ui.Box(c).Height(watchBarHeight-2*2).Radius(2).Background(p.hairline).Margin(2, 0).Draw(func(pt *ui.Painter, rc ui.Rect) {
 		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W * min(max(frac, 0.02), 1), H: rc.H}, p.accent, 2)
 	})
 }
@@ -516,7 +517,7 @@ func (app *App) historyPage(c *ui.Context) {
 		cards[i] = w.Card
 	}
 	ui.Scroll(c.Key("history")).TrackScroll(&app.shelf).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, cards, func(i int, s Card) cardExtras {
+		app.grid(c, gridIn{&app.shelf, "history"}, cards, func(i int, s Card) cardExtras {
 			w := recent[i]
 			return cardExtras{
 				badge: watchBadge(w),
@@ -524,6 +525,7 @@ func (app *App) historyPage(c *ui.Context) {
 					app.watchBar(c, w)
 					return app.recordLine(c, w.Source, ago(w))
 				},
+				shape: shapeWatched,
 				corner: func() {
 					x := ui.ButtonBase(c.Key("forget")).Label("移除“" + s.Title + "”的记录")
 					x.Children(func() {
@@ -552,13 +554,14 @@ func (app *App) followsPage(c *ui.Context) {
 		cards[i] = fl.Card
 	}
 	ui.Scroll(c.Key("follows")).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, cards, func(i int, s Card) cardExtras {
+		app.grid(c, gridIn{}, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
 			w := app.Lib.History[fl.Ref()]
 			if w == nil {
 				return cardExtras{
 					badge:   cardBadge(s),
 					under:   func() string { return app.recordLine(c, fl.Source, "还没看") },
+					shape:   shapeRecord,
 					onClick: func() { app.Open(fl.Source, fl.Card, -1) },
 					source:  fl.Source,
 				}
@@ -569,6 +572,7 @@ func (app *App) followsPage(c *ui.Context) {
 					app.watchBar(c, w)
 					return app.recordLine(c, fl.Source, ago(w))
 				},
+				shape:   shapeWatched,
 				onClick: func() { app.Open(fl.Source, fl.Card, -1) },
 				source:  fl.Source,
 			}
@@ -584,15 +588,15 @@ func (app *App) recordLine(c *ui.Context, sourceID, rest string) string {
 	name := app.SourceName(sourceID)
 	off := !app.Available(sourceID)
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		src := ui.Text(c, name).FontSize(11).FontWeight(500).SingleLine().Shrink(1)
+		src := ui.Text(c, name).FontSize(11).FixedLineHeight(noteLine).FontWeight(500).SingleLine().Shrink(1)
 		if off {
 			src.TextColor(p.faint)
-			ui.Text(c, "不可用").FontSize(10).FontWeight(600).TextColor(p.muted).Padding(0, 4).Radius(4).Background(p.surface).NoWrap()
+			ui.Text(c, "不可用").FontSize(10).FixedLineHeight(noteLine).FontWeight(600).TextColor(p.muted).Padding(0, 4).Radius(4).Background(p.surface).NoWrap()
 		} else {
 			src.TextColor(p.muted)
 		}
-		ui.Text(c, "·").FontSize(11).TextColor(p.faint)
-		ui.Text(c, rest).FontSize(11).TextColor(p.muted).NoWrap()
+		ui.Text(c, "·").FontSize(11).FixedLineHeight(noteLine).TextColor(p.faint)
+		ui.Text(c, rest).FontSize(11).FixedLineHeight(noteLine).TextColor(p.muted).NoWrap()
 	})
 	return joinNonEmpty(name, ternary(off, "片源不可用", ""), rest)
 }

@@ -335,6 +335,41 @@ func TestMigrateFromSchema2KeepsBackup(t *testing.T) {
 	}
 }
 
+// A copy that can't be made is told, and the update goes on.
+func TestSchema2BackupFailureIsTold(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(dir, "library.db"), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stmts []sqlite.Statement
+	for _, sql := range append(slices.Clone(migrations[0]), migrations[1]...) {
+		stmts = append(stmts, sqlite.Statement{SQL: sql})
+	}
+	if _, err := db.Transaction(ctx, stmts); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	// A folder where the copy is written, which can't be cleared.
+	if err := os.MkdirAll(filepath.Join(dir, BackupSchema2+".tmp", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := Load(dir)
+	if l.BackupErr == nil || l.db == nil {
+		t.Fatalf("backup error %v, database %v", l.BackupErr, l.db)
+	}
+	l.Close()
+	if _, err := os.Stat(filepath.Join(dir, BackupSchema2)); !os.IsNotExist(err) {
+		t.Fatalf("a backup: %v", err)
+	}
+	again := Load(dir)
+	defer again.Close()
+	if again.BackupErr != nil {
+		t.Fatalf("told again: %v", again.BackupErr)
+	}
+}
+
 // A schema 2 database that migrates again, after the user put the backup
 // back to use an older version, replaces the old copy: the backup is
 // always the latest database before the update.

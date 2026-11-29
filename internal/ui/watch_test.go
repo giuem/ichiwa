@@ -166,6 +166,31 @@ func TestDrawerClosesOnClickBeside(t *testing.T) {
 	}
 }
 
+// Back, as a two-finger swipe or a mouse's back button sends it, goes back
+// a step as Escape does: the drawer closes first, then the page.
+func TestBackClosesDrawerThenPage(t *testing.T) {
+	app := viewApp(t, darkPalette())
+	w := &Watching{App: app.App, Index: 1, Detail: &Media{Episodes: []source.Episode{{ID: "a"}, {ID: "b"}, {ID: "c"}}}, Drawer: true}
+	app.Watch = w
+	// watchView asks the window whether it is in full screen, and tests
+	// have no window: the page builds out of full screen.
+	tt := ui.NewTester(func(c *ui.Context) { app.watchPage(c, w, false) }, 700, 600) // too narrow for the side panel: the episodes go in the drawer
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if w.Drawer {
+		t.Fatal("Back left the drawer open")
+	}
+	if app.Watch != w {
+		t.Fatal("Back closed the page with the drawer open")
+	}
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if app.Watch != nil {
+		t.Fatal("Back left the page open")
+	}
+}
+
 // The picture takes the clicks that land on it, and what shows over it
 // still takes its own: nothing in the flow may cover them.
 func TestPictureTakesClicks(t *testing.T) {

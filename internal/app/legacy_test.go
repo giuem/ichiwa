@@ -74,7 +74,8 @@ func TestNoLegacyRecordsAskNothing(t *testing.T) {
 
 // The index can't be read at launch: the install asked for by itself
 // fails quietly; once the index reads again, its error goes, and the
-// install is asked for then.
+// install is asked for then, which leaves alone what the user typed in
+// the field of the repository.
 func TestLegacyAskedOnceIndexReads(t *testing.T) {
 	site := newFakeSite(t)
 	site.publish(t, "giuem/ichiwa-hongguo", "hongguo", "1.0.0")
@@ -87,6 +88,7 @@ func TestLegacyAskedOnceIndexReads(t *testing.T) {
 	if st.PrepareErr == "" || st.Offer != nil || app.Lib.LegacyAsked || app.Toast != "" {
 		t.Fatalf("error %q, offer %v, asked %v, toast %q", st.PrepareErr, st.Offer, app.Lib.LegacyAsked, app.Toast)
 	}
+	st.Repo = "owner/hal"
 	site.mu.Lock()
 	site.down = false
 	site.mu.Unlock()
@@ -94,6 +96,32 @@ func TestLegacyAskedOnceIndexReads(t *testing.T) {
 	until(func() bool { return st.Offer != nil })
 	if st.PrepareErr != "" || st.Offer.Manifest().ID != "hongguo" || !app.Lib.LegacyAsked {
 		t.Fatalf("error %q, offer %+v", st.PrepareErr, st.Offer)
+	}
+	if st.Repo != "owner/hal" {
+		t.Fatalf("the field became %q", st.Repo)
+	}
+}
+
+// A link the app is started with asks for its own plugin, not for
+// Hongguo first; started without one, the app asks for Hongguo.
+func TestLaunchLinkComesFirst(t *testing.T) {
+	site := newFakeSite(t)
+	site.publish(t, "giuem/ichiwa-hongguo", "hongguo", "1.0.0")
+	site.publish(t, "owner/a", "a", "1.0.0")
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	app.Lib.Progress("hongguo", source.Card{Kind: source.CardMedia, ID: "m"}, "", 0, 10, 5, 60)
+	app.Launch([]string{"ichiwa://install-plugin?repo=owner/a"})
+	until(func() bool { return st.Offer != nil || st.PrepareErr != "" })
+	if st.Offer == nil || st.Offer.Repo != "owner/a" || app.Lib.LegacyAsked {
+		t.Fatalf("offer %+v, asked %v, %q", st.Offer, app.Lib.LegacyAsked, st.PrepareErr)
+	}
+	app.CancelOffer()
+
+	app.Launch(nil)
+	until(func() bool { return st.Offer != nil || st.PrepareErr != "" })
+	if st.Offer == nil || st.Offer.Repo != "giuem/ichiwa-hongguo" || !app.Lib.LegacyAsked {
+		t.Fatalf("offer %+v, asked %v, %q", st.Offer, app.Lib.LegacyAsked, st.PrepareErr)
 	}
 }
 

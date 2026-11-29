@@ -223,6 +223,15 @@ func TestSourcesPageLogs(t *testing.T) {
 		t.Fatal("back left the log open")
 	}
 	accessOf(t, tt, ui.RoleHeading, "片源")
+
+	// The Back key (a mouse's side button, a swipe on macOS) leaves it too.
+	app.LogOf = "example"
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if app.LogOf != "" {
+		t.Fatal("the Back key left the log open")
+	}
 }
 
 // A source's icon is the one it has now: a plugin that stood in for

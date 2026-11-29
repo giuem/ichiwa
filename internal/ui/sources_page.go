@@ -254,7 +254,7 @@ func (app *App) cardAbout(c *ui.Context, name, version, badge, from, fromTail, r
 	p := app.pal
 	// The version and the badge go under a name they leave no room for.
 	ui.Row(c).GapX(6).GapY(2).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-		ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).MaxLines(2).Shrink(1).MinWidth(min(64, float32(len([]rune(name)))*15))
+		fullTip(c, ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).MaxLines(2).Shrink(1).MinWidth(min(64, float32(len([]rune(name)))*15)), name)
 		if version != "" {
 			ui.Text(c, version).FontSize(12).TextColor(p.faint).SingleLine().Shrink(0)
 		}

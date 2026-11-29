@@ -109,7 +109,7 @@ func (app *App) sourceSwitch(c *ui.Context) {
 		app.sourceIcon(c, info, 24)
 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Shrink(1).SingleLine()
+				fullTip(c, ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Shrink(1).SingleLine(), name)
 				// Its required settings are not filled in (§14).
 				if app.NeedsSetup(app.Src) {
 					ui.Box(c.Key("setup-dot")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent)
@@ -194,11 +194,13 @@ func (app *App) logPage(c *ui.Context, id string) {
 	}
 	_ = app.Dev.LogGen // it changes as lines come, redrawing them
 	name := app.SourceName(id)
-	c.OnShortcut(0, ui.KeyEscape, func() { app.LogOf = "" })
+	closeLog := func() { app.LogOf = "" }
+	c.OnShortcut(0, ui.KeyEscape, closeLog)
+	c.OnShortcut(0, ui.KeyBack, closeLog)
 	bar := c.TitleBar()
 	app.tell(c, name+"的日志")
 	ui.Row(c).Padding(max(bar.Height, 28)+4, pagePad-8, 6).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
-		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(func() { app.LogOf = "" })
+		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
 		ui.Text(c, name+"的日志").FontSize(20).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 	})
 	if len(lines) == 0 {

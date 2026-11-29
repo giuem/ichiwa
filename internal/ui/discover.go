@@ -119,7 +119,7 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 		if desc == "" {
 			desc = e.Repo
 		}
-		ui.Text(c, desc).FontSize(12.5).TextColor(p.muted).LineHeight(1.4).Lines(2, 2).Grow(1)
+		fullTip(c, ui.Text(c, desc).FontSize(12.5).TextColor(p.muted).LineHeight(1.4).Lines(2, 2).Grow(1), desc)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
 			ui.Text(c, "版本 "+e.Version).FontSize(12).TextColor(p.faint).Grow(1).Shrink(1).MinWidth(0).SingleLine()
 			status := func(icon *ui.SVG, text string) {

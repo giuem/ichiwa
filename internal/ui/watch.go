@@ -180,7 +180,12 @@ func (app *App) watchView(c *ui.Context) {
 	c.Root().Background(app.pal.bg).KeepFocus()
 	full := app.win.IsFullScreen()
 	app.syncOnTop(full)
+	app.watchPage(c, w, full)
+}
 
+// watchPage builds the player page of w, in full screen when full: all
+// of watchView but asking the window, which tests have none of.
+func (app *App) watchPage(c *ui.Context, w *Watching, full bool) {
 	// Keyboard.
 	c.OnShortcut(0, ui.KeySpace, w.TogglePlay)
 	c.OnShortcut(0, ui.KeyLeft, func() { w.SeekBy(-5) })
@@ -216,17 +221,22 @@ func (app *App) watchView(c *ui.Context) {
 			w.ToggleOnTop()
 		}
 	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
+	// Escape and Back (a mouse's back button, a two-finger swipe on macOS)
+	// go back a step: the drawer closes, then full screen ends, then the
+	// page does.
+	back := func() {
 		if w.Drawer {
 			w.Drawer = false
 			return
 		}
-		if app.win.IsFullScreen() {
+		if full {
 			app.win.SetFullScreen(false)
 			return
 		}
 		app.CloseWatch()
-	})
+	}
+	c.OnShortcut(0, ui.KeyEscape, back)
+	c.OnShortcut(0, ui.KeyBack, back)
 
 	if news := w.News(); news != "" && news != uiOf(w).told {
 		uiOf(w).told = news
@@ -351,7 +361,7 @@ func (app *App) stage(c *ui.Context, w *Watching, playing, full bool) {
 					app.CloseWatch()
 				}
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
-					ui.Text(c, w.Show.Title).FontSize(15).Bold().TextColor(white).SingleLine().Role(ui.RoleHeading).Level(1)
+					fullTip(c, ui.Text(c, w.Show.Title).FontSize(15).Bold().TextColor(white).SingleLine().Role(ui.RoleHeading).Level(1), w.Show.Title)
 					if w.Detail != nil {
 						ui.Text(c, fmt.Sprintf("第%d集 · 共%d集", w.Index+1, len(w.Detail.Episodes))).FontSize(11.5).TextColor(white.Alpha(0.65))
 					}
@@ -760,7 +770,7 @@ func (app *App) about(c *ui.Context, w *Watching) {
 	ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 		app.poster(c, w.SourceID, w.Show.Image, w.Show.Title, 10).Width(96).Shrink(0)
 		ui.Column(c).Grow(1).Gap(7).Children(func() {
-			ui.Text(c, w.Show.Title).FontSize(17).Bold().MaxLines(3).TextColor(p.text).Role(ui.RoleHeading).Level(2)
+			fullTip(c, ui.Text(c, w.Show.Title).FontSize(17).Bold().MaxLines(3).TextColor(p.text).Role(ui.RoleHeading).Level(2), w.Show.Title)
 			var meta []string
 			if w.Detail != nil {
 				for _, m := range w.Detail.Meta {
@@ -922,7 +932,7 @@ func (app *App) related(c *ui.Context, w *Watching) {
 						// avatar goes over its name and role.
 						ui.Column(c).Width(64).Gap(6).AlignItems(ui.Center).Children(func() {
 							app.avatar(c, w.SourceID, a.Image, a.Title, 52)
-							ui.Text(c, a.Title).FontSize(11.5).TextColor(ternary(b.Hovered(), p.accent, p.text)).SingleLine()
+							fullTip(c, ui.Text(c, a.Title).FontSize(11.5).TextColor(ternary(b.Hovered(), p.accent, p.text)).SingleLine(), a.Title)
 							if a.Subtitle != "" {
 								ui.Text(c, a.Subtitle).FontSize(10.5).TextColor(p.muted).SingleLine()
 							}
@@ -957,7 +967,7 @@ func (app *App) related(c *ui.Context, w *Watching) {
 						app.poster(c, w.SourceID, s.Image, s.Title, 7).Width(56).Shrink(0)
 					}
 					ui.Column(c).Grow(1).Gap(4).Padding(2, 0).Children(func() {
-						ui.Text(c, s.Title).FontSize(13).FontWeight(600).MaxLines(2).TextColor(p.text)
+						fullTip(c, ui.Text(c, s.Title).FontSize(13).FontWeight(600).MaxLines(2).TextColor(p.text), s.Title)
 						if badge != "" {
 							ui.Text(c, badge).FontSize(11.5).TextColor(p.muted)
 						}
