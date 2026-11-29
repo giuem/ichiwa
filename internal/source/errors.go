@@ -21,7 +21,11 @@ const (
 	ErrRateLimited ErrorCode = "rateLimited"
 	ErrNotFound    ErrorCode = "notFound"
 	ErrNetwork     ErrorCode = "network"
-	ErrPlugin      ErrorCode = "plugin"
+	// ErrSetup is a source whose settings are not filled in, or wrong: a
+	// server that does not answer, a key no longer valid (§10). The host
+	// shows the reason and a way to the source's settings.
+	ErrSetup  ErrorCode = "setup"
+	ErrPlugin ErrorCode = "plugin"
 )
 
 // DefaultRetryAfter is the cooldown used for ErrRateLimited when the source
@@ -57,7 +61,7 @@ func RateLimitedError(message string, retryAfter time.Duration, cause error) *Er
 
 func normalizeErrorCode(code ErrorCode) ErrorCode {
 	switch code {
-	case ErrUnavailable, ErrRateLimited, ErrNotFound, ErrNetwork, ErrPlugin:
+	case ErrUnavailable, ErrRateLimited, ErrNotFound, ErrNetwork, ErrSetup, ErrPlugin:
 		return code
 	default:
 		return ErrPlugin
@@ -90,6 +94,8 @@ func DefaultMessage(code ErrorCode) string {
 		return "内容不存在"
 	case ErrNetwork:
 		return "网络连接失败"
+	case ErrSetup:
+		return "片源的设置没填好"
 	case ErrPlugin:
 		return "片源出错"
 	default:

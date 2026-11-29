@@ -16,8 +16,7 @@
       "devstreaming-cdn.apple.com"
     ]
   },
-  "images": {
-    "headers": { "Referer": "https://picsum.photos/" }
-  },
-  "capabilities": ["search", "search.suggest", "search.home", "danmaku", "refresh"]
+  "requestHeaders": [
+    { "hosts": ["picsum.photos", "fastly.picsum.photos"], "kinds": ["image"], "headers": { "Referer": "https://picsum.photos/" } }
+  ]
 }

@@ -123,3 +123,65 @@ func TestPack(t *testing.T) {
 		t.Fatalf("the packed zip: %v", err)
 	}
 }
+
+const userserver = "../../internal/plugin/testdata/userserver"
+
+// check tells the settings, the network and the capabilities the exports
+// give.
+func TestCheckSettings(t *testing.T) {
+	var out bytes.Buffer
+	if err := check([]string{userserver}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"能力：search", "你在设置里填的服务器（服务器地址）", "设置：server（服务器地址，url），必填", "请求头："} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
+	}
+}
+
+// call takes the settings with -setting, checked as the app checks them;
+// without a required one it calls nothing.
+func TestCallSettings(t *testing.T) {
+	var out, logs bytes.Buffer
+	err := call([]string{userserver, "collection", `{"id":"settings"}`}, &out, &logs)
+	if err == nil || !strings.Contains(err.Error(), "setup") {
+		t.Fatalf("without the server: %v", err)
+	}
+	if err := call([]string{"-raw", userserver, "collection", `{"id":"settings"}`}, &out, &logs); err == nil || !strings.Contains(err.Error(), "setup") {
+		t.Fatalf("-raw without the server: %v", err)
+	}
+	out.Reset()
+	err = call([]string{"-setting", "server=http://192.168.1.10:8096/", "-setting", "hd=true", userserver, "collection", `{"id":"settings"}`}, &out, &logs)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, logs.String())
+	}
+	if !strings.Contains(out.String(), `\"server\":\"http://192.168.1.10:8096\"`) || !strings.Contains(out.String(), `\"hd\":\"true\"`) {
+		t.Errorf("settings = %s", out.String())
+	}
+	for _, bad := range []string{"server=ftp://x", "nope=1", "server"} {
+		if err := call([]string{"-setting", bad, userserver, "navigation"}, &out, &logs); err == nil {
+			t.Errorf("-setting %s accepted", bad)
+		}
+	}
+}
+
+// A plugin written in TypeScript checks, runs and packs as it is.
+func TestTypeScript(t *testing.T) {
+	const ts = "../../internal/plugin/testdata/typescript"
+	var out, logs bytes.Buffer
+	if err := check([]string{ts}, &out); err != nil || !strings.Contains(out.String(), "能力：search") {
+		t.Fatalf("check: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := call([]string{ts, "search", `{"query":"甲"}`}, &out, &logs); err != nil || !strings.Contains(out.String(), `"甲"`) {
+		t.Fatalf("call: %v %s\n%s", err, out.String(), logs.String())
+	}
+	zip := filepath.Join(t.TempDir(), "plugin.zip")
+	if err := pack([]string{"-o", zip, ts}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := check([]string{zip}, &out); err != nil {
+		t.Fatalf("the packed zip: %v", err)
+	}
+}

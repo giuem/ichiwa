@@ -14,6 +14,7 @@
 #     release:
 #       uses: giuem/ichiwa/.github/workflows/plugin-release.yml@main
 #
+# 用 TypeScript 写的插件不用构建：main 可以直接是 .ts，检查、打包都用源码。
 # 插件要先构建（比如用 esbuild 打包 npm 依赖）时，用 node-version 和
 # build 两个输入。要固定一集的版本时，uses: 后面的 @ref 和输入 ichiwa-ref
 # 一起改成同一个标签或提交。

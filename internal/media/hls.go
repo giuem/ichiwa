@@ -34,6 +34,7 @@ const (
 )
 
 type hlsSession struct {
+	source  string
 	policy  Policy
 	headers map[string]string
 	client  *http.Client
@@ -74,6 +75,18 @@ func (p *hlsProxy) add(s *hlsSession) string {
 	return token
 }
 
+// closeSource ends the sessions of the source sourceID: what they fetch
+// next is refused.
+func (p *hlsProxy) closeSource(sourceID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, s := range p.sessions {
+		if s.source == sourceID {
+			delete(p.sessions, k)
+		}
+	}
+}
+
 func (p *hlsProxy) session(token string) *hlsSession {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -107,7 +120,7 @@ func (p *hlsProxy) blocked(token string) string {
 
 // serveHLS opens a proxy session for the stream at rawURL and checks that
 // its playlist loads, so a dead stream falls back to the next one.
-func (m *Manager) serveHLS(ctx context.Context, rawURL string, headers map[string]string, policy Policy) (Item, error) {
+func (m *Manager) serveHLS(ctx context.Context, sourceID, rawURL string, headers map[string]string, policy Policy) (Item, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || !policy.allows(u) {
 		return Item{}, fmt.Errorf("%w: 媒体地址不在片源声明的范围内", netguard.ErrDenied)
@@ -121,7 +134,7 @@ func (m *Manager) serveHLS(ctx context.Context, rawURL string, headers map[strin
 	}
 	proxy := m.hls
 	m.mu.Unlock()
-	s := &hlsSession{policy: policy, headers: headers, client: m.client(policy), created: time.Now()}
+	s := &hlsSession{source: sourceID, policy: policy, headers: headers, client: m.client(policy), created: time.Now()}
 	resp, err := s.fetch(ctx, u, "")
 	if err != nil {
 		return Item{}, err

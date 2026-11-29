@@ -30,19 +30,24 @@ func TestSourcePolicies(t *testing.T) {
 	var r registry
 	r.Add(&sourcetest.Source{InfoData: source.Info{ID: "hongguo"}})
 	r.Add(p)
-	if c, h := r.ImageRoute("https://picsum.photos/seed/x/300/400"); c == nil || h["Referer"] == "" {
+	if c := r.ImageRoute("example", "https://picsum.photos/seed/x/300/400"); c == nil || c == r.guarded {
 		t.Fatal("a plugin's image does not go through the plugin")
 	}
-	if c, h := r.ImageRoute("https://p3-hongguo.example/cover.jpg"); c == nil || c.Transport == p.ImageClient().Transport || h != nil {
-		t.Fatal("an image of no plugin went through a plugin")
+	if c := r.ImageRoute("example", "https://p3-hongguo.example/cover.jpg"); c == nil || c != r.guarded {
+		t.Fatal("an image off the plugin's hosts went through the plugin")
 	}
-	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Hosts.Allows("test-videos.co.uk") {
+	for _, id := range []string{"", "hongguo", "gone"} {
+		if c := r.ImageRoute(id, "https://picsum.photos/seed/x/300/400"); c != r.guarded {
+			t.Fatalf("an image of %q went through a plugin", id)
+		}
+	}
+	if pol := r.mediaPolicy("example"); pol.Trusted || !pol.Net.Hosts.Allows("test-videos.co.uk") {
 		t.Fatalf("plugin policy = %+v", pol)
 	}
-	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("hongguo"); pol.Trusted || len(pol.Net.Hosts) != 0 {
 		t.Fatalf("a source of no hosts reaches %+v", pol)
 	}
-	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Hosts) != 0 {
+	if pol := r.mediaPolicy("gone"); pol.Trusted || len(pol.Net.Hosts) != 0 {
 		t.Fatalf("unknown source policy = %+v", pol)
 	}
 }
@@ -73,7 +78,7 @@ func TestImageOfNoPluginIsGuarded(t *testing.T) {
 		"http://nas.attacker.example:" + insidePort + "/c.jpg",  // resolves inside
 		inside.URL + "/c.jpg",
 	} {
-		c, _ := r.ImageRoute(u)
+		c := r.ImageRoute("", u)
 		resp, err := c.Get(u)
 		if err == nil {
 			resp.Body.Close()
@@ -81,6 +86,106 @@ func TestImageOfNoPluginIsGuarded(t *testing.T) {
 		} else if !errors.Is(err, netguard.ErrDenied) {
 			t.Errorf("%s: %v", u, err)
 		}
+	}
+}
+
+// writePlugin writes a plugin folder of manifest and index.js.
+func writePlugin(t *testing.T, manifest string) string {
+	t.Helper()
+	dir := t.TempDir()
+	js := `export function navigation() { return { items: [] }; }
+export function collection() { return { items: [] }; }
+export function media() { return {}; }
+export function play() { return {}; }
+`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.js"), []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// An image goes with the servers and headers of the plugin that gave it
+// only: another plugin, even one that reaches any host, cannot send a
+// request to the user's server of the first, nor with its credentials.
+func TestImageRouteKeepsPluginsApart(t *testing.T) {
+	var got atomic.Value
+	nas := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.URL.Path + " auth=" + r.Header.Get("Authorization"))
+		w.Write([]byte("ok"))
+	}))
+	defer nas.Close()
+	guard := &netguard.Guard{Lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}}
+	opts := plugin.Options{Guard: guard, DataDir: t.TempDir()}
+	nasP, err := plugin.Open(writePlugin(t, `{"id":"nas","name":"NAS","kind":"source","version":"1.0.0","apiVersion":1,"main":"index.js",
+"permissions":{"network":["{setting:server}"]},
+"requestHeaders":[{"hosts":["{setting:server}"],"headers":{"Authorization":"Bearer {setting:key}"}}],
+"settings":[{"key":"server","label":"服务器","type":"url","required":true},{"key":"key","label":"密钥","type":"password"}]}`), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"server": nas.URL, "key": "SECRET"} {
+		if _, err := nasP.SetSetting(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	anyP, err := plugin.Open(writePlugin(t, `{"id":"any","name":"任意","kind":"source","version":"1.0.0","apiVersion":1,"main":"index.js",
+"permissions":{"network":["*"]}}`), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &registry{guard: guard}
+	r.Add(anyP)
+	r.Add(nasP)
+
+	img := nas.URL + "/admin/delete?id=1"
+	for _, id := range []string{"any", "", "gone"} {
+		got.Store("")
+		resp, err := r.ImageRoute(id, img).Get(img)
+		if err == nil {
+			resp.Body.Close()
+		}
+		if g := got.Load().(string); g != "" {
+			t.Errorf("an image of %q reached the server of nas: %s", id, g)
+		}
+	}
+	resp, err := r.ImageRoute("nas", img).Get(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if g := got.Load().(string); g != "/admin/delete auth=Bearer SECRET" {
+		t.Errorf("the plugin's own image went as %q", g)
+	}
+	// A source turned off sends nothing of its own: not to its server,
+	// nor with its headers.
+	r.setOff(map[string]bool{"nas": true})
+	got.Store("")
+	if resp, err := r.ImageRoute("nas", img).Get(img); err == nil {
+		resp.Body.Close()
+	}
+	if g := got.Load().(string); g != "" {
+		t.Errorf("an image of a source turned off reached its server: %s", g)
+	}
+	if r.ImageRoute("nas", img) != r.guarded {
+		t.Error("an image of a source turned off went through the plugin")
+	}
+}
+
+// Turning a source off or on tells the images.
+func TestSourceOffReachesImages(t *testing.T) {
+	app := &App{Lib: testLibrary(t), Search: &searchState{}, post: func(fn func()) { fn() }}
+	app.SetSourceOn("x", false)
+	if !app.Sources.isOff("x") {
+		t.Fatal("turned off, the images do not know")
+	}
+	app.SetSourceOn("x", true)
+	if app.Sources.isOff("x") {
+		t.Fatal("turned on again, the images do not know")
 	}
 }
 

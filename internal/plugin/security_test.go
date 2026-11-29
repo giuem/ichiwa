@@ -545,8 +545,14 @@ func TestCheckSurvivesHostileCode(t *testing.T) {
 func TestCodeLimit(t *testing.T) {
 	big := makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: stubJS},
 		zipEntry{name: "lib.js", body: "//" + strings.Repeat("x", MaxCodeBytes)})
-	if _, err := ReadZip(big, ""); err == nil || !strings.Contains(err.Error(), "JavaScript") {
+	if _, err := ReadZip(big, ""); err == nil || !strings.Contains(err.Error(), "代码") {
 		t.Fatalf("over the limit: %v", err)
+	}
+	// TypeScript counts too.
+	big = makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: stubJS},
+		zipEntry{name: "a.js", body: "//" + strings.Repeat("x", MaxCodeBytes/2)}, zipEntry{name: "b.ts", body: "//" + strings.Repeat("x", MaxCodeBytes/2)})
+	if _, err := ReadZip(big, ""); err == nil || !strings.Contains(err.Error(), "代码") {
+		t.Fatalf("TypeScript over the limit: %v", err)
 	}
 }
 

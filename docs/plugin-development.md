@@ -4,7 +4,7 @@
 
 ## 插件是什么
 
-插件是一个文件夹（发布时打成 zip），里面一个 `plugin.json` 和一个 JavaScript 入口。一集在沙箱里调用它导出的函数，函数从视频平台取数据，返回 JSON：导航、列表、详情、播放地址。界面由一集按固定模板画，插件只管数据。
+插件是一个文件夹（发布时打成 zip），里面一个 `plugin.json` 和一个 JavaScript 或 TypeScript 入口。一集在沙箱里调用它导出的函数，函数从视频平台取数据，返回 JSON：导航、列表、详情、播放地址。界面由一集按固定模板画，插件只管数据。
 
 插件运行在 [moejs](https://github.com/MoeForge/moejs) 里，不是 Node.js，也不是浏览器：
 
@@ -80,7 +80,7 @@ export async function play(req) {
 
 把 [sdk/index.d.ts](../sdk/index.d.ts) 复制到文件夹里，编辑器就能补全 `host` 和返回值的字段。
 
-检查，再调用试试：
+检查，再调用试试（TypeScript 写法见下一节）：
 
 ```sh
 ichiwa-plugin check ./hello
@@ -92,6 +92,57 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 
 `call` 在和一集相同的沙箱里运行：同样的网络白名单、内存和时间限制。它打印一集实际收到的结果（经过检查和清洗，不合格的项已经丢掉），插件的 `console.log` 和宿主的日志打印在标准错误上。加 `-raw` 看插件返回的原始 JSON。
 
+## 用 TypeScript 写
+
+`main` 可以直接是 `.ts` 文件，不用构建、不用 `tsc`：一集编译时擦掉类型（不做类型检查），`check`、`call`、`pack`、开发者模式和发布 workflow 都直接用源码。报错里的行号就是 `.ts` 文件里的行号。把上面的例子改成 TypeScript：
+
+`plugin.json` 里写 `"main": "index.ts"`，把 [sdk/index.d.ts](../sdk/index.d.ts) 复制成文件夹里的 `ichiwa.d.ts`（入口叫 `index.ts` 时，`./index` 指的是入口自己），`lib/api.ts`：
+
+```ts
+import type { Card } from "../ichiwa";
+
+export interface Video {
+  id: string;
+  name: string;
+  cover?: string;
+}
+
+export async function getJSON<T>(path: string): Promise<T> {
+  const res = await fetch(`https://api.example.com${path}`);
+  if (!res.ok) throw host.error("network", "加载失败");
+  return (await res.json()) as T;
+}
+
+export function card(v: Video): Card {
+  return { kind: "media", id: v.id, title: v.name, image: v.cover };
+}
+```
+
+`index.ts`：
+
+```ts
+import type { CollectionPage, CollectionRequest, NavItem } from "./ichiwa";
+import { getJSON, card, type Video } from "./lib/api"; // 也可以写 "./lib/api.js" 或 "./lib/api.ts"
+
+export function navigation(): { items: NavItem[] } {
+  return { items: [{ id: "home", title: "推荐", icon: "home" }] };
+}
+
+export async function collection(req: CollectionRequest): Promise<CollectionPage> {
+  const page = Number(req.cursor ?? 1);
+  const data = await getJSON<{ list: Video[]; hasMore: boolean }>(`/list?page=${page}`);
+  return { items: data.list.map(card), cursor: data.hasMore ? String(page + 1) : undefined };
+}
+
+// media、play 同上，加上类型即可。
+```
+
+- `.ts` 和 `.js` 可以混用。`.ts` 文件导入别的模块时，可以写 `./lib/api.ts`、`./lib/api.js`（先找 `api.ts`，tsc 的写法）或不带扩展名的 `./lib/api`（依次找 `api`、`api.ts`、`api.js`，所以 `./http.client` 能找到 `http.client.ts`）；`.js` 文件只按写的文件名找。
+- 和 tsc 不同的两处：不能导入目录（`./lib` 不会找 `lib/index.ts`，写全 `./lib/index.ts`）；只有 `.d.ts` 的模块只能 `import type`，`export * from "./types"`（只有 `types.d.ts`）这样的导入会编译失败，改成 `export type { … } from "./types"`。
+- 只用类型的导入会被去掉，和 tsc 一样；`import type` 也行。
+- 有运行时语义的 TypeScript 写法不支持，`check` 会报出所在行：`enum`、`const enum`、含值的 `namespace`、构造函数的参数属性（`constructor(private x: T)`）、`import x = require()`、`export =`，以及装饰器、TSX。用对象常量和普通的类字段代替。
+- `.d.ts` 不能当 `main`。在编辑器里做类型检查时，`tsconfig.json` 用 `"module": "esnext"`、`"moduleResolution": "bundler"`、`"allowImportingTsExtensions": true`、`"noEmit": true`。
+
 ## plugin.json
 
 | 字段 | 说明 |
@@ -100,14 +151,77 @@ ichiwa-plugin call ./hello play '{"mediaId":"123","episodeId":"e1"}'
 | `name` | 不超过 32 字；`description` 不超过 200 字 |
 | `version` | 语义化版本，如 `1.2.0`，和 Release 标签 `v1.2.0` 一致 |
 | `apiVersion` | 写 `1` |
-| `minAppVersion` | 可选。用到某个版本才加入的宿主 API 时填，如 `2026.1201.1` |
-| `main` | 入口文件，`.js` |
+| `minAppVersion` | 可选。插件需要的最低一集版本，如 `2026.1201.1`；更旧的一集装不上，会提示更新 |
+| `main` | 入口文件，`.js` 或 `.ts` |
 | `icon` | 可选，正方形 PNG/JPEG/WebP，至少 128×128 |
-| `permissions.network` | 插件能访问的主机。精确域名，或 `*.example.com` 表示 example.com 的所有子域（不含 example.com 本身，要的话另写一项）。只能写 ASCII，国际化域名写 punycode（`xn--…`）。不能写 IP（包括 `0x08.0x08.0x08.0x08` 这类变形写法）、`localhost`、端口，也不能写 `*.com` 这样的公共后缀 |
-| `images.headers` | 可选。一集下载图片时带的请求头，只能有 `Referer`、`User-Agent`、`Origin` |
-| `capabilities` | 可选能力：`search`、`search.suggest`、`search.home`、`danmaku`、`refresh`。声明了就必须导出对应的函数 |
+| `permissions.network` | 插件能访问的主机，见下面的“网络权限” |
+| `requestHeaders` | 可选。一集替插件请求图片和视频时带的请求头，见下面的“图片和视频的请求头” |
+| `settings` | 可选。用户在片源管理里填的设置，见下面的“设置” |
 
-图片、视频、播放列表里的地址也要在 `permissions.network` 里，否则一集不显示、不播放。用户安装时会看到这份主机列表，写得越少越好。
+### 网络权限
+
+`permissions.network` 有三种写法：
+
+- 精确域名，或 `*.example.com` 表示 example.com 的所有子域（不含 example.com 本身，要的话另写一项）。只能写 ASCII，国际化域名写 punycode（`xn--…`）。不能写 IP（包括 `0x08.0x08.0x08.0x08` 这类变形写法）、`localhost`、端口，也不能写 `*.com` 这样的公共后缀。
+- `"*"`：任何公网主机，只能单独写。给聚合类、要按用户输入的地址抓取的插件用；安装时用户会看到“可以访问任何网站”。
+- `"{setting:server}"`：用户在设置项 `server`（`type` 必须是 `url`）里填的那台服务器，比如局域网里的媒体服务器。只放行这个地址的协议、主机和端口（没写端口按协议的默认端口），主机可以是 IP、`localhost`、局域网里的名字；设置没填时什么都不放行。安装时用户会看到“会访问你在设置里填的服务器，可以是局域网里的”。
+
+图片、视频、播放列表里的地址也要在这里面，否则一集不显示、不播放。用户安装时会看到这份列表，写得越少越好。
+
+### 图片和视频的请求头
+
+一集替插件下载图片、视频（`mp4` 下载和 `hls` 代理的全部请求）时，不带插件 `fetch` 存下的 Cookie。平台要求 `Referer`、令牌这类请求头时，在 `requestHeaders` 里写：
+
+```json
+"requestHeaders": [
+  { "hosts": ["*.img.example.com"], "kinds": ["image"], "headers": { "Referer": "https://www.example.com/" } },
+  { "hosts": ["{setting:server}"], "headers": { "Authorization": "Bearer {storage:token}", "X-Api-Key": "{setting:apiKey}" } }
+]
+```
+
+- 最多 16 项。`hosts` 是精确域名、`*.example.com` 或 `{setting:<key>}`，每一项都要在 `permissions.network` 里（写了 `*` 时任何域名都算在里面），不能写 `*`。
+- `kinds` 是 `image`、`media` 里的一个或两个，省略时两种都算。
+- 请求头只能是 `Referer`、`Origin`、`User-Agent`、`Cookie`、`Authorization` 和 `X-` 开头的。
+- 值里的 `{setting:<key>}`、`{storage:<key>}` 在发请求时换成当时的设置值和 `host.storage` 里的值；有占位符没有值时（比如还没存令牌），这个请求头不发。值里带换行的那一项整项不用。
+- 一个地址同时符合几项时，按清单里的顺序合并，同名的以后面的为准；`play` 返回的 `Stream.headers` 和它们同时生效，同名的以 `Stream.headers` 为准。
+- 跳转到别的主机（或从 https 跳到 http）后不再带这些请求头。
+- 更新时新加了带 `Cookie` 或 `Authorization` 的主机，一集会先问用户。
+
+`fetch` 不受 `requestHeaders` 影响：插件自己的请求要带什么就自己写。
+
+### 设置
+
+需要用户填点什么（服务器地址、API 密钥、清晰度偏好）时，在 `settings` 里声明，用户在片源管理里填，插件用 `host.setting(key)` 读：
+
+```json
+"settings": [
+  { "key": "server", "label": "服务器地址", "type": "url", "placeholder": "http://192.168.1.10:8096", "required": true },
+  { "key": "apiKey", "label": "API 密钥", "type": "password", "help": "在服务器的控制台里生成", "link": "https://example.com/docs/api-key" },
+  { "key": "quality", "label": "默认清晰度", "type": "select",
+    "options": [{ "value": "", "label": "自动" }, { "value": "720", "label": "720P" }] }
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `key` | 字母开头，只用字母、数字和 `_`，不超过 32 个字符，不能重复 |
+| `label` | 必需，不超过 16 字 |
+| `help` | 可选，控件下面的一句说明，不超过 80 字 |
+| `link` | 可选，`https` 地址，显示成 `help` 后面的“获取”链接 |
+| `type` | `text`（默认）、`password`、`boolean`、`select`、`url`。不认识的类型、`options` 不合格的 `select` 当作 `text` |
+| `placeholder` | 可选，不超过 40 字 |
+| `options` | `select` 必需：1 到 32 项 `{ value, label }`，`value` 可以是空串、不能有首尾空格，`label` 不超过 64 字，`value` 和 `label` 都不能重复；不合格时这一项按 `text` 显示 |
+| `required` | 可选。必填项没填时，片源不能浏览，一集也不调用插件，页面上显示“填好设置后才能浏览” |
+
+最多 16 项。值都是字符串：`boolean` 是 `"true"` 或 `"false"`；`url` 是 `http` 或 `https` 的绝对地址，可以带端口和路径，不能带用户名密码，末尾的 `/` 会去掉；没填（或填了空串）时 `host.setting` 返回 `undefined`。值存在插件自己的数据里，卸载插件时一起删掉；`password` 只是在界面上遮住，不进系统钥匙串。
+
+用户改了设置，正在进行的调用不受影响，之后的调用读到新值；一集清掉这个片源的页面，从导航的第一项重新加载。设置填得不对（服务器连不上、密钥失效）时，抛 `host.error("setup", "服务器地址不对")`，一集显示原因和“打开设置”。
+
+`ichiwa-plugin call` 用 `-setting key=value` 给设置，可以写多次，和一集一样检查：
+
+```sh
+ichiwa-plugin call -setting server=http://192.168.1.10:8096 -setting apiKey=xxx ./nas navigation
+```
 
 ## 导航和集合
 
@@ -119,7 +233,7 @@ export function collection(req) {
 }
 ```
 
-返回一页（字段见 [index.d.ts](../sdk/index.d.ts) 的 `CollectionPage`）：
+返回一页（字段见 [index.d.ts](../sdk/index.d.ts) 的 `CollectionPage`）。卡片、海报的 `image` 可以写 `{size}`，比如 `https://img.example.com/cover.jpg?w={size}` 或 `https://img.example.com/{size}/cover.jpg`：一集换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），给能按尺寸出图的图片服务用。不用它时，尽量给 800 像素左右的图。
 
 - `items`：卡片，一页最多 200 张。`kind: "media"` 点开是详情页，`kind: "collection"` 点开是另一个集合（演员主页、片单）。
 - `cursor`：还有下一页时给一个字符串，一集翻页时原样传回；不给就是没有了。
@@ -155,11 +269,11 @@ return {
 - `hls`：一集在本机起一个只监听 127.0.0.1 的代理，播放列表、分段、HLS 标准 AES-128 的密钥都经过它，带上你给的 `headers`，同样只能访问白名单里的主机。加密的 HLS 只支持 HLS 自己的 AES-128，不支持 `encryption` 字段。
 - 一集先去掉设备放不了的流，再挑短边不超过 `prefer.maxHeight` 里最高的。现在的规则：H.264 都能放；HEVC 只在 `prefer.hevc` 为 true 时（目前只有 macOS）；AV1、VP8、VP9 都不放；Linux 上不放 HLS。`codec` 不写时一集照样试。分辨率相同时按你给的顺序。
 - 苹果的播放器只认 `hvc1` 标记的 HEVC MP4，不认 `hev1`。拿不准的话把 H.264 放在前面。
-- 请求头不能有 `Host`、`Range`、`Connection`、`Content-Length`、`Transfer-Encoding`。下载媒体时一集不带插件的 Cookie，需要的话写进 `headers`。
+- 请求头不能有 `Host`、`Range`、`Connection`、`Content-Length`、`Transfer-Encoding`。下载媒体时一集不带插件的 Cookie，需要的话写进 `headers`，或者在清单的 `requestHeaders` 里写（同名的以 `headers` 为准）。
 
 ## 可选能力
 
-在 `capabilities` 里声明，并导出对应函数：
+导出对应的函数就有这项能力，不用另外声明：
 
 | 能力 | 函数 | 返回 |
 | --- | --- | --- |
@@ -169,7 +283,7 @@ return {
 | `danmaku` | `danmaku({ mediaId, episodeId, cursor? })` | `{ items: [{ id?, text, time }], cursor? }`，一页可以为空，一集翻到 `cursor` 为空 |
 | `refresh` | `refresh({ ids })` | `{ items: Card[] }`，按 media ID 批量取卡片，最多 50 个，只返回查到的 |
 
-没声明的能力，一集不显示对应的入口。
+没导出的，一集不显示对应的入口。清单里不用声明能力。
 
 ## 宿主 API：host
 
@@ -184,6 +298,7 @@ host.crypto.rsa({ publicKey: pem, data, padding: "oaep-sha256" }); // 公钥加�
 host.crypto.randomBytes(16); host.crypto.uuid();
 host.encoding.base64(bytes); host.encoding.fromBase64(s);         // 也有 hex、utf8、gunzip、inflate
 host.device();                              // { platform, appVersion, locale }
+host.setting("server");                     // 用户填的设置，没填时 undefined，见上面的“设置”
 throw host.error("rateLimited", "请求太频繁", { retryAfter: 60 });
 ```
 
@@ -207,7 +322,8 @@ if (host.cache.add("register-lock", token, 5)) {
 ## 网络
 
 - `fetch` 只能访问 `permissions.network` 里的主机，每次跳转都重新检查，最多 10 跳；跳到别的主机、或从 https 跳到 http 时去掉 `Authorization` 和 `Cookie`。
-- 连接时一集检查域名解析出的 IP：本机（包括本机的公网地址和它所在的 IPv6 网段）、局域网、链路本地、CGNAT、组播等地址一律拒绝，域名在白名单里也不行。插件的请求不走系统代理。
+- 连接时一集检查域名解析出的 IP：本机（包括本机的公网地址和它所在的 IPv6 网段）、局域网、链路本地、CGNAT、组播等地址一律拒绝，域名在白名单里也不行，写了 `*` 也一样。插件的请求不走系统代理。
+- 例外是 `{setting:<key>}`：用户填的那台服务器（只限它的协议、主机和端口）可以在本机或局域网里。链路本地和云服务的元数据地址（`169.254.169.254` 这类）任何时候都拒绝。从这台服务器跳转到别的地址时，按上面的普通规则检查。
 - 每个插件有自己的 Cookie，只在内存里：响应的 `Set-Cookie` 会保存，之后的请求自动带上。请求自己写了 `Cookie` 头时（值为空也算），一集不再附加保存的，也不发出空的 `Cookie` 头；跳转后也一样。想不带任何 Cookie 发请求，就写 `Cookie: ""`。
 - 一次调用最多同时有 16 个请求在路上，多的排队；一共最多发 256 个请求（跳转也算），之后的 `fetch` 直接失败。
 - 被拒绝的请求在插件日志里有一行说明。
@@ -222,6 +338,7 @@ if (host.cache.add("register-lock", token, 5)) {
 | `rateLimited` | 被平台限流；带上 `retryAfter`（秒），一集倒计时后才允许重试 |
 | `notFound` | ID 不存在 |
 | `network` | 连不上平台 |
+| `setup` | 设置没填或填得不对：服务器地址错了、密钥失效。一集显示原因和“打开设置” |
 | `plugin` | 其他错误 |
 
 `message` 会显示给用户，写一句普通人看得懂的话，不超过 120 字。抛出的其他异常（包括带 `code` 属性的普通 `Error`）一律算 `plugin`，异常的堆栈记进插件日志。`fetch` 因为网络断了失败、你又没接住时，一集按 `network` 处理；超时、用户离开页面由一集自己判断，不用报告。
@@ -249,15 +366,18 @@ if (host.cache.add("register-lock", token, 5)) {
 | `host.cache` | 总量 4 MiB（每项另计 64 字节），单项 256 KiB，最多 4096 项；满了先丢最早写入的 |
 | 插件包 | zip 不超过 8 MiB，解压后不超过 32 MiB；路径不能有 `..`、反斜杠、控制字符、符号链接，只差大小写的文件名算冲突 |
 | 导入 | 只能用 `./`、`../` 相对导入包里的文件 |
-| 代码 | 包里的 `.js`、`.mjs` 总共不超过 4 MiB；太长的表达式（比如几十万项的 `a || b || …`）检查不了 |
-| 清单 | `name` 32 字，`description` 200 字，`license` 64 字，`permissions.network` 最多 64 项，`capabilities` 最多 32 项；文字里的换行和看不见的字符会被去掉 |
+| 代码 | 包里的 `.js`、`.mjs`、`.ts`、`.mts` 总共不超过 4 MiB；太长的表达式（比如几十万项的 `a || b || …`）检查不了 |
+| 清单 | `name` 32 字，`description` 200 字，`license` 64 字，`permissions.network` 最多 64 项，`requestHeaders` 最多 16 项（请求头的值 512 字节），`settings` 最多 16 项（`label` 16 字、`help` 80 字、`placeholder` 40 字，选项的 `label` 64 字）；文字里的换行和看不见的字符会被去掉 |
+| 设置的值 | 每个 2048 字节，一个插件的全部设置共 64 KiB |
 | 图标 | PNG、JPEG 或 WebP，正方形，边长 128–4096，不超过 1 MiB |
 
-要用 npm 包，先用打包工具打成一个文件，比如：
+要用 npm 包，先用打包工具打成一个文件，比如（`src/index.ts` 也一样）：
 
 ```sh
 npx esbuild src/index.js --bundle --format=esm --platform=neutral --target=es2022 --outfile=index.js
 ```
+
+不用 npm 包的 TypeScript 插件不用打包。
 
 文件夹里以 `.` 开头的文件和 `node_modules` 不算插件的一部分，`pack` 也不会打进去。
 
@@ -302,13 +422,14 @@ ichiwa-plugin pack ./hello -o plugin.zip
 插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。
 
 - 第一次收录时，插件的 `id` 和仓库绑定，之后这个 `id` 只收这个仓库的发布。
-- 更新要多访问别的网站时，一集会先问用户；`permissions.network` 没有增加的更新会自动装上。
+- 更新要多访问别的网站时，一集会先问用户；`permissions.network` 没有增加的更新会自动装上。从具体的主机变成 `*`、新加 `{setting:…}`、新加 `requestHeaders` 里带 `Cookie` 或 `Authorization` 的主机，都算增加。
 
 ## 发布前检查
 
 - [ ] `ichiwa-plugin check` 通过。
 - [ ] 每个函数都用 `ichiwa-plugin call` 试过，包括翻页、筛选、出错的情况。
 - [ ] `permissions.network` 只有必须的主机，图片和视频的主机也在里面。
+- [ ] 用到某个版本的一集才有的功能时写了 `minAppVersion`。
 - [ ] 平台限流、内容下架时抛了对应的 `host.error`，`message` 是用户看得懂的话。
 - [ ] 没有在全局变量里存跨调用的状态。
 - [ ] `version` 改了，和标签一致。

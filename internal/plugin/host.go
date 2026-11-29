@@ -67,6 +67,7 @@ const host = freeze({
     inflate: (b, raw) => native.inflate(b, !!raw),
   }),
   device: () => ({ platform: native.platform, appVersion: native.appVersion, locale: native.locale }),
+  setting: (k) => native.setting(str(k)),
   error: (code, message, extra) => {
     const e = new Error(message === undefined || message === null ? "" : str(message));
     e.name = "HostError";
@@ -127,6 +128,9 @@ func platformName() string {
 type callState struct {
 	p  *Plugin
 	rt *moejs.Runtime
+	// settings are the values of the plugin's settings as the call
+	// started: a change does not reach a call under way (§4).
+	settings map[string]string
 }
 
 func (c *callState) str(v moejs.Value) string {
@@ -190,6 +194,12 @@ func (c *callState) natives() map[string]any {
 		"locale":     p.locale(),
 		"log": fn("log", 2, func(_ *moejs.Realm, a []moejs.Value) (moejs.Value, error) {
 			p.logs.add(c.str(arg(a, 0)), c.str(arg(a, 1)))
+			return moejs.Undefined(), nil
+		}),
+		"setting": fn("setting", 1, func(r *moejs.Realm, a []moejs.Value) (moejs.Value, error) {
+			if v := c.settings[c.str(arg(a, 0))]; v != "" {
+				return c.strValue(r, v)
+			}
 			return moejs.Undefined(), nil
 		}),
 		"storageGet": fn("get", 1, func(r *moejs.Realm, a []moejs.Value) (moejs.Value, error) {

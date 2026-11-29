@@ -1,0 +1,9 @@
+{
+  "id": "typescript",
+  "name": "TypeScript 示例",
+  "kind": "source",
+  "version": "0.0.1",
+  "apiVersion": 1,
+  "main": "index.ts",
+  "permissions": { "network": [] }
+}

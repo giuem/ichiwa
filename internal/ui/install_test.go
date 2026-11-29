@@ -219,3 +219,38 @@ func TestOfferDialogFitsTheSmallestWindow(t *testing.T) {
 		}
 	}
 }
+
+// The websites of the install dialog are the hosts the plugin names: the
+// server of a setting and the hosts that get credentials are not among
+// them, nor among those an update adds.
+func TestOfferCountsWebsites(t *testing.T) {
+	raw := `{"id":"demo","name":"示例片源","kind":"source","version":"1.1.0","apiVersion":1,"main":"index.js",
+		"permissions":{"network":["api.example.com","{setting:server}"]},
+		"settings":[{"key":"server","label":"服务器","type":"url"}],
+		"requestHeaders":[{"hosts":["api.example.com"],"headers":{"Authorization":"x"}}]}`
+	man, err := plugin.ParseManifest([]byte(raw), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		added []string
+		want  string
+	}{
+		{nil, "它要访问 1 个网站"},
+		{[]string{"{setting:server}", plugin.CredentialPrefix + "api.example.com"}, "新版本要的权限比之前多"},
+		{[]string{"api.example.com", plugin.CredentialPrefix + "api.example.com"}, "新版本要访问 1 个网站，其中 1 个是新增的"},
+	} {
+		app := viewApp(t, lightPalette())
+		installed := ""
+		if c.added != nil {
+			installed = "1.0.0"
+		}
+		app.Plugins.Offer = &plugin.Offer{Repo: "a/demo", Package: &plugin.Package{Manifest: man}, Installed: installed, Added: c.added}
+		app.Plugins.OfferOpen = true
+		tt := ui.NewTester(app.view, 1000, 800)
+		tt.Frame()
+		if _, ok := tt.Find(c.want); !ok {
+			t.Errorf("added %v: no %q in\n%s", c.added, c.want, strings.Join(tt.Texts(), "\n"))
+		}
+	}
+}

@@ -35,19 +35,21 @@ const (
 	CapSearchHome    Capability = "search.home"
 	CapDanmaku       Capability = "danmaku"
 	CapRefresh       Capability = "refresh"
+	// CapAccount is sign-in (§8): a plugin that exports account, signIn
+	// and signOut has it.
+	CapAccount Capability = "account"
 )
 
 // Info describes a source: its identity, display metadata, and capabilities.
 type Info struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Description  string            `json:"description,omitempty"`
-	Version      string            `json:"version,omitempty"`
-	Icon         []byte            `json:"-"`
-	ImageHeaders map[string]string `json:"-"`
-	// Network lists the hosts a plugin declared (permissions.network):
-	// its images and media must be on them, and the host fetches them
-	// through the network guard.
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Icon        []byte `json:"-"`
+	// Network lists what a plugin declared it reaches
+	// (permissions.network): its images and media must be there, and
+	// the host fetches them through the network guard.
 	Network      []string     `json:"-"`
 	Capabilities []Capability `json:"capabilities,omitempty"`
 }

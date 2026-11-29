@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestExampleAllFunctions(t *testing.T) {
 	p := open(t, "example", Options{})
 	ctx := context.Background()
 	info := p.Info()
-	if info.ID != "example" || info.Name != "示例片源" || len(info.Network) != 4 || info.ImageHeaders["Referer"] == "" {
+	if info.ID != "example" || info.Name != "示例片源" || len(info.Network) != 4 || p.RequestHeaders(&url.URL{Scheme: "https", Host: info.Network[0]}, KindImage)["Referer"] == "" {
 		t.Fatalf("Info = %+v", info)
 	}
 	for _, c := range []source.Capability{source.CapSearch, source.CapSearchSuggest, source.CapSearchHome, source.CapDanmaku, source.CapRefresh} {

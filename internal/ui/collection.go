@@ -48,9 +48,12 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		})
 	}
 	if len(r.Items) == 0 && cs.First == nil && !portrait {
-		if r.Err != "" {
+		switch {
+		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
+			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
+		case r.Err != "":
 			app.centered(c, iconX, "加载失败", r.ErrText(), retry)
-		} else {
+		default:
 			app.skeletonGrid(c, 3)
 		}
 		return
@@ -162,7 +165,7 @@ func (app *App) cardList(c *ui.Context, items []Card) {
 				Description(joinNonEmpty(badge, s.Subtitle, s.Note))
 			pressable(row, ui.Transparent, p.hover, 0.98)
 			row.Children(func() {
-				app.poster(c, s.Image, s.Title, 7).Width(56).Shrink(0)
+				app.poster(c, app.SourceID(), s.Image, s.Title, 7).Width(56).Shrink(0)
 				ui.Column(c).Grow(1).Gap(4).Padding(2, 0).Children(func() {
 					ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).MaxLines(2).TextColor(p.text)
 					if line := joinNonEmpty(badge, s.Note); line != "" {
@@ -275,9 +278,9 @@ func (app *App) portraitHeader(c *ui.Context, cs *Collection, retry func()) {
 	}
 	ui.Row(c).Gap(22).AlignItems(ui.Center).Children(func() {
 		if shape == source.ShapeCircle {
-			app.avatar(c, image, name, 96)
+			app.avatar(c, app.SourceID(), image, name, 96)
 		} else {
-			app.poster(c, image, name, 10).Width(96).Shrink(0)
+			app.poster(c, app.SourceID(), image, name, 10).Width(96).Shrink(0)
 		}
 		ui.Column(c).Grow(1).Shrink(1).Gap(8).Children(func() {
 			ui.Text(c, name).FontSize(26).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)

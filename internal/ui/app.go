@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui/video"
 
 	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
 
@@ -310,6 +311,12 @@ func (app *App) content(c *ui.Context) {
 		app.centered(c, iconX, "启动失败", app.InitErr, nil)
 		return
 	}
+	// A source whose required settings are not filled in shows none of
+	// its pages, and is not called (§14).
+	if app.Src != nil && app.NeedsSetup(app.Src) && !core.AppPage(app.Page) {
+		app.setupNeeded(c, plugin.SetupMessage, "在片源管理里填好“"+app.Src.Info().Name+"”的设置。")
+		return
+	}
 	if n := len(app.Stack); n > 0 {
 		app.collectionPage(c, app.Stack[n-1], true)
 		app.blockedBanner(c)
@@ -336,6 +343,8 @@ func (app *App) content(c *ui.Context) {
 	case app.Page != "":
 		app.collectionPage(c, app.Col(app.Page), false)
 		app.blockedBanner(c)
+	case app.NavErr != "" && app.NavCode == source.ErrSetup:
+		app.setupNeeded(c, "片源的设置需要修改", app.NavErr)
 	case app.NavErr != "":
 		app.centered(c, iconX, "片源加载失败", app.NavErr, func() { app.NavErr = ""; app.LoadNav() })
 	default:
@@ -410,6 +419,9 @@ func Run() {
 			}),
 		})
 		app.posters = newPosters(cacheDir, app.win.Invalidate)
+		for _, d := range mygo.Screen.Displays() {
+			app.posters.scale = max(app.posters.scale, d.ScaleFactor)
+		}
 		app.App = core.New(core.Config{
 			DataDir:  dataDir,
 			CacheDir: cacheDir,

@@ -55,6 +55,8 @@ type Feed struct {
 	Loading bool
 	Loaded  bool
 	Err     string
+	// Code is the error code of Err (§10).
+	Code source.ErrorCode
 	// UI is the view's own state of the list, which the app keeps
 	// with it and never reads.
 	UI     any
@@ -177,7 +179,7 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 		f.Err = f.waitErr // a retry clears it: it stays until the wait ends
 		return false
 	}
-	f.Loading, f.Err = true, ""
+	f.Loading, f.Err, f.Code = true, "", ""
 	f.loads++
 	src, fetch, cursor, gen, n := f.Src, f.fetch, f.cursor, f.gen, f.loads
 	wait := time.Duration(f.stalls) * stallWait
@@ -211,7 +213,7 @@ func (app *App) load(ctx context.Context, f *Feed, then func()) bool {
 				p.failed = true
 				f.onPage(p)
 			}
-			f.Err = errText(err)
+			f.Err, f.Code = errText(err), source.CodeOf(err)
 			if wait := source.RetryAfter(err); wait > 0 {
 				f.RetryAt, f.waitErr = time.Now().Add(wait), f.Err
 				app.countdown(f.RetryAt)
@@ -413,10 +415,19 @@ type feedCache struct {
 }
 
 // feedCachePath is the file that keeps the first items of a collection of
-// a source, named by neither ID as given (protocol §3).
+// a source, named by neither ID as given (protocol §3), in the folder of
+// the source (feedSourceDir).
 func feedCachePath(cacheDir, sourceID, colID string) string {
 	sum := sha256.Sum256([]byte(sourceID + "\x00" + colID))
-	return filepath.Join(cacheDir, "feeds", hex.EncodeToString(sum[:16])+".json")
+	return filepath.Join(feedSourceDir(cacheDir, sourceID), hex.EncodeToString(sum[:16])+".json")
+}
+
+// feedSourceDir is the folder of what is kept of the collections of a
+// source: a change of its settings removes it whole, the collections the
+// app did not open since it launched included.
+func feedSourceDir(cacheDir, sourceID string) string {
+	sum := sha256.Sum256([]byte(sourceID))
+	return filepath.Join(cacheDir, "feeds", hex.EncodeToString(sum[:8]))
 }
 
 // feedCacheSize is how many items of a collection are kept: a few screens.

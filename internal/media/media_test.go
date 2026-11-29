@@ -184,7 +184,8 @@ func TestTrimCacheLRU(t *testing.T) {
 		_ = os.Chtimes(p, ts, ts)
 		return p
 	}
-	old := mk("old.mp4", 60, 3*time.Hour)
+	os.MkdirAll(filepath.Join(mgr.cacheDir, "src"), 0o755)
+	old := mk("src/old.mp4", 60, 3*time.Hour)
 	mid := mk("mid.mp4", 60, 2*time.Hour)
 	recent := mk("new.mp4", 60, time.Hour)
 	part := mk("stale.mp4.part", 50, time.Minute)
@@ -221,66 +222,6 @@ func TestPreloadCanceledBeforeDelay(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if called.Load() != 0 {
 		t.Fatal("preload ran despite canceled context")
-	}
-}
-
-func TestEpisodeMigratesLegacyCache(t *testing.T) {
-	mgr, err := New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	trust(mgr)
-	legacyPath := filepath.Join(mgr.cacheDir, "ep123.mp4")
-	wantData := []byte("cached-mp4-bytes")
-	if err := os.WriteFile(legacyPath, wantData, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var resolved atomic.Int32
-	failResolve := func(context.Context, source.PlayPrefer) (*source.Playback, error) {
-		resolved.Add(1)
-		return nil, source.NewError(source.ErrUnavailable, "should not resolve", nil)
-	}
-
-	// Non-hongguo source does not migrate legacy episode files.
-	if _, err := mgr.Episode(context.Background(), "other", "m1", "ep123", failResolve); err == nil {
-		t.Fatal("non-hongguo source unexpectedly migrated legacy cache")
-	}
-	if resolved.Load() != 1 {
-		t.Fatalf("resolved = %d, want 1", resolved.Load())
-	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("legacy file should still exist after non-hongguo miss: %v", err)
-	}
-
-	// Unsafe episode IDs never access parent directories.
-	outside := filepath.Join(filepath.Dir(mgr.cacheDir), "escape.mp4")
-	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mgr.Episode(context.Background(), "hongguo", "m1", "../escape", failResolve); err == nil {
-		t.Fatal("unsafe episode ID unexpectedly hit outside file")
-	}
-
-	// Hongguo migrates <episodeID>.mp4 -> <sha256>.mp4 and hits without resolving.
-	resolved.Store(0)
-	gotPath, err := mgr.Episode(context.Background(), "hongguo", "m1", "ep123", failResolve)
-	if err != nil {
-		t.Fatalf("legacy migration failed: %v", err)
-	}
-	if resolved.Load() != 0 {
-		t.Fatalf("resolve was called %d times on legacy hit", resolved.Load())
-	}
-	wantPath := filepath.Join(mgr.cacheDir, CacheKey("hongguo", "m1", "ep123")+".mp4")
-	if gotPath != wantPath {
-		t.Fatalf("path = %q, want %q", gotPath, wantPath)
-	}
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Fatalf("legacy file should be renamed away, stat err = %v", err)
-	}
-	gotData, err := os.ReadFile(gotPath)
-	if err != nil || !bytes.Equal(gotData, wantData) {
-		t.Fatalf("migrated data = %q, err = %v", gotData, err)
 	}
 }
 
@@ -508,5 +449,67 @@ func TestOpenTakesOverCanceledPreload(t *testing.T) {
 	it := <-opened
 	if it.Path == "" || resolves.Load() != 1 || hits.Load() != 1 {
 		t.Fatalf("Open = %+v; resolves %d, downloads %d", it, resolves.Load(), hits.Load())
+	}
+}
+
+// A change of the source's settings during a download stops it: who
+// waits for it learns why, and nothing of it is kept.
+func TestForgetSourceDuringDownload(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(mp4Bytes))
+	}))
+	defer srv.Close()
+	defer close(release)
+	mgr, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust(mgr)
+	resolve := func(context.Context, source.PlayPrefer) (*source.Playback, error) {
+		return &source.Playback{Streams: []source.Stream{{URL: srv.URL + "/v.mp4", Container: source.ContainerMP4}}}, nil
+	}
+	type result struct {
+		path string
+		err  error
+	}
+	done := make(chan result, 2)
+	go func() { p, err := mgr.Episode(context.Background(), "p", "m", "e", resolve); done <- result{p, err} }()
+	<-started
+	// A second caller joins the download.
+	go func() { p, err := mgr.Episode(context.Background(), "p", "m", "e", resolve); done <- result{p, err} }()
+	for joined := false; !joined; {
+		mgr.mu.Lock()
+		job := mgr.inflight[CacheKey("p", "m", "e")+":mp4"]
+		joined = job != nil && job.waiters == 2
+		mgr.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	mgr.ForgetSource("p")
+	for range 2 {
+		select {
+		case r := <-done:
+			if !errors.Is(r.err, errSourceChanged) || r.path != "" {
+				t.Errorf("Episode = %q, %v; want %v", r.path, r.err, errSourceChanged)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the download did not stop")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(mgr.sourceDir("p"), CacheKey("p", "m", "e")+".mp4")); !os.IsNotExist(err) {
+		t.Errorf("the episode was kept: %v", err)
+	}
+	mgr.mu.Lock()
+	n := len(mgr.inflight)
+	mgr.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d jobs left", n)
 	}
 }

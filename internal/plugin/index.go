@@ -129,7 +129,7 @@ func ParseIndex(data []byte) (*Index, error) {
 		e.Name = CleanText(e.Name, maxName)
 		e.Description = CleanText(e.Description, maxDescription)
 		e.License = CleanText(e.License, maxLicense)
-		if len(e.Capabilities) > maxCapabilities {
+		if len(e.Capabilities) > len(capabilityOrder) {
 			e.Capabilities = nil
 		}
 		idx.Plugins = append(idx.Plugins, e)
@@ -264,12 +264,27 @@ func compareNumeric(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// AddedHosts are the hosts of now that before did not have: what an
-// update asks the user about.
+// AddedHosts are the permissions of now (Manifest.Permissions) that
+// before does not cover: what an update asks the user about (§13). A
+// host is covered by itself, by a wildcard above it and by AnyHost; a
+// {setting:<key>} only by itself; a host that gets credentials only by
+// the same, or a wildcard above it that does.
 func AddedHosts(before, now []string) []string {
+	var plain, creds []string
+	for _, h := range before {
+		if c, ok := strings.CutPrefix(h, CredentialPrefix); ok {
+			creds = append(creds, c)
+		} else {
+			plain = append(plain, h)
+		}
+	}
 	var out []string
 	for _, h := range now {
-		if !slices.Contains(before, h) {
+		if c, ok := strings.CutPrefix(h, CredentialPrefix); ok {
+			if !covered(c, creds, false) {
+				out = append(out, h)
+			}
+		} else if !covered(h, plain, true) {
 			out = append(out, h)
 		}
 	}

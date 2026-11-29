@@ -46,12 +46,19 @@ type Manager struct {
 
 	mu       sync.Mutex
 	inflight map[string]*fetchJob
+	// gen counts the times each source was forgotten (ForgetSource): a
+	// download that began before keeps nothing.
+	gen map[string]int
 }
 
 type fetchJob struct {
-	done chan struct{}
-	item Item
-	err  error
+	source string
+	// forgot tells ForgetSource canceled the job: its waiters get
+	// errSourceChanged. Guarded by Manager.mu.
+	forgot bool
+	done   chan struct{}
+	item   Item
+	err    error
 	// waiters counts the callers waiting for the job; cancel ends its
 	// work once none has for orphanGrace. joins counts the callers that
 	// ever waited, so that the timer of a caller that left does nothing
@@ -76,24 +83,40 @@ type Item struct {
 
 // Policy is what the media of one source may reach.
 type Policy struct {
-	// Hosts are the hosts the media may come from, every request going
-	// through the network guard; the zero Policy reaches nothing.
-	Hosts netguard.Hosts
+	// Net is where the media may come from, every request going through
+	// the network guard; the zero Policy reaches nothing.
+	Net netguard.Policy
+	// Headers, when set, are the headers of the source's requestHeaders
+	// for a media request to a URL (§7, §11). A stream's own headers
+	// win a name both have.
+	Headers func(*url.URL) map[string]string
 	// Trusted lets the media come from any host, directly: for the tests
 	// that serve them from this machine.
 	Trusted bool
 }
 
-// PolicyFor is the policy of a source: the hosts its plugin declared.
-func PolicyFor(info source.Info) Policy {
-	return Policy{Hosts: netguard.Hosts(info.Network)}
+// netSource is a source that knows where its requests may go and the
+// headers they carry: a plugin.
+type netSource interface {
+	Policy() netguard.Policy
+	HeadersFor(kind string) func(*url.URL) map[string]string
+}
+
+// PolicyFor is the policy of a source: what its plugin declared, with
+// the server of its settings now, and the headers of its requestHeaders
+// for media.
+func PolicyFor(s source.Source) Policy {
+	if ns, ok := s.(netSource); ok {
+		return Policy{Net: ns.Policy(), Headers: ns.HeadersFor("media")}
+	}
+	return Policy{Net: netguard.Policy{Hosts: netguard.Hosts(s.Info().Network)}}
 }
 
 func (p Policy) allows(u *url.URL) bool {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
-	return p.Trusted || p.Hosts.AllowsURL(u)
+	return p.Trusted || p.Net.AllowsURL(u)
 }
 
 // SetPolicy tells the manager what each source's media may reach. A source
@@ -121,7 +144,7 @@ func (m *Manager) client(p Policy) *http.Client {
 		return m.http
 	}
 	return &http.Client{
-		Transport:     m.sandbox,
+		Transport:     p.Net.Transport(m.guard, m.sandbox, p.Headers),
 		CheckRedirect: netguard.CheckRedirect(p.allows),
 	}
 }
@@ -183,29 +206,45 @@ func (m *Manager) Open(ctx context.Context, sourceID, mediaID, episodeID string,
 	return m.open(ctx, sourceID, mediaID, episodeID, resolve, true)
 }
 
+// sourceDir is the folder of the episodes of a source, named by a hash
+// of its ID: ForgetSource removes it whole.
+func (m *Manager) sourceDir(sourceID string) string {
+	sum := sha256.Sum256([]byte(sourceID))
+	return filepath.Join(m.cacheDir, hex.EncodeToString(sum[:8]))
+}
+
+// ForgetSource drops what was kept of the source sourceID, as when its
+// settings change and the episodes may be those of another server: its
+// cached episodes, the downloads under way, which keep nothing, and the
+// HLS streams it plays, which stop.
+func (m *Manager) ForgetSource(sourceID string) {
+	m.mu.Lock()
+	if m.gen == nil {
+		m.gen = map[string]int{}
+	}
+	m.gen[sourceID]++
+	for k, job := range m.inflight {
+		if job.source == sourceID {
+			delete(m.inflight, k)
+			job.forgot = true
+			job.cancel()
+		}
+	}
+	proxy := m.hls
+	m.mu.Unlock()
+	if proxy != nil {
+		proxy.closeSource(sourceID)
+	}
+	_ = os.RemoveAll(m.sourceDir(sourceID))
+}
+
 func (m *Manager) open(ctx context.Context, sourceID, mediaID, episodeID string, resolve Resolver, hls bool) (Item, error) {
 	key := CacheKey(sourceID, mediaID, episodeID)
-	path := filepath.Join(m.cacheDir, key+".mp4")
+	path := filepath.Join(m.sourceDir(sourceID), key+".mp4")
 	if _, err := os.Stat(path); err == nil {
 		now := time.Now()
 		_ = os.Chtimes(path, now, now)
 		return Item{Path: path}, nil
-	}
-	if sourceID == "hongguo" && isSafeLegacyID(episodeID) {
-		legacy := filepath.Join(m.cacheDir, episodeID+".mp4")
-		if legacy != path {
-			if err := os.Rename(legacy, path); err == nil {
-				now := time.Now()
-				_ = os.Chtimes(path, now, now)
-				return Item{Path: path}, nil
-			}
-			// A concurrent caller may have renamed legacy to path first.
-			if _, err := os.Stat(path); err == nil {
-				now := time.Now()
-				_ = os.Chtimes(path, now, now)
-				return Item{Path: path}, nil
-			}
-		}
 	}
 	policy := m.policyOf(sourceID)
 	jobKey := key
@@ -221,18 +260,33 @@ func (m *Manager) open(ctx context.Context, sourceID, mediaID, episodeID string,
 			return Item{}, ctx.Err()
 		}
 	}
-	return m.runSingle(ctx, jobKey, func(fetchCtx context.Context) (Item, error) {
+	m.mu.Lock()
+	gen := m.gen[sourceID]
+	m.mu.Unlock()
+	return m.runSingle(ctx, sourceID, jobKey, func(fetchCtx context.Context) (Item, error) {
 		pb, err := resolve(fetchCtx, Prefer())
 		if err != nil {
 			return Item{}, err
 		}
-		return m.downloadPlayback(fetchCtx, path, pb, Prefer(), policy, hls)
+		it, err := m.downloadPlayback(fetchCtx, sourceID, path, pb, Prefer(), policy, hls)
+		if err == nil {
+			m.mu.Lock()
+			forgot := m.gen[sourceID] != gen
+			m.mu.Unlock()
+			if forgot {
+				if it.Path != "" {
+					_ = os.Remove(it.Path)
+				}
+				return Item{}, errSourceChanged
+			}
+		}
+		return it, err
 	})
 }
 
-func isSafeLegacyID(id string) bool {
-	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
-}
+// errSourceChanged is the error of an episode whose source's settings
+// changed while it downloaded.
+var errSourceChanged = errors.New("片源设置已更改，请重新打开")
 
 // Fetch downloads and caches an episode using an already-resolved Playback.
 func (m *Manager) Fetch(ctx context.Context, sourceID, mediaID, episodeID string, pb *source.Playback) (string, error) {
@@ -279,17 +333,25 @@ func (m *Manager) waitFor(ctx context.Context, key string) (it Item, err error, 
 // runSingle runs work for key, or joins the job that runs it already.
 // The work stops, its context canceled, when no caller has waited for it
 // for orphanGrace, and after three minutes.
-func (m *Manager) runSingle(ctx context.Context, key string, work func(context.Context) (Item, error)) (Item, error) {
+func (m *Manager) runSingle(ctx context.Context, sourceID, key string, work func(context.Context) (Item, error)) (Item, error) {
 	m.mu.Lock()
 	job, ok := m.inflight[key]
 	if !ok {
 		jobCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		job = &fetchJob{done: make(chan struct{}), cancel: cancel}
+		job = &fetchJob{source: sourceID, done: make(chan struct{}), cancel: cancel}
 		m.inflight[key] = job
 		go func() {
 			defer cancel()
-			job.item, job.err = work(jobCtx)
+			item, err := work(jobCtx)
 			m.mu.Lock()
+			if job.forgot {
+				// Whatever it got is of the settings before.
+				if item.Path != "" {
+					_ = os.Remove(item.Path)
+				}
+				item, err = Item{}, errSourceChanged
+			}
+			job.item, job.err = item, err
 			if m.inflight[key] == job {
 				delete(m.inflight, key)
 			}
@@ -344,7 +406,7 @@ func (m *Manager) await(ctx context.Context, key string, job *fetchJob) (Item, e
 // this device can play.
 var ErrNoPlayableStream = errors.New("这台设备放不了这一集的视频格式")
 
-func (m *Manager) downloadPlayback(ctx context.Context, path string, pb *source.Playback, prefer source.PlayPrefer, policy Policy, hls bool) (Item, error) {
+func (m *Manager) downloadPlayback(ctx context.Context, sourceID, path string, pb *source.Playback, prefer source.PlayPrefer, policy Policy, hls bool) (Item, error) {
 	if pb == nil || len(pb.Streams) == 0 {
 		return Item{}, errors.New("没有可用的视频流")
 	}
@@ -372,7 +434,7 @@ func (m *Manager) downloadPlayback(ctx context.Context, path string, pb *source.
 				continue
 			}
 			for _, u := range urls {
-				it, err := m.serveHLS(ctx, u, headers, policy)
+				it, err := m.serveHLS(ctx, sourceID, u, headers, policy)
 				if err != nil {
 					lastErr = err
 					continue
@@ -408,6 +470,9 @@ func (m *Manager) downloadPlayback(ctx context.Context, path string, pb *source.
 				if err := DecryptCENC(data, key); err != nil {
 					return Item{}, fmt.Errorf("解密失败：%w", err)
 				}
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return Item{}, err
 			}
 			f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.part")
 			if err != nil {
@@ -552,12 +617,8 @@ func rankBySize(s source.Stream, maxHeight int) int {
 }
 
 // trimCache deletes partial downloads and the least recently used episodes
-// beyond limit bytes.
+// beyond limit bytes, in the folders of every source.
 func (m *Manager) trimCache(limit int64) {
-	entries, err := os.ReadDir(m.cacheDir)
-	if err != nil {
-		return
-	}
 	type file struct {
 		path string
 		size int64
@@ -565,28 +626,41 @@ func (m *Manager) trimCache(limit int64) {
 	}
 	var files []file
 	var total int64
-	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil || info.IsDir() {
-			continue
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
 		}
-		p := filepath.Join(m.cacheDir, e.Name())
-		if strings.HasSuffix(e.Name(), ".part") {
-			// Skip active in-flight writes.
-			key, _, _ := strings.Cut(e.Name(), ".")
-			m.mu.Lock()
-			_, active := m.inflight[key]
-			_, activeMP4 := m.inflight[key+":mp4"]
-			m.mu.Unlock()
-			active = active || activeMP4
-			if !active {
-				_ = os.Remove(p)
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if e.IsDir() {
+				if depth == 0 {
+					walk(p, 1)
+				}
+				continue
 			}
-			continue
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if strings.HasSuffix(e.Name(), ".part") {
+				// Skip active in-flight writes.
+				key, _, _ := strings.Cut(e.Name(), ".")
+				m.mu.Lock()
+				_, active := m.inflight[key]
+				_, activeMP4 := m.inflight[key+":mp4"]
+				m.mu.Unlock()
+				if !active && !activeMP4 {
+					_ = os.Remove(p)
+				}
+				continue
+			}
+			files = append(files, file{p, info.Size(), info.ModTime()})
+			total += info.Size()
 		}
-		files = append(files, file{p, info.Size(), info.ModTime()})
-		total += info.Size()
 	}
+	walk(m.cacheDir, 0)
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
 	for _, f := range files {
 		if total <= limit {

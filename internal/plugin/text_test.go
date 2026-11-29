@@ -59,22 +59,16 @@ func TestManifestTextAndLimits(t *testing.T) {
 	for i := range hosts {
 		hosts[i] = fmt.Sprintf("h%d.example.com", i)
 	}
-	caps := make([]string, 100)
-	for i := range caps {
-		caps[i] = "search"
-	}
 	for name, extra := range map[string]map[string]any{
-		"license":      {"license": strings.Repeat("x", 5<<20)},
-		"version":      {"version": "1.0.0-" + strings.Repeat("a", 100)},
-		"minApp":       {"minAppVersion": "2026.1201." + strings.Repeat("1", 100)},
-		"hosts":        {"permissions": map[string]any{"network": hosts}},
-		"capabilities": {"capabilities": caps},
-		"homepage":     {"homepage": "https://" + strings.Repeat("x", 300)},
-		"header":       {"images": map[string]any{"headers": map[string]string{"Referer": strings.Repeat("x", 1000)}}},
-		"con":          {"id": "con"},
-		"nul.x":        {"id": "nul.x"},
-		"com1":         {"id": "com1"},
-		"blank name":   {"name": "​\n"},
+		"license":    {"license": strings.Repeat("x", 5<<20)},
+		"version":    {"version": "1.0.0-" + strings.Repeat("a", 100)},
+		"minApp":     {"minAppVersion": "2026.1201." + strings.Repeat("1", 100)},
+		"hosts":      {"permissions": map[string]any{"network": hosts}},
+		"homepage":   {"homepage": "https://" + strings.Repeat("x", 300)},
+		"con":        {"id": "con"},
+		"nul.x":      {"id": "nul.x"},
+		"com1":       {"id": "com1"},
+		"blank name": {"name": "​\n"},
 	} {
 		if _, err := ParseManifest(manifestWith(t, extra), ""); err == nil {
 			t.Errorf("%s: taken", name)

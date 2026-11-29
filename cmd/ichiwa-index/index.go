@@ -26,6 +26,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/giuem/ichiwa/internal/plugin"
+	"github.com/giuem/ichiwa/internal/source"
 )
 
 // topic marks the repositories of plugins.
@@ -506,6 +507,11 @@ func (ix *indexer) release(ctx context.Context, info repoInfo) *result {
 		return r
 	}
 	m := pkg.Manifest
+	caps, err := plugin.Capabilities(pkg)
+	if err != nil {
+		r.err = err
+		return r
+	}
 	if m.Version != version {
 		r.err = fmt.Errorf("the tag %s is not the version %s of plugin.json", rel.Tag, m.Version)
 		return r
@@ -522,7 +528,7 @@ func (ix *indexer) release(ctx context.Context, info repoInfo) *result {
 		License:       m.License,
 		APIVersion:    m.APIVersion,
 		MinAppVersion: m.MinAppVersion,
-		Capabilities:  rawCapabilities(pkg.Files["plugin.json"]),
+		Capabilities:  capabilityNames(caps),
 		Network:       append([]string{}, m.Network...),
 		URL:           plugin.ReleaseURL(repo, m.Version),
 		SHA256:        hex.EncodeToString(sum[:]),
@@ -572,23 +578,11 @@ func (ix *indexer) download(ctx context.Context, u string) ([]byte, error) {
 	return data, nil
 }
 
-// rawCapabilities copies the capabilities of plugin.json, the strings of
-// it.
-func rawCapabilities(manifest []byte) []string {
-	var m struct {
-		Capabilities []any `json:"capabilities"`
-	}
-	if json.Unmarshal(manifest, &m) != nil {
-		return nil
-	}
-	if len(m.Capabilities) > 32 {
-		return nil
-	}
-	var out []string
-	for _, c := range m.Capabilities {
-		if s, ok := c.(string); ok && len(s) <= 64 && !slices.Contains(out, s) {
-			out = append(out, plugin.CleanText(s, 64))
-		}
+// capabilityNames are the names of caps, as the index lists them.
+func capabilityNames(caps []source.Capability) []string {
+	out := make([]string, 0, len(caps))
+	for _, c := range caps {
+		out = append(out, string(c))
 	}
 	return out
 }

@@ -37,26 +37,46 @@ type Storage struct {
 // OpenStorage loads the storage saved at path, or an empty one; "" keeps
 // it in memory only.
 func OpenStorage(path string) *Storage {
-	s := &Storage{path: path, values: map[string]string{}}
+	s := &Storage{path: path}
+	s.values, s.size = readStorage(path)
+	return s
+}
+
+// readStorage reads the values saved at path and their size, none when
+// there are none or they do not read.
+func readStorage(path string) (map[string]string, int) {
+	values, size := map[string]string{}, 0
 	if path == "" {
-		return s
+		return values, 0
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return s
+		return values, 0
 	}
 	var m map[string]string
 	if json.Unmarshal(data, &m) != nil {
-		return s
+		return values, 0
 	}
 	for k, v := range m {
-		if s.size+len(k)+len(v) > MaxStorageBytes {
+		if size+len(k)+len(v) > MaxStorageBytes {
 			continue
 		}
-		s.values[k] = v
-		s.size += len(k) + len(v)
+		values[k] = v
+		size += len(k) + len(v)
 	}
-	return s
+	return values, size
+}
+
+// reload reads again what is saved before a change: the developer
+// mode's plugin and the installed one of its id share the file, and
+// neither loses what the other kept. s.mu is held.
+func (s *Storage) reload() {
+	if s.path == "" {
+		return
+	}
+	if _, err := os.Stat(s.path); err == nil {
+		s.values, s.size = readStorage(s.path)
+	}
 }
 
 // Detach stops saving the storage: a plugin uninstalled keeps running the
@@ -79,6 +99,7 @@ func (s *Storage) Get(key string) (string, bool) {
 func (s *Storage) Set(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reload()
 	old, had := s.values[key]
 	size := s.size + len(key) + len(value)
 	if had {
@@ -108,6 +129,7 @@ func (s *Storage) Set(key, value string) error {
 func (s *Storage) Delete(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reload()
 	old, had := s.values[key]
 	if !had {
 		return nil

@@ -126,7 +126,7 @@ func (app *App) NowPlaying(n *core.NowPlaying) {
 		State:    mygo.PlaybackPlaying,
 		Commands: mygo.MediaPlay | mygo.MediaPause | mygo.MediaSeek | mygo.MediaNext | mygo.MediaPrevious,
 	}
-	if img := app.posters.Image(n.Image); img != nil {
+	if img := app.posters.Image(n.SourceID, n.Image); img != nil {
 		var buf bytes.Buffer
 		if jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}) == nil {
 			info.Artwork = buf.Bytes()

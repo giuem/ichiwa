@@ -181,8 +181,8 @@ func TestImports(t *testing.T) {
 
 func TestMissingExports(t *testing.T) {
 	_, err := Open(filepath.Join("testdata", "hostile", "missing"), Options{})
-	if err == nil || !strings.Contains(err.Error(), "search") {
-		t.Fatalf("a declared capability without its function: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "play") {
+		t.Fatalf("a plugin without play: %v", err)
 	}
 	d := writeDir(t, map[string]string{"plugin.json": goodManifest, "index.js": "export function navigation() {}"})
 	if _, err := Check(d, ""); err == nil {
@@ -236,7 +236,8 @@ func TestManifest(t *testing.T) {
 		{"version": `"1.0"`},
 		{"apiVersion": `2`},
 		{"main": `"../index.js"`},
-		{"main": `"index.ts"`},
+		{"main": `"index.d.ts"`},
+		{"main": `"index.tsx"`},
 		{"minAppVersion": `"2099.101.1"`},
 		{"minAppVersion": `"soon"`},
 		{"permissions": `{"network":["127.0.0.1"]}`},
@@ -245,10 +246,8 @@ func TestManifest(t *testing.T) {
 		{"permissions": `{"network":["*.com"]}`},
 		{"permissions": `{"network":["*.co.uk"]}`},
 		{"permissions": `{"network":["com"]}`},
-		{"permissions": `{"network":["*"]}`},
+		{"permissions": `{"network":["*","api.example.com"]}`},
 		{"permissions": `{"network":["[::1]"]}`},
-		{"images": `{"headers":{"Cookie":"a=1"}}`},
-		{"images": `{"headers":{"Authorization":"x"}}`},
 	}
 	for _, over := range bad {
 		if _, err := ParseManifest(build(over), "2026.1201.1"); err == nil {
@@ -257,15 +256,15 @@ func TestManifest(t *testing.T) {
 	}
 	m, err := ParseManifest(build(map[string]string{
 		"permissions":   `{"network":["api.example.com","*.cdn.example.com"]}`,
-		"images":        `{"headers":{"Referer":"https://example.com/"}}`,
-		"capabilities":  `["search","teleport",3,"danmaku","search"]`,
+		"images":        `{"headers":{"Cookie":"a=1"}}`, // not read
+		"capabilities":  `["teleport",3]`,               // not read
 		"minAppVersion": `"2026.1101.2"`,
 		"future":        `{"anything":true}`,
 	}), "2026.1201.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Capabilities) != 2 || len(m.Network) != 2 || m.ImageHeaders["Referer"] == "" {
+	if len(m.Network) != 2 || len(m.RequestHeaders) != 0 {
 		t.Fatalf("m = %+v", m)
 	}
 	if !m.Hosts().Allows("img.cdn.example.com") || m.Hosts().Allows("cdn.example.com") || m.Hosts().Allows("example.com") {

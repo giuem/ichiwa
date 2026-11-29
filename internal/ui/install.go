@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
+	"github.com/giuem/ichiwa/internal/netguard"
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
@@ -96,7 +97,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 	ui.Row(c.Key("idx-"+e.ID)).Gap(14).Padding(12, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
 		info := source.Info{ID: e.ID, Name: e.Name}
 		if u := app.IconURL(e); u != "" {
-			if bmp := app.posters.Get(u); bmp != nil {
+			if bmp := app.posters.Get("", u); bmp != nil {
 				ui.Box(c).Size(36, 36).Shrink(0).Radius(10).Clip().AccessHidden(true).Children(func() {
 					ui.Image(c, bmp).Fill().Fit(ui.Cover)
 				})
@@ -157,7 +158,7 @@ func (app *App) offerDialog(c *ui.Context) {
 		verb = "更新"
 	}
 	title := verb + "“" + m.Name + "”？"
-	hosts := orderHosts(m.Network, o.Added)
+	hosts := orderHosts(m.Permissions(), o.Added)
 	// In a small window the hosts scroll and shrink, so that the buttons
 	// stay in view.
 	w, h := c.Size()
@@ -181,15 +182,34 @@ func (app *App) offerDialog(c *ui.Context) {
 			if o.Stale {
 				app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
 			}
-			summary := fmt.Sprintf("它要访问 %d 个网站", len(m.Network))
+			// Websites are the hosts it names: neither the server of a
+			// setting nor a host its headers send credentials to, which
+			// the list below tells.
+			sites, added := len(m.Hosts()), addedSites(o.Added)
+			summary := fmt.Sprintf("它要访问 %d 个网站", sites)
 			switch {
 			case len(m.Network) == 0:
 				summary = "它不访问网络"
+			case m.AnyHost() && update && len(o.Added) > 0:
+				summary = "新版本可以访问任何网站，权限比之前多"
+			case m.AnyHost():
+				summary = "它可以访问任何网站"
+			case update && added > 0:
+				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", sites, added)
 			case update && len(o.Added) > 0:
-				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", len(m.Network), len(o.Added))
+				summary = "新版本要的权限比之前多"
+			case sites == 0:
+				summary = "它只访问你在设置里填的服务器"
 			}
 			ui.Text(c, summary).FontSize(13).FontWeight(600).TextColor(p.text)
-			ui.Text(c, plugin.RiskNote).FontSize(12).LineHeight(1.5).TextColor(p.muted)
+			risk := plugin.RiskNote
+			if m.AnyHost() {
+				risk += plugin.AnyHostNote
+			}
+			if len(m.UserServers()) > 0 {
+				risk += plugin.UserServerNote
+			}
+			ui.Text(c, risk).FontSize(12).LineHeight(1.5).TextColor(p.muted)
 		})
 		ui.Box(c).Height(1).Shrink(0).Background(p.hairline)
 		ui.Scroll(c.Key("offer")).MaxHeight(260).Shrink(1).Children(func() {
@@ -198,7 +218,7 @@ func (app *App) offerDialog(c *ui.Context) {
 					ui.Column(c).Gap(4).Role(ui.RoleList).Label("要访问的网站").Children(func() {
 						for _, h := range hosts {
 							ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
-								ui.Text(c, h).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
+								ui.Text(c, plugin.PermissionLabel(h, m)).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
 								if slices.Contains(o.Added, h) {
 									ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
 								}
@@ -288,4 +308,16 @@ func (app *App) blockedBanner(c *ui.Context) {
 		ui.Text(c, app.Src.Info().Name+"已被移出插件列表，建议卸载").FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1)
 		app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 	})
+}
+
+// addedSites counts the websites among the permissions an update adds:
+// not the hosts that get credentials, nor the server of a setting.
+func addedSites(added []string) int {
+	n := 0
+	for _, h := range added {
+		if _, setting := netguard.SettingKey(h); !setting && h != netguard.AnyHost && !strings.HasPrefix(h, plugin.CredentialPrefix) {
+			n++
+		}
+	}
+	return n
 }

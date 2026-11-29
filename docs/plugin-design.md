@@ -14,7 +14,7 @@
 - 也能接入用户自己的服务器（比如局域网里的媒体服务器），地址由用户在插件设置里填。
 - 插件只能访问它声明的网络地址，碰不到本机文件、观看记录和其他插件的数据；局域网只能访问用户在设置里填的那台服务器。
 - 插件出错只影响它自己：超时、抛错、返回脏数据，界面都给出能看懂的提示。
-- 旧插件在新版一集上能用；新插件在旧版一集上尽量能用，用不了时提示更新一集。
+- 插件需要的一集版本比用户的新时，安装前提示更新一集。
 
 v1 不做：
 
@@ -75,19 +75,30 @@ type Source interface {
 
 ## 4. 插件包
 
-插件是一个 zip，根目录放 `plugin.json`，入口是 ES module：
+插件是一个 zip，根目录放 `plugin.json`，入口是 ES module，用 JavaScript 或 TypeScript 写：
 
 ```text
 plugin.zip
 ├── plugin.json
-├── index.js        # main 指向的入口
-├── lib/*.js        # 只能用 ./ 或 ../ 相对导入，不能导入包外的模块
+├── index.js        # main 指向的入口，也可以是 index.ts
+├── lib/*.js        # 或 lib/*.ts；只能用 ./ 或 ../ 相对导入，不能导入包外的模块
 ├── icon.png        # 可选，正方形 PNG/JPEG/WebP，边长 128–4096，不超过 1 MiB
 └── LICENSE
 ```
 
 - zip 不超过 8 MiB，解压后不超过 32 MiB。路径不能含 `..`、反斜杠、控制字符、符号链接；只差大小写的同名文件算冲突。
 - 不能用 `eval`、`new Function` 和动态 `import()`。要用 npm 包，先用打包工具打成一个文件。
+- `.js`、`.mjs` 是 JavaScript，`.ts`、`.mts` 是 TypeScript，可以混用，代码文件合计不超过 4 MiB。
+
+### TypeScript
+
+`main` 和它导入的模块可以直接是 `.ts` 文件，不用构建：一集编译时擦掉类型（和 Node 的类型擦除一样），不做类型检查，运行的是剩下的 JavaScript。报错和调用栈里的行号、列号就是 `.ts` 源码里的，不需要 source map。
+
+- 擦掉的：类型标注、类型参数和类型实参、`as`、`satisfies`、`x!`、`interface`、`type`、`declare`、只含类型的 `namespace`、`import type`、`export type`，以及类成员的 `public`、`private`、`readonly` 等修饰符。只被当作类型用的导入随之去掉，和 tsc 一样。
+- 有运行时语义的 TypeScript 写法编译失败，报出所在行：`enum`、`const enum`、含值的 `namespace`、构造函数的参数属性（`constructor(private x: T)`）、`import x = require()`、`export =`。装饰器和 TSX 不支持。
+- `.ts` 模块导入时，写 `.js`（`.mjs`）的先找同名的 `.ts`（`.mts`），没有再找写的文件（`./util.js` 在 `util.ts`、`util.js` 都有时是 `util.ts`，和 tsc 一样）；别的写法先按写的找，没有再依次加上 `.ts`、`.js` 找（`./util` 找 `util.ts`，`./http.client` 找 `http.client.ts`）。`.js` 模块只按写的文件名找。
+- 和 tsc 不同、不支持的：导入目录（`./lib` 不会找 `lib/index.ts`，要写 `./lib/index.ts`）；只有 `.d.ts` 的模块（`types.d.ts` 只能用 `import type` 导入，被擦掉；`export * from "./types"` 这类留下来的导入找不到它，编译失败）。`.d.ts` 不能当 `main`。
+- `ichiwa-plugin check`、`call`、`pack`、开发者模式、发布 workflow 和插件索引都直接用 `.ts` 源码，和 `.js` 的规则一样。
 
 ### plugin.json
 
@@ -126,29 +137,27 @@ plugin.zip
 | `kind` | 目前只有 `source` |
 | `version` | 语义化版本，和 Release 标签 `v<version>` 一致 |
 | `apiVersion` | 协议大版本，目前是 `1`。宿主不支持的大版本拒绝安装 |
-| `minAppVersion` | 可选。用到某个版本才加入的宿主 API 时填。格式同一集的版本号 `YYYY.MDD.N`，逐段按数字比较 |
+| `minAppVersion` | 可选。插件需要的最低一集版本，格式同一集的版本号 `YYYY.MDD.N`，逐段按数字比较；一集比它旧时拒绝安装，提示更新一集 |
 | `permissions.network` | 插件能访问的主机，三种写法：精确域名或 `*.example.com`（必须是可注册域名的子域），只能是 ASCII（国际化域名写 punycode），不能写 IP（包括 `0x08.0x08.0x08.0x08` 这类变形写法）、`localhost`、端口；`*` 表示任何公网主机，只能单独写；`{setting:<key>}` 表示用户在设置项 `<key>`（`type` 必须是 `url`）里填的那台服务器，见第 11 节 |
 | `requestHeaders` | 可选，最多 16 项。宿主替插件请求图片（`image`）和媒体（`media`：`mp4` 下载、`hls` 代理的全部请求）时附带的请求头，见第 11 节 |
-| `images.headers` | 旧写法，等于一项 `{ "hosts": <network 里的全部域名>, "kinds": ["image"], "headers": ... }`。和 `requestHeaders` 同时写时忽略它 |
 | `settings` | 可选，最多 16 项。用户在片源管理里填的设置，插件用 `host.setting(key)` 读，见下 |
-| `capabilities` | 可选，旧写法。宿主按导出的函数判断能力，见第 5 节 |
 
 `settings` 的每一项：
 
 | 字段 | 规则 |
 | --- | --- |
 | `key` | `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`，不能重复 |
-| `label` | 必需，≤ 16 字 |
+| `label` | 必需，≤ 16 字（去掉换行、控制字符和看不见的格式字符后数） |
 | `help` | 可选，显示在控件下面的一句说明，≤ 80 字 |
 | `link` | 可选，`https` 地址，显示成 `help` 后面的“获取”链接（比如申请 API 密钥的页面） |
 | `type` | `text`（默认）、`password`、`boolean`、`select`、`url`。不认识的类型、`options` 不合格的 `select` 按 `text` 处理 |
 | `placeholder` | 可选，≤ 40 字 |
-| `options` | `select` 必需：`{ value, label }` 的数组，1 到 32 项；`value` 可以为空串，`value` 和 `label` 都不能重复 |
+| `options` | `select` 必需：`{ value, label }` 的数组，1 到 32 项；`value` 可以为空串，不能有首尾空白（用户选的值会去掉首尾空白，这样的选项永远选不中）；`label` ≤ 64 字；`value` 和 `label` 都不能重复 |
 | `required` | 可选。必填项没填时，片源不能浏览，见第 14 节 |
 
-设置的值都是字符串，`boolean` 存 `"true"` 或 `"false"`，没填时 `host.setting` 返回 `undefined`。`url` 必须是 `http` 或 `https` 的绝对地址，可以带端口和路径，不能带用户名密码；保存时去掉末尾的 `/`。`password` 的值在界面上遮住，和其他设置一样存在插件自己的数据里，不进系统钥匙串。值改了以后，进行中的调用不受影响，之后的调用读到新值；宿主清空这个片源的页面缓存，从导航的第一项重新加载。
+设置的值都是字符串，`boolean` 存 `"true"` 或 `"false"`，没填时 `host.setting` 返回 `undefined`；空串等于没填（`select` 选了 `value` 为空串的项也是）。每个值不超过 2048 字节、不能有换行和控制字符（值可能进请求头），一个插件的全部设置共 64 KiB。插件更新后，存着的值不再合格（设置项没了、`select` 没了这个选项）时按没填处理。`url` 必须是 `http` 或 `https` 的绝对地址，可以带端口和路径，不能带用户名密码；保存时去掉末尾的 `/`。`password` 的值在界面上遮住，和其他设置一样存在插件自己的数据里，不进系统钥匙串。值改了以后，进行中的调用不受影响，之后的调用读到新值；宿主清掉这个片源的全部列表缓存（包括这次启动还没打开过的页面）和缓存的剧集，停掉正在播放的 HLS 流，从导航的第一项重新加载。
 
-清单里不认识的字段忽略；不认识的能力忽略，对应功能不显示。这样新插件在旧版一集上能用基础功能。
+清单里不认识的字段忽略。
 
 ## 5. 导出函数
 
@@ -161,7 +170,7 @@ plugin.zip
 | `media(req)` | 媒体详情：简介、演职人员、季、全部剧集、相关推荐 |
 | `play(req)` | 一集的播放地址 |
 
-可选能力由导出的函数决定：导出了哪个函数，就有对应的能力；没导出的，界面上不出现相关入口。安装时只编译不执行就能检查。清单里旧的 `capabilities` 仍然认：声明了却没导出对应函数的，拒绝安装。
+可选能力由导出的函数决定：导出了哪个函数，就有对应的能力；没导出的，界面上不出现相关入口。安装时只编译不执行就能检查。清单里没有声明能力的字段。
 
 | 能力 | 函数 | 界面 |
 | --- | --- | --- |
@@ -180,7 +189,7 @@ plugin.zip
 
 约定：时长和弹幕时间用秒，可以有小数；时间点用 Unix 秒；可选字段省略或给 `null` 都行；字符串首尾空白会被去掉；所有 URL 必须是 `http` 或 `https`，主机在 `permissions.network` 内。
 
-图片地址可以用 `{size}` 说明尺寸放在哪里，给能按尺寸出图的图片服务用：`https://img.example.com/cover.jpg?w={size}`、`https://img.example.com/{size}/cover.jpg`。宿主把它换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），查询串里被 `URL` 写成的 `%7Bsize%7D` 也算。旧版一集会原样请求 `{size}`，用它的插件要写 `minAppVersion`。不用它时，尽量给 800 像素左右的图：宿主要下载并解码整张图。
+图片地址可以用 `{size}` 说明尺寸放在哪里，给能按尺寸出图的图片服务用：`https://img.example.com/cover.jpg?w={size}`、`https://img.example.com/{size}/cover.jpg`。宿主把它换成图片显示宽度的像素数（已乘屏幕倍数，向上取到 80 的倍数，最大 1600），查询串里被 `URL` 写成的 `%7Bsize%7D` 也算。宿主按片源和填好尺寸后的地址缓存图片：查询串保留，但去掉每次获取都变的签名参数（不分大小写：`x-expires`、`x-signature`、`expires`、`signature`、`key-pair-id`，和以 `x-amz-`、`x-goog-` 开头的）和 `#` 后面的部分，所以别用这些名字区分图片。内存里最多留 400 张，磁盘上最多 256 MiB，超出时先丢最久没用的；片源设置改了以后，这个片源内存里的图片（包括加载失败的）重新加载。不用它时，尽量给 800 像素左右的图：宿主要下载并解码整张图。
 
 ### 卡片
 
@@ -476,8 +485,8 @@ signOut(): void              // 用户点了“退出登录”；插件清掉自
 
 - `fetch` 只能访问 `permissions.network` 里的主机，每次跳转重新检查，最多 10 跳；跳到别的主机时去掉 `Authorization`、`Cookie` 请求头。`*` 放行任何公网主机。
 - **建立连接时检查解析出的 IP**：环回、私有网段、链路本地、CGNAT、组播、未指定地址、云服务元数据地址一律拒绝。只比对域名不够：插件作者控制的域名可以解析到内网。`*` 也一样。
-- **用户的服务器**：`{setting:<key>}` 放行用户在这个设置里填的地址的协议、主机和端口（没写端口按协议的默认端口），只放行这一个，主机可以是 IP、`localhost`、局域网里的名字，解析出的 IP 不检查（链路本地和云服务元数据地址除外，任何时候都拒绝）。设置没填或不是合格的地址时，什么都不放行。跳转到别的地址时按普通规则检查。
-- **`requestHeaders`**：`hosts` 是精确域名、`*.example.com` 或 `{setting:<key>}`，每一项都必须在 `permissions.network` 内，不能写 `*`；`kinds` 是 `image`、`media` 的子集，省略时两种都算。允许的请求头：`Referer`、`Origin`、`User-Agent`、`Cookie`、`Authorization` 和 `X-` 开头的。值里的 `{setting:<key>}`、`{storage:<key>}` 在发出请求时换成当时的设置值、`host.storage` 值；有占位符没有值的（比如还没登录），这个请求头不发。跳转到别的主机时不带。值里带换行的整项丢弃。
+- **用户的服务器**：`{setting:<key>}` 放行用户在这个设置里填的地址的协议、主机和端口（没写端口按协议的默认端口），只放行这一个，主机可以是 IP、`localhost`、局域网里的名字，解析出的 IP 不检查，但链路本地、组播、广播、未指定地址不拨：一个名字解析出好几个地址时（mDNS 的 `nas.local` 常常同时有 `fe80::` 和局域网地址），只连能连的，一个都不剩才拒绝；解析出云服务元数据地址（`169.254.169.254`、`fd00:ec2::254` 等，NAT64 包着的也算）时整个拒绝。主机按字面比对：同一个地址换个写法（另一个名字、IPv4 映射的 IPv6）不算这台服务器。到这台服务器的连接单独放一个连接池，不会被别的请求复用。设置没填或不是合格的地址时，什么都不放行。跳转到别的地址时按普通规则检查。
+- **`requestHeaders`**：`hosts` 是精确域名、`*.example.com` 或 `{setting:<key>}`，每一项都必须在 `permissions.network` 内（写了 `*` 时任何域名都在内，`{setting:<key>}` 要原样列出），不能写 `*`；`kinds` 是 `image`、`media` 的子集，省略时两种都算，不认识的值忽略，一个认识的都没有的整项不用。允许的请求头：`Referer`、`Origin`、`User-Agent`、`Cookie`、`Authorization` 和 `X-` 开头的，别的拒绝安装。值里的 `{setting:<key>}`（`<key>` 必须是 `settings` 里有的，否则拒绝安装）、`{storage:<key>}` 在发出请求时换成当时的设置值、`host.storage` 值；有占位符没有值的（比如还没登录），或者换完带换行、控制字符的，这个请求头不发。跳转到别的主机、或从 https 跳到 http 之后都不带，跳回来也不带。清单里值带换行的整项丢弃。同一主机上跳转时，调用方没设 `Referer` 的，清单的 `Referer` 替换掉 HTTP 客户端自动加的上一跳地址；跳到别的主机时自动加的 `Referer` 去掉，不把上一跳地址里的东西带过去。只用于宿主替插件发的图片和媒体请求，插件自己的 `fetch` 不加。图片只按给出它的片源（卡片、记录、追剧都记着片源）的规则和请求头下载：别的插件给出的同一个地址，不带这个插件的请求头，也不能借它访问用户的服务器；片源不明或者没加载的，按普通规则下载，不带任何请求头。
 - 一个主机同时符合几项 `requestHeaders` 时，按清单里的顺序合并，同名的以后面的为准。
 - 每个插件有自己的 Cookie 存储，只在内存里，按标准规则保存响应的 `Set-Cookie`、附加到之后的请求；请求自己带了 `Cookie` 头时（值为空也算），宿主不再附加存储里的，也不发送空的 `Cookie` 头。需要长期保存的令牌放 `host.storage`。
 - 图片和媒体地址受同一份白名单约束；宿主请求它们时不带插件 Cookie 存储里的 Cookie，只带 `requestHeaders` 和 `Stream.headers` 给的。
@@ -488,10 +497,9 @@ signOut(): void              // 用户点了“退出登录”；插件清掉自
 ## 12. 兼容和演进
 
 - 协议大版本 `apiVersion` 只在不兼容时才升。其余改动只加不减：新字段、新能力、新宿主 API。
-- 宿主忽略不认识的字段、枚举值和能力，所以插件可以放心多返回东西。
-- 插件用到新的宿主 API 时写 `minAppVersion`，旧版一集会提示“需要更新一集”，而不是运行到一半出错。
+- 宿主忽略不认识的字段和枚举值，所以插件可以放心多返回东西。
+- 插件用到某个版本才有的宿主功能时写 `minAppVersion`，更旧的一集会提示“需要更新一集”，而不是运行到一半出错。
 - 留给以后的扩展：`Stream.subtitles`、`Stream.audioTracks`、`Media.live`。
-- 新加的东西（`settings`、`requestHeaders`、`*` 和 `{setting:…}`、`account`、`setup` 和 `signIn` 错误、图片的 `{size}`、按导出判断能力）都在同一个 `apiVersion: 1` 里；用到它们的插件写 `minAppVersion`。旧版一集忽略不认识的清单字段，但遇到不认识的 `network` 写法会拒绝安装，所以用到 `*` 或 `{setting:…}` 的插件必须写 `minAppVersion`。
 
 ## 13. 发布、安装和更新
 
@@ -559,7 +567,8 @@ jobs:
 | `generatedAt` | 生成时间，RFC 3339 UTC |
 | `blocked` | 被屏蔽的插件：`repos` 是仓库 `owner/repo`，`ids` 是清单 `id`，各自排好序，没有时是空数组。按 `id` 屏蔽时，登记表里这个 `id` 的仓库也放进 `repos`。见下面的“屏蔽” |
 | `plugins` | 按 `id` 排序；没有插件时是空数组 |
-| `id`、`name`、`description`、`kind`、`license`、`apiVersion`、`minAppVersion`、`capabilities` | 照抄 `plugin.zip` 里的清单。`description`、`license`、`minAppVersion`、`capabilities` 清单里没有时省略 |
+| `id`、`name`、`description`、`kind`、`license`、`apiVersion`、`minAppVersion` | 照抄 `plugin.zip` 里的清单。`description`、`license`、`minAppVersion` 清单里没有时省略 |
+| `capabilities` | 编译插件包，按导出的函数得出的能力（第 5 节），没有时省略 |
 | `network` | 清单的 `permissions.network` 经过检查、去重后的列表（和一集安装时得到的一样）；清单里没有时是 `[]`，从不省略 |
 | `icon` | 按下面的图标规则生成的 `plugin-icons/<id>.png`，相对 `plugins.json`；没有合格的图标时省略 |
 | `repo` | 发布它的 GitHub 仓库 `owner/repo`，和登记表里这个 `id` 的仓库一致。作者就是 `owner` |
@@ -573,8 +582,8 @@ jobs:
   - 同一次运行里有几个仓库第一次用同一个 `id` 时，登记创建时间（GitHub 的 `created_at`）最早的那个，一样早时按 `owner/repo` 的小写字母序取第一个；其余的本次不收。
 - **保留旧版本**：只有确定变了才改动一个插件。新 Release 校验没通过（标签和清单对不上、包不合格、没有 `plugin.zip`），或者这次没拿到结果（搜索结果不完整、请求超时、5xx、被限流），都保留上一次收录的条目和图标；从来没有通过的不进索引。只有本次运行完整成功，并且确认仓库已经不存在（404）、改成私有或去掉了 topic `ichiwa-plugin`，才把它移出索引，同时删掉它的图标。
 - 读者忽略不认识的字段；`kind` 或 `apiVersion` 不支持的插件照常列出，但不给安装入口。以后要加字段只加不减，不升 `version`。
-- 清单的文字字段有长度上限（`name` 32 字、`description` 200 字、`license` 64 字），`permissions.network` 最多 64 项，`capabilities` 最多 32 项；显示前按下面官网的规则清理。生成器还限制每个条目不超过 32 KiB，整个索引不超过一集读取的上限 4 MiB（超出时去掉最大的条目，屏蔽名单总是保留）。已屏蔽的仓库不下载，也不能登记新 `id`。
-- 检查第三方插件包时，编译在子进程里做（限制栈 64 MiB、内存 512 MiB、时间），通过后才在一集或生成器的进程里编译：编译器递归处理运算符，几 KB 的 `1**1**…` 就能让 Go 运行时栈溢出，这种错误恢复不了。插件包里的 JavaScript 总共不超过 4 MiB，图标不超过 1 MiB、边长不超过 4096。
+- 清单的文字字段有长度上限（`name` 32 字、`description` 200 字、`license` 64 字），`permissions.network` 最多 64 项；显示前按下面官网的规则清理。生成器还限制每个条目不超过 32 KiB，整个索引不超过一集读取的上限 4 MiB（超出时去掉最大的条目，屏蔽名单总是保留）。已屏蔽的仓库不下载，也不能登记新 `id`。
+- 检查第三方插件包时，编译在子进程里做（限制栈 64 MiB、内存 512 MiB、时间），通过后才在一集或生成器的进程里编译：编译器递归处理运算符，几 KB 的 `1**1**…` 就能让 Go 运行时栈溢出，这种错误恢复不了。插件包里的代码（`.js`、`.mjs`、`.ts`、`.mts`）总共不超过 4 MiB，图标不超过 1 MiB、边长不超过 4096。
 - `hongguo` 这个 `id` 一集自己也绑定到 `giuem/ichiwa-hongguo`，索引里没有它或读不到索引时也一样：别的仓库发布的 `hongguo` 装不上。
 - 一集安装时仍然按第 1 步自己检查下载的包：`url` 不是上面的格式、`sha256` 对不上、清单的 `id` 或 `version` 和索引不同，都拒绝安装，提示“插件包和列表里的不一致，稍后再试”。索引只是目录，不是信任的来源。
 - 官网插件页把这些文字都当作第三方内容：只以纯文本显示；换行和控制字符换成空格，双向控制、零宽空格、标签字符这类看不见的格式字符直接删掉（保留 emoji 和一些文字要用的 ZWJ、ZWNJ）；链接只指向 `https://github.com/<repo>`；图标只接受 `plugin-icons/<id>.png` 和作者的 GitHub 头像。`network` 的每一项都照原文列出，`*` 写成“任何网站”，`{setting:<key>}` 写成“你在设置里填的服务器”：页面按一集的规则（`internal/netguard` 的 `ValidPattern`，公共后缀那一条除外）认不出的项排在最前面并标出“无法识别”，不会隐藏，也不会因此显示成“不访问网络”；`network` 不是数组时不给安装入口。
@@ -670,7 +679,7 @@ ichiwa://install-plugin?repo=<owner>/<repo>
 
 没有某项能力时，相关入口、按钮和快捷键全部隐藏，不显示灰掉的按钮。
 
-侧栏的片源切换：登录了的片源在名称下面小字写账号名；有必填设置没填的，名称旁有强调色圆点。必填设置没填时，这个片源的页面不调用插件，显示“填好设置后才能浏览”和“打开设置”按钮（跳到片源管理里这个插件的卡片，展开设置）。
+侧栏的片源切换：登录了的片源在名称下面小字写账号名；有必填设置没填的，名称旁有强调色圆点。必填设置没填时，这个片源的页面不调用插件，显示“填好设置后才能浏览”和“打开设置”按钮（跳到片源管理里这个插件的卡片，展开设置）。别处（继续观看、追剧、播放）要调用它时也一样不调用，按 `setup` 错误处理。
 
 ### 片源管理
 

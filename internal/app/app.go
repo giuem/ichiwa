@@ -66,6 +66,7 @@ type Player interface {
 type NowPlaying struct {
 	Title, Artist string
 	Image         string // the URL of the cover
+	SourceID      string // the source of the cover
 	Duration      time.Duration
 	Position      time.Duration
 	Rate          float64
@@ -100,6 +101,9 @@ type App struct {
 	Media   *media.Manager
 	Nav     []source.NavItem
 	NavErr  string
+	// NavCode is the error code of NavErr (§10): a setup error shows a
+	// way to the source's settings.
+	NavCode source.ErrorCode
 	NavBusy bool
 	// cols are the collection pages of the navigation, by collection ID.
 	cols     map[string]*Collection
@@ -174,6 +178,7 @@ func New(cfg Config) *App {
 			delete(app.Lib.Off, shown)
 		}
 	}
+	app.Sources.setOff(app.Lib.Off)
 	app.start(shown)
 	if app.host != nil {
 		go app.watchUpdates()
