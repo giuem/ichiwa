@@ -102,32 +102,49 @@ func (f *Fetcher) client() *http.Client {
 // get downloads u, at most max bytes. Only https URLs are fetched, but
 // the index of development may be any URL.
 func (f *Fetcher) get(ctx context.Context, u string, max int64, insecure bool) ([]byte, error) {
+	data, _, err := f.getFrom(ctx, u, max, insecure)
+	return data, err
+}
+
+// getFrom is get, which also returns the URL the data came from, after
+// the redirects.
+func (f *Fetcher) getFrom(ctx context.Context, u string, max int64, insecure bool) ([]byte, *url.URL, error) {
 	pu, err := url.Parse(u)
 	if err != nil || pu.Scheme != "https" && !(insecure && pu.Scheme == "http") {
-		return nil, fmt.Errorf("下载地址 %q 不是 https", u)
+		return nil, nil, fmt.Errorf("下载地址 %q 不是 https", u)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	res, err := f.client().Do(req)
 	if err != nil {
-		return nil, errNetwork(err)
+		return nil, nil, errNetwork(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, &StatusError{Code: res.StatusCode}
+		return nil, nil, &StatusError{Code: res.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
-		return nil, errNetwork(err)
+		return nil, nil, errNetwork(err)
 	}
 	if int64(len(data)) > max {
-		return nil, fmt.Errorf("下载的文件超过 %d MiB", max>>20)
+		return nil, nil, fmt.Errorf("下载的文件超过 %d MiB", max>>20)
 	}
-	return data, nil
+	return data, res.Request.URL, nil
+}
+
+// ErrMoved is a repository GitHub redirects to another, renamed or
+// moved: it is not taken for the other, which may be blocked.
+var ErrMoved = errors.New("这个仓库改名或转移了，请填它的新名字")
+
+// inRepo tells the path p is of repo: /<repo>/...
+func inRepo(p, repo string) bool {
+	prefix := "/" + repo + "/"
+	return len(p) >= len(prefix) && strings.EqualFold(p[:len(prefix)], prefix)
 }
 
 // StatusError is a download answered with another status than 200.
@@ -239,7 +256,7 @@ func (f *Fetcher) LatestVersion(ctx context.Context, repo string) (string, error
 	}
 	prefix := base + "/tag/"
 	if len(p) <= len(prefix) || !strings.EqualFold(p[:len(prefix)], prefix) {
-		return "", errors.New("这个仓库改名或转移了，请填它的新名字")
+		return "", ErrMoved
 	}
 	tag := p[len(prefix):]
 	if !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
@@ -268,7 +285,10 @@ var commitPattern = regexp.MustCompile(`<id>tag:github\.com,2008:Grit::Commit/([
 // from its feed of commits, https://github.com/<repo>/commits/HEAD.atom,
 // so that no API is called.
 func (f *Fetcher) HeadCommit(ctx context.Context, repo string) (string, error) {
-	data, err := f.get(ctx, f.github()+"/"+repo+"/commits/HEAD.atom", maxFeedBytes, false)
+	data, final, err := f.getFrom(ctx, f.github()+"/"+repo+"/commits/HEAD.atom", maxFeedBytes, false)
+	if err == nil && !inRepo(final.Path, repo) {
+		return "", ErrMoved
+	}
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == http.StatusNotFound {

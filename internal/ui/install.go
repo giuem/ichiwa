@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -191,9 +192,13 @@ func (app *App) offerDialog(c *ui.Context) {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
 				if o.Local != "" {
 					// A path is the user's, but its names may be
-					// anyone's: cleaned, and shortened in the middle,
-					// so that the file's name shows.
-					ui.Text(c, "来自 "+shortPath(plugin.CleanText(o.Local, 1024), 90)).FontSize(12.5).TextColor(p.muted).MaxLines(2)
+					// anyone's: cleaned. The folder it is in shows on a
+					// line, shortened in the middle; the file's name,
+					// which says what installs, shows whole on its own,
+					// as many lines as it takes.
+					dir, file := localPath(o.Local)
+					ui.Text(c, "来自 "+dir).FontSize(12.5).TextColor(p.muted).SingleLine()
+					ui.Text(c, file).FontSize(12.5).TextColor(p.text)
 				} else {
 					ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
 				}
@@ -217,17 +222,24 @@ func (app *App) offerDialog(c *ui.Context) {
 			// the list below tells.
 			sites, added := len(m.Hosts()), addedSites(o.Added)
 			summary := fmt.Sprintf("它要访问 %d 个网站", sites)
+			// "The new version" only of an update to a newer one: a
+			// reinstall or an older version from this computer is
+			// compared with the version installed.
+			newer := verb == "更新"
+			than := ternary(newer, "之前", "装着的版本")
 			switch {
 			case len(m.Network) == 0:
 				summary = "它不访问网络"
-			case m.AnyHost() && update && len(o.Added) > 0:
-				summary = "新版本可以访问任何网站，权限比之前多"
+			case m.AnyHost() && len(o.Added) > 0:
+				summary = ternary(newer, "新版本", "它") + "可以访问任何网站，权限比" + than + "多"
 			case m.AnyHost():
 				summary = "它可以访问任何网站"
-			case update && added > 0:
+			case added > 0 && newer:
 				summary = fmt.Sprintf("新版本要访问 %d 个网站，其中 %d 个是新增的", sites, added)
-			case update && len(o.Added) > 0:
-				summary = "新版本要的权限比之前多"
+			case added > 0:
+				summary = fmt.Sprintf("它要访问 %d 个网站，其中 %d 个是装着的版本不访问的", sites, added)
+			case len(o.Added) > 0:
+				summary = ternary(newer, "新版本", "它") + "要的权限比" + than + "多"
 			case sites == 0:
 				summary = "它只访问你在设置里填的服务器"
 			}
@@ -275,6 +287,14 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
 		})
 	})
+}
+
+// localPath is the folder of a path from this computer, cleaned and at
+// most 60 characters, and its file's name, cleaned.
+func localPath(p string) (dir, file string) {
+	dir = shortPath(plugin.CleanText(filepath.Dir(p), 1024), 60)
+	file = plugin.CleanText(filepath.Base(p), 256)
+	return dir, file
 }
 
 // shortPath is p at most max characters, what is cut out of its middle.

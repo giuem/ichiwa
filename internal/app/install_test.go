@@ -824,3 +824,20 @@ func TestUnavailableLocal(t *testing.T) {
 		t.Fatalf("unavailable = %+v", u)
 	}
 }
+
+// A folder whose name is nothing but what cleaning takes out still shows
+// as being checked, and keeps another install from starting meanwhile.
+func TestLocalBusyHasAName(t *testing.T) {
+	site := newFakeSite(t)
+	app, until := installApp(t, site, t.TempDir())
+	st := &app.Plugins
+	dir := filepath.Join(t.TempDir(), "‮​")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Skip(err)
+	}
+	app.PrepareLocal(dir)
+	if st.LocalBusy != "所选的文件" || !st.Busy() {
+		t.Fatalf("busy %q", st.LocalBusy)
+	}
+	until(func() bool { return st.LocalBusy == "" })
+}

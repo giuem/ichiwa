@@ -127,7 +127,10 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 		}
 		o, err = in.fromIndex(ctx, e)
 	} else {
-		o, err = in.fromRelease(ctx, idx, repo, "")
+		// A plugin installed from a release installs from a release
+		// again, as its updates do.
+		rec, had := in.Store.ByRepo(repo)
+		o, err = in.fromRelease(ctx, idx, repo, "", !had || rec.Commit != "")
 	}
 	if err != nil {
 		return nil, err
@@ -176,15 +179,13 @@ func (in *Installer) fromIndex(ctx context.Context, e *IndexEntry) (*Offer, erro
 // fromRelease downloads the plugin of a repository the index does not
 // list: of its latest release, or of version when it is not "". Its id
 // may be neither blocked nor another repository's. A repository with no
-// release, or none with a plugin.zip, installs from source.
-func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string) (*Offer, error) {
-	// Only a first install falls back to the source: an update of a
-	// release is of a release.
-	first := version == ""
-	if first {
+// release, or none with a plugin.zip, installs from source when source
+// says so.
+func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string, source bool) (*Offer, error) {
+	if version == "" {
 		var err error
 		version, err = in.Fetcher.LatestVersion(ctx, repo)
-		if errors.Is(err, errNoRelease) {
+		if errors.Is(err, errNoRelease) && source {
 			return in.fromSource(ctx, idx, repo, "")
 		}
 		if err != nil {
@@ -195,7 +196,7 @@ func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version 
 	if err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Code == 404 {
-			if first {
+			if source {
 				return in.fromSource(ctx, idx, repo, "")
 			}
 			return nil, errors.New("这个仓库的最新发布里没有 plugin.zip")
@@ -264,13 +265,16 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 		}
 	} else {
 		var latest string
-		if latest, err = in.Fetcher.LatestVersion(ctx, rec.Repo); err != nil {
-			return nil, err
+		latest, err = in.Fetcher.LatestVersion(ctx, rec.Repo)
+		if err == nil {
+			if CompareVersions(latest, rec.Version) <= 0 {
+				return nil, nil
+			}
+			o, err = in.fromRelease(ctx, idx, rec.Repo, latest, false)
 		}
-		if CompareVersions(latest, rec.Version) <= 0 {
-			return nil, nil
-		}
-		o, err = in.fromRelease(ctx, idx, rec.Repo, latest)
+	}
+	if errors.Is(err, ErrMoved) {
+		return nil, errors.New("这个仓库改名或转移了：先卸载这个片源，再用仓库的新名字安装")
 	}
 	if err != nil {
 		return nil, err

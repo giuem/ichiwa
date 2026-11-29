@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -265,7 +266,7 @@ func TestOfferDialogLocalAndSource(t *testing.T) {
 	tt := ui.NewTester(app.view, 1000, 800)
 	tt.Frame()
 	text := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"来自 /Users/me/mine", "从本机安装，没有经过插件列表核对"} {
+	for _, want := range []string{"来自 /Users/me", "从本机安装，没有经过插件列表核对"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the dialog does not say %q", want)
 		}
@@ -293,23 +294,53 @@ func TestSourcesPageInstallsFromThisComputer(t *testing.T) {
 	accessOf(t, tt, ui.RoleButton, "从 zip 安装…")
 }
 
-// The path of a plugin from this computer shows cleaned, its file name
-// kept; an older version from there is not an update.
+// The path of a plugin from this computer shows cleaned, its folder on a
+// line shortened in the middle and its file's name whole on its own, in
+// as many lines as it takes: rendered in a narrow window, the name's
+// text is all there and takes more than two lines, so no line limit cut
+// it. An older version from there is not an update.
 func TestOfferDialogLocalPath(t *testing.T) {
 	app := viewApp(t, lightPalette())
-	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.9.0"}
-	long := "/Users/me/" + strings.Repeat("深层目录/", 40) + "evil‮gpj.zip\nfake"
-	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "1.0.0", Package: &plugin.Package{Manifest: man}}
+	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.9.0", Network: []string{"a.example.com"}}
+	file := strings.Repeat("很长的插件文件名", 18) + "evil\u202Egpj\n.zip"
+	long := filepath.Join("/Users/me", strings.Repeat("深层目录/", 40), file)
+	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "1.0.0", Added: []string{"a.example.com"}, Package: &plugin.Package{Manifest: man}}
 	app.Plugins.OfferOpen = true
-	tt := ui.NewTester(app.view, 1000, 800)
+	tt := ui.NewTester(app.view, 380, 800)
 	tt.Frame()
+	shown := strings.Repeat("很长的插件文件名", 18) + "evilgpj .zip"
+	r, ok := tt.Find(shown)
+	if !ok {
+		t.Fatalf("the file's name does not show whole: %q", tt.Texts())
+	}
+	if r.H < 3*12.5 {
+		t.Errorf("the file's name takes %.0f high: cut to fewer lines", r.H)
+	}
+	var dir string
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, "来自 ") {
+			dir = x
+		}
+	}
+	if !strings.Contains(dir, "…") || !strings.HasSuffix(dir, "深层目录") || len([]rune(dir)) > 63 {
+		t.Errorf("the folder shows as %q", dir)
+	}
 	text := strings.Join(tt.Texts(), "\n")
-	if strings.ContainsRune(text, '‮') || !strings.Contains(text, "evilgpj.zip fake") || !strings.Contains(text, "…") {
-		t.Errorf("path shows as %q", text)
+	if strings.ContainsRune(text, '\u202E') {
+		t.Error("a bidirectional control shows")
 	}
 	accessOf(t, tt, ui.RoleHeading, "安装“我的片源”？")
 	if _, ok := tt.AccessByRole(ui.RoleButton, "更新"); ok {
 		t.Error("an older version is an update")
+	}
+	// Not "the new version" of an older one, nor of a reinstall.
+	if strings.Contains(text, "新版本") || !strings.Contains(text, "其中 1 个是装着的版本不访问的") {
+		t.Errorf("summary: %q", text)
+	}
+	app.Plugins.Offer = &plugin.Offer{Local: long, Installed: "0.9.0", Reinstall: true, Added: []string{"a.example.com"}, Package: &plugin.Package{Manifest: man}}
+	tt.Frame()
+	if text := strings.Join(tt.Texts(), "\n"); strings.Contains(text, "新版本") {
+		t.Errorf("reinstall summary: %q", text)
 	}
 }
 

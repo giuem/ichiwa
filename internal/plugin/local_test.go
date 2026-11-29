@@ -206,8 +206,11 @@ func TestInstallFromThisComputerRefuses(t *testing.T) {
 	if _, err := in.PrepareLocal(nil, false, junk); err == nil {
 		t.Error("not a zip")
 	}
-	if _, err := in.PrepareLocal(nil, false, filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Error("missing")
+	// Errors name the file, not the whole path, which would crowd out
+	// why.
+	missing := filepath.Join(t.TempDir(), strings.Repeat("深", 100), "missing.zip")
+	if _, err := in.PrepareLocal(nil, false, missing); err == nil || err.Error() != "读不到 missing.zip" {
+		t.Errorf("missing: %v", err)
 	}
 	if list := in.Store.List(); len(list) != 0 {
 		t.Errorf("installed: %+v", list)
@@ -416,5 +419,131 @@ func TestUpdateOfAReleaseDoesNotTurnToTheSource(t *testing.T) {
 	}
 	if rec, _ := in.Store.Get("p"); rec.Version != "1.0.0" || rec.Commit != "" {
 		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// A plugin installed from source whose repository moved: its feed of
+// commits redirects to the new name, which is not taken for it, though
+// the old name's archive still downloads.
+func TestUpdateFromSourceOfAMovedRepository(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	ctx := context.Background()
+	g.source(t, "owner/old", commit('1'), "src", "1.0.0")
+	o, err := in.Prepare(ctx, &Index{}, false, "owner/old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := in.Store.Get("src")
+	g.source(t, "owner/new", commit('2'), "src", "2.0.0")
+	g.mu.Lock()
+	g.moved["owner/old"] = "owner/new"
+	g.sources["owner/old@"+commit('2')] = g.sources["owner/new@"+commit('2')]
+	g.mu.Unlock()
+	// Blocked under its new name, and not under its old.
+	idx := &Index{Blocked: Blocked{Repos: []string{"owner/new"}}}
+	o, err = in.CheckUpdate(ctx, idx, rec)
+	if o != nil || err == nil || !strings.Contains(err.Error(), "先卸载这个片源，再用仓库的新名字安装") {
+		t.Fatalf("moved: %+v, %v", o, err)
+	}
+	if rec, _ := in.Store.Get("src"); rec.Version != "1.0.0" {
+		t.Fatalf("record = %+v", rec)
+	}
+	// A first install of the old name is told to use the new.
+	if err := in.Store.Remove("src"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Prepare(ctx, idx, false, "owner/old"); !errors.Is(err, ErrMoved) {
+		t.Fatalf("install: %v", err)
+	}
+}
+
+// An update of a plugin from a release whose repository moved says what
+// to do.
+func TestUpdateOfAMovedRelease(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	ctx := context.Background()
+	g.release(t, "owner/old", "p", "1.0.0")
+	o, err := in.Prepare(ctx, &Index{}, false, "owner/old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := in.Store.Get("p")
+	g.release(t, "owner/new", "p", "2.0.0")
+	g.mu.Lock()
+	g.moved["owner/old"] = "owner/new"
+	g.mu.Unlock()
+	if o, err := in.CheckUpdate(ctx, &Index{}, rec); o != nil || err == nil || !strings.Contains(err.Error(), "先卸载这个片源") {
+		t.Fatalf("moved: %+v, %v", o, err)
+	}
+}
+
+// Installing again a plugin installed from a release, as when it does
+// not load, takes a release only: not the source of a repository whose
+// latest release has no plugin.zip, nor of one with no release left.
+func TestReinstallOfAReleaseDoesNotTurnToTheSource(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	ctx := context.Background()
+	g.release(t, "owner/p", "p", "1.0.0")
+	o, err := in.Prepare(ctx, &Index{}, false, "owner/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	g.source(t, "owner/p", commit('1'), "p", "1.0.0")
+	g.mu.Lock()
+	g.latest["owner/p"] = "2.0.0" // with no plugin.zip
+	g.mu.Unlock()
+	if o, err := in.Prepare(ctx, &Index{}, false, "owner/p"); o != nil || err == nil || !strings.Contains(err.Error(), "没有 plugin.zip") {
+		t.Fatalf("no plugin.zip: %+v, %v", o, err)
+	}
+	g.mu.Lock()
+	delete(g.latest, "owner/p")
+	g.mu.Unlock()
+	if o, err := in.Prepare(ctx, &Index{}, false, "owner/p"); o != nil || !errors.Is(err, errNoRelease) {
+		t.Fatalf("no release: %+v, %v", o, err)
+	}
+	// One installed from source reinstalls from source.
+	if err := in.Store.Remove("p"); err != nil {
+		t.Fatal(err)
+	}
+	o, err = in.Prepare(ctx, &Index{}, false, "owner/p")
+	if err != nil || o.Commit == "" {
+		t.Fatalf("from source: %+v, %v", o, err)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := in.Prepare(ctx, &Index{}, false, "owner/p"); err != nil || o.Commit == "" || !o.Reinstall {
+		t.Fatalf("again from source: %+v, %v", o, err)
+	}
+}
+
+// What a source archive leaves out is held only to not leaving it: a
+// colon in a file of .github does not refuse the plugin.
+func TestSourceLeavesOutWhatPackDoes(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	g.source(t, "owner/src", commit('1'), "src", "1.0.0",
+		zipEntry{name: ".github/ISSUE_TEMPLATE/bug:report.md", body: "x"},
+		zipEntry{name: "node_modules/a b/c:d.js", body: "x"})
+	o, err := in.Prepare(context.Background(), &Index{}, false, "owner/src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range o.Package.Files {
+		if strings.HasPrefix(name, ".github") || strings.HasPrefix(name, "node_modules") {
+			t.Errorf("%s kept", name)
+		}
 	}
 }

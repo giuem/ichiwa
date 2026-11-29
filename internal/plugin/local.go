@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -58,23 +59,35 @@ func (in *Installer) PrepareLocal(idx *Index, stale bool, path string) (*Offer, 
 func sameName(repo string) error { return fmt.Errorf("已有同名的插件来自 %s", repo) }
 
 // readLocal reads the zip file at path, or packs the folder at path.
+// Its errors name the file, not its path, which would crowd out why.
 func readLocal(path string) ([]byte, error) {
+	name := filepath.Base(path)
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("读不到 %s", path)
+		return nil, fmt.Errorf("读不到 %s", name)
 	}
 	if !info.IsDir() {
 		// Nor a FIFO, which would block the read, nor a device.
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s 不是文件夹或 zip 文件", path)
+			return nil, fmt.Errorf("%s 不是文件夹或 zip 文件", name)
 		}
 		if info.Size() > MaxZipBytes {
 			return nil, fmt.Errorf("插件包超过 %d MiB", MaxZipBytes>>20)
 		}
-		return readFileMax(path, MaxZipBytes)
+		data, err := readFileMax(path, MaxZipBytes)
+		if err != nil {
+			return nil, fmt.Errorf("读不到 %s", name)
+		}
+		return data, nil
 	}
 	// ReadDir refuses symbolic links and paths that leave the folder,
-	// and bounds the files as a zip's.
+	// and bounds the files as a zip's. What goes wrong in it is of a
+	// path inside the folder, but for the folder itself.
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, fmt.Errorf("读不到 %s", name)
+	}
+	root.Close()
 	pkg, err := ReadDir(path, "")
 	if err != nil {
 		return nil, err
@@ -158,15 +171,20 @@ func unwrapSource(archive []byte) ([]byte, error) {
 		if rest == "" {
 			continue
 		}
-		// What is left out is checked too: no path of the archive
-		// may leave it.
-		if err := checkPath(strings.TrimSuffix(rest, "/")); err != nil {
+		// What is left out may not leave the archive either, but is
+		// not held to the rest of checkPath: a colon in a file of
+		// .github does not make the plugin.
+		name := strings.TrimSuffix(rest, "/")
+		if skipped(name) {
+			if leaves(name) {
+				return nil, fmt.Errorf("路径 %q 含有 \"..\"", name)
+			}
+			continue
+		}
+		if err := checkPath(name); err != nil {
 			return nil, err
 		}
 		if strings.HasSuffix(rest, "/") && zf.Mode().IsDir() {
-			continue
-		}
-		if skipped(rest) {
 			continue
 		}
 		if zf.Mode()&os.ModeSymlink != 0 {
@@ -189,6 +207,20 @@ func unwrapSource(archive []byte) ([]byte, error) {
 		return nil, errors.New("仓库根目录没有 plugin.json")
 	}
 	return packFiles(out.m)
+}
+
+// leaves tells the path p could lead out of where it is: absolute, or
+// with a backslash or a "..".
+func leaves(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) {
+		return true
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // skipped tells a path of a folder lies in what pack leaves out.

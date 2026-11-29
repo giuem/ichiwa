@@ -50,6 +50,10 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		w.Write(zip)
 		return
 	case len(parts) == 4 && parts[2] == "commits" && parts[3] == "HEAD.atom":
+		if to, ok := g.moved[parts[0]+"/"+parts[1]]; ok {
+			http.Redirect(w, r, "/"+to+"/commits/HEAD.atom", http.StatusMovedPermanently)
+			return
+		}
 		c, ok := g.heads[parts[0]+"/"+parts[1]]
 		if !ok {
 			http.NotFound(w, r)

@@ -346,6 +346,10 @@ func (app *App) PrepareLocal(path string) {
 	}
 	st.LocalErr = ""
 	st.LocalBusy = plugin.CleanText(filepath.Base(path), 60)
+	if st.LocalBusy == "" {
+		// A name of nothing but what cleaning takes out.
+		st.LocalBusy = "所选的文件"
+	}
 	app.Toast = "正在检查 " + st.LocalBusy + "…"
 	async(app, func() (*plugin.Offer, error) {
 		// Not to wait long on a network that is down: the index read
