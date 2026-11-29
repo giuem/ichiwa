@@ -149,6 +149,13 @@ type App struct {
 
 	warmed bool // the first pages of the other pages were asked for
 
+	// accounts are what the app knows of the sources' accounts.
+	accounts map[source.Source]*accountState
+	// SigningIn is the sign-in under way, nil for none.
+	SigningIn *SigningIn
+	// SignInUI is what a sign-in needs of the window.
+	SignInUI SignInUI
+
 	// post schedules callbacks onto the UI thread in tests; host.Post
 	// otherwise.
 	post func(func())
@@ -180,6 +187,7 @@ func New(cfg Config) *App {
 	}
 	app.Sources.setOff(app.Lib.Off)
 	app.start(shown)
+	app.loadAccounts()
 	if app.host != nil {
 		go app.watchUpdates()
 		if app.Src == nil || app.Page == PageSources {

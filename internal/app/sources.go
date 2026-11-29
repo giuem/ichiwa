@@ -61,6 +61,9 @@ func (app *App) SetSourceOn(id string, on bool) {
 	}
 	if on {
 		delete(app.Lib.Off, id)
+		for _, s := range app.sourcesOf(id) {
+			app.loadAccount(s)
+		}
 	} else {
 		app.Lib.Off[id] = true
 		delete(app.kept, id)

@@ -185,3 +185,49 @@ func TestTypeScript(t *testing.T) {
 		t.Fatalf("the packed zip: %v", err)
 	}
 }
+
+// signIn runs in the terminal: its QR code and what it says are printed,
+// and the account is kept in the storage file for the next call.
+func TestCallSignIn(t *testing.T) {
+	dir := t.TempDir()
+	plugDir := filepath.Join(dir, "p")
+	os.MkdirAll(plugDir, 0o755)
+	os.WriteFile(filepath.Join(plugDir, "plugin.json"), []byte(`{"id":"acc","name":"账号","kind":"source","version":"0.0.1","apiVersion":1,"main":"index.js","permissions":{"network":["example.test"]}}`), 0o644)
+	os.WriteFile(filepath.Join(plugDir, "index.js"), []byte(`export function navigation() { return { items: [] }; }
+export function collection() { return { items: [] }; }
+export function media() {} export function play() {}
+export function account() { const n = host.storage.get("n"); return n ? { id: "1", name: n } : null; }
+export async function signIn() {
+  host.signInPrompt({ qr: "https://example.test/qr", text: "用手机扫码" });
+  host.openURL("https://example.test/auth");
+  if (host.storage.get("web")) await host.webSignIn({ url: "https://example.test/", cookiesOf: "https://example.test/", until: ["s"] });
+  host.storage.set("n", "小明");
+  return { id: "1", name: "小明" };
+}
+export function signOut() { host.storage.delete("n"); }
+`), 0o644)
+	store := filepath.Join(dir, "storage.json")
+	var out, logs bytes.Buffer
+	if err := call([]string{"-storage", store, plugDir, "signIn"}, &out, &logs); err != nil {
+		t.Fatalf("signIn: %v\n%s", err, logs.String())
+	}
+	if !strings.Contains(logs.String(), "用手机扫码") || !strings.Contains(logs.String(), "█") || !strings.Contains(logs.String(), "https://example.test/auth") {
+		t.Errorf("logs:\n%s", logs.String())
+	}
+	out.Reset()
+	if err := call([]string{"-storage", store, plugDir, "account"}, &out, &logs); err != nil || !strings.Contains(out.String(), "小明") {
+		t.Fatalf("account: %v %s", err, out.String())
+	}
+	if err := call([]string{"-storage", store, plugDir, "signOut"}, &out, &logs); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := call([]string{"-storage", store, plugDir, "account"}, &out, &logs); err != nil || strings.TrimSpace(out.String()) != "null" {
+		t.Fatalf("account after sign-out: %v %q", err, out.String())
+	}
+	os.WriteFile(store, []byte(`{"web":"1"}`), 0o644)
+	logs.Reset()
+	if err := call([]string{"-storage", store, plugDir, "signIn"}, &out, &logs); err == nil || !strings.Contains(logs.String(), "命令行不支持") {
+		t.Fatalf("webSignIn in the terminal: %v\n%s", err, logs.String())
+	}
+}

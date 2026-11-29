@@ -1,0 +1,9 @@
+{
+  "id": "account",
+  "name": "账号片源",
+  "kind": "source",
+  "version": "0.0.1",
+  "apiVersion": 1,
+  "main": "index.js",
+  "permissions": { "network": ["example.test", "*.example.test"] }
+}

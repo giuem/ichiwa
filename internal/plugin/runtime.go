@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,9 +48,9 @@ type Options struct {
 	// Guard checks the addresses fetches connect to; nil uses the
 	// system resolver and refuses this machine and private networks.
 	Guard *netguard.Guard
-	// Timeout and LongTimeout replace CallTimeout and LongCallTimeout
-	// when set, for tests.
-	Timeout, LongTimeout time.Duration
+	// Timeout, LongTimeout and SignInTimeout replace CallTimeout,
+	// LongCallTimeout and SignInTimeout when set, for tests.
+	Timeout, LongTimeout, SignInTimeout time.Duration
 }
 
 // loaded is one compiled version of a plugin; a reload swaps it whole.
@@ -186,6 +187,12 @@ func (p *Plugin) locale() string {
 }
 
 func (p *Plugin) timeout(fn string) time.Duration {
+	if fn == "signIn" {
+		if p.opts.SignInTimeout > 0 {
+			return p.opts.SignInTimeout
+		}
+		return SignInTimeout
+	}
 	long := fn == "media" || fn == "play"
 	switch {
 	case long && p.opts.LongTimeout > 0:
@@ -283,7 +290,10 @@ func (p *Plugin) run(ctx context.Context, fn string, argJSON []byte) (json.RawMe
 	stop := context.AfterFunc(ctx, func() { loop.Interrupt(context.Cause(ctx)) })
 	defer stop()
 
-	cs := &callState{p: p, rt: rt, settings: settings}
+	cs := &callState{p: p, rt: rt, settings: settings, policy: policy, ctx: ctx, loop: loop, inSignIn: fn == "signIn"}
+	if cs.inSignIn {
+		cs.signIn = source.SignInHostOf(ctx)
+	}
 	var (
 		result  json.RawMessage
 		failure *thrown
@@ -365,7 +375,7 @@ func (p *Plugin) run(ctx context.Context, fn string, argJSON []byte) (json.RawMe
 		p.logs.add("error", errorText(rt, err))
 		return nil, source.NewError(source.ErrPlugin, "", err)
 	case failure != nil:
-		return nil, p.failure(failure, netFailed.Load())
+		return nil, p.failure(l, failure, netFailed.Load())
 	case !settled:
 		return nil, source.NewError(source.ErrPlugin, "", errNoResult)
 	case decErr != nil:
@@ -391,9 +401,14 @@ func errorText(rt *moejs.Runtime, err error) string {
 // host.error keeps its code, anything else is the plugin's error, or a
 // network error when it is what a fetch rejected with, uncaught, and a
 // fetch of the call failed on the network (not refused by the sandbox).
-func (p *Plugin) failure(t *thrown, netFailed bool) error {
+//
+// A signIn error of a plugin that cannot sign in is the plugin's.
+func (p *Plugin) failure(l *loaded, t *thrown, netFailed bool) error {
 	if t.Host {
 		code := source.ErrorCode(strings.TrimSpace(t.Code))
+		if code == source.ErrSignIn && !slices.Contains(l.caps, source.CapAccount) {
+			code = source.ErrPlugin
+		}
 		e := source.NewError(code, t.Message, nil)
 		if t.RetryAfter > 0 && t.RetryAfter < 7*24*3600 {
 			e.RetryAfter = time.Duration(t.RetryAfter * float64(time.Second))

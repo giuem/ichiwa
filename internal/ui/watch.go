@@ -500,11 +500,20 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 	case w.DetailErr != "":
 		sfIcon(c, "exclamationmark.triangle").Size(30).Color(dim)
 		ui.Text(c, w.DetailErr).FontSize(15).TextColor(white).Role(ui.RoleAlert)
-		app.secondary(c, nil, "返回").OnClick(app.CloseWatch)
+		ui.Row(c).Gap(10).Margin(6, 0, 0).Children(func() {
+			app.secondary(c, nil, "返回").OnClick(app.CloseWatch)
+			if w.DetailCode == source.ErrSignIn && core.CanSignIn(w.Src) {
+				app.primary(c, iconUser, "登录").OnClick(func() { app.SignIn(w.SourceID) })
+			}
+		})
 	case w.Err != "":
 		sfIcon(c, "exclamationmark.triangle").Size(30).Color(dim)
 		ui.Text(c, w.Err).FontSize(15).TextColor(white).Role(ui.RoleAlert)
 		ui.Row(c).Gap(10).Margin(6, 0, 0).Children(func() {
+			if w.ErrCode == source.ErrSignIn && core.CanSignIn(w.Src) {
+				app.primary(c, iconUser, "登录").OnClick(func() { app.SignIn(w.SourceID) })
+				return
+			}
 			label := "重试"
 			wait := w.RetryWait()
 			if wait > 0 {

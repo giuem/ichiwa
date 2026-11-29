@@ -22,6 +22,8 @@ import (
 	"reflect"
 	"strings"
 
+	"rsc.io/qr"
+
 	"github.com/giuem/ichiwa/internal/plugin"
 	"github.com/giuem/ichiwa/internal/source"
 )
@@ -40,7 +42,10 @@ const usage = `用法：
   ichiwa-plugin pack [-o plugin.zip] <目录>
       检查并打包成 plugin.zip。
 
-函数：navigation collection media play search searchHome suggest danmaku refresh
+函数：navigation collection media play search searchHome suggest danmaku refresh account signIn signOut
+      signIn 的二维码和说明打印在终端里，host.openURL 打印要打开的网址；
+      host.webSignIn 在命令行里不能用，请在一集的开发者模式里试。
+      登录要保留到下一次调用时，给 -storage。
 `
 
 func main() {
@@ -200,6 +205,7 @@ func call(args []string, out, logOut io.Writer) (callErr error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	ctx = source.WithSignInHost(ctx, terminalSignIn{out: logOut})
 	stopLogs := p.Logs().Watch(func(e plugin.LogEntry) { fmt.Fprintln(logOut, e.String()) })
 	defer stopLogs()
 
@@ -318,8 +324,65 @@ func callSource(ctx context.Context, p *plugin.Plugin, fn string, arg json.RawMe
 			return nil, err
 		}
 		return p.Refresh(ctx, r.IDs)
+	case "account":
+		return p.Account(ctx)
+	case "signIn":
+		return p.SignIn(ctx)
+	case "signOut":
+		return nil, p.SignOut(ctx)
 	}
 	return nil, fmt.Errorf("不认识的函数 %q", fn)
+}
+
+// terminalSignIn shows what signIn asks to in the terminal.
+type terminalSignIn struct{ out io.Writer }
+
+func (t terminalSignIn) Prompt(p source.SignInPrompt) {
+	if p.QR != "" {
+		fmt.Fprintln(t.out, terminalQR(p.QR))
+		fmt.Fprintln(t.out, "二维码内容：", p.QR)
+	}
+	if p.Text != "" {
+		fmt.Fprintln(t.out, p.Text)
+	}
+}
+
+func (t terminalSignIn) OpenURL(url string) error {
+	fmt.Fprintln(t.out, "在浏览器里打开：", url)
+	return nil
+}
+
+func (terminalSignIn) WebSignIn(context.Context, source.WebSignIn) (string, error) {
+	return "", errors.New("命令行不支持 host.webSignIn，请在一集的开发者模式里试")
+}
+
+// terminalQR draws text as a QR code of half blocks, two modules a
+// character high, light modules drawn: for a terminal of light text on
+// a dark background.
+func terminalQR(text string) string {
+	code, err := qr.Encode(text, qr.M)
+	if err != nil {
+		return "（二维码画不出来：" + err.Error() + "）"
+	}
+	light := func(x, y int) bool { return !code.Black(x, y) }
+	var b strings.Builder
+	for y := -2; y < code.Size+2; y += 2 {
+		for x := -2; x < code.Size+2; x++ {
+			top, bottom := light(x, y), light(x, y+1)
+			switch {
+			case top && bottom:
+				b.WriteString("█")
+			case top:
+				b.WriteString("▀")
+			case bottom:
+				b.WriteString("▄")
+			default:
+				b.WriteString(" ")
+			}
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func pack(args []string, out io.Writer) error {

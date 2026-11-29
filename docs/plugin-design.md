@@ -442,16 +442,18 @@ type Bytes = string | Uint8Array;  // 字符串按 UTF-8 编码
 
 ```ts
 interface Account { id: string; name: string; image?: string } // name ≤ 32 字
-account(): Account | null    // 现在登录的账号；宿主在启用片源、登录、退出登录后调用，结果缓存到下次登录状态变化
+account(): Account | null    // 现在登录的账号；宿主在启用片源、登录、退出登录后调用，结果缓存到下次登录状态变化。没有 id 或 name 的按 plugin 错误处理
 signIn(): Account            // 用户点了“登录”；完成登录后返回账号，用户取消时宿主中断这次调用
 signOut(): void              // 用户点了“退出登录”；插件清掉自己存的凭据
 ```
 
 `signIn` 的超时是 5 分钟，期间宿主显示登录窗口，有“取消”按钮。插件用下面三种办法之一让用户完成登录：
 
-- **扫码**：`host.signInPrompt({ qr, text })` 让登录窗口显示二维码（`qr` 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字），然后插件自己轮询平台的扫码状态。可以多次调用来换码。
-- **网页登录**：`host.webSignIn({ url, cookiesOf, until })` 在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内）。这个窗口的网页数据和别处隔离，关闭后丢弃。`until` 列出的 Cookie 全部出现后，窗口关闭，返回请求 `cookiesOf`（必须在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时抛出取消。
-- **浏览器跳转**（OAuth）：`host.waitForRedirect({ port, path })` 在 `127.0.0.1:<port>` 上等一次跳转，返回跳转地址的查询参数；插件先用 `host.openURL` 打开授权页。`port` 在 1024 到 65535 之间，等到一次请求或 `signIn` 结束就关闭监听。
+- **扫码**：`host.signInPrompt({ qr, text })` 让登录窗口显示二维码（`qr` 是要编码的文本，≤ 1024 字节）和一句说明（≤ 80 字，不能有换行和控制字符），然后插件自己轮询平台的扫码状态。可以多次调用来换码。超过限制时抛错。
+- **网页登录**：`host.webSignIn({ url, cookiesOf, until })` 在一集自己的窗口里打开平台的登录页（`url` 必须是 `https`，主机在 `permissions.network` 内；写了 `*` 时也不能是 IP、`localhost` 或不带点的名字）。这个窗口的网页数据和别处隔离，关闭后丢弃。`until` 列出的 Cookie（1 到 16 个）全部出现后，窗口关闭，返回请求 `cookiesOf`（必须在 `permissions.network` 内）时会带的 `Cookie` 头。用户关掉窗口时以 `name` 为 `AbortError` 的错误拒绝，这次 `signIn` 算用户取消，不管插件怎么处理这个错误。同时只能开一个。
+- **浏览器跳转**（OAuth）：`host.waitForRedirect({ port, path })` 在 `127.0.0.1:<port>` 上等一次跳转，返回跳转地址的查询参数（每个参数取第一个值）；插件先用 `host.openURL` 打开授权页。`port` 在 1024 到 65535 之间；路径不是 `path` 的请求回 404，不算数；等到一次请求或 `signIn` 结束就关闭监听。
+
+必填设置没填时，宿主不调用这三个函数（第 14 节）。登录或退出登录后，宿主重新加载这个片源的页面，因为登录与否会改变插件返回的内容。
 
 插件抛 `host.error("signIn")` 表示这次请求要先登录：宿主提示登录并给出按钮，登录后重新调用。
 

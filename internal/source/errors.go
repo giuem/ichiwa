@@ -24,7 +24,10 @@ const (
 	// ErrSetup is a source whose settings are not filled in, or wrong: a
 	// server that does not answer, a key no longer valid (§10). The host
 	// shows the reason and a way to the source's settings.
-	ErrSetup  ErrorCode = "setup"
+	ErrSetup ErrorCode = "setup"
+	// ErrSignIn is a request that needs the user signed in (§10): the
+	// host shows the reason and a way to sign in, and calls again after.
+	ErrSignIn ErrorCode = "signIn"
 	ErrPlugin ErrorCode = "plugin"
 )
 
@@ -61,7 +64,7 @@ func RateLimitedError(message string, retryAfter time.Duration, cause error) *Er
 
 func normalizeErrorCode(code ErrorCode) ErrorCode {
 	switch code {
-	case ErrUnavailable, ErrRateLimited, ErrNotFound, ErrNetwork, ErrSetup, ErrPlugin:
+	case ErrUnavailable, ErrRateLimited, ErrNotFound, ErrNetwork, ErrSetup, ErrSignIn, ErrPlugin:
 		return code
 	default:
 		return ErrPlugin
@@ -96,6 +99,8 @@ func DefaultMessage(code ErrorCode) string {
 		return "网络连接失败"
 	case ErrSetup:
 		return "片源的设置没填好"
+	case ErrSignIn:
+		return "需要先登录"
 	case ErrPlugin:
 		return "片源出错"
 	default:
