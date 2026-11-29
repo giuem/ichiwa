@@ -335,6 +335,43 @@ func TestMigrateFromSchema2KeepsBackup(t *testing.T) {
 	}
 }
 
+// A schema 2 database that migrates again, after the user put the backup
+// back to use an older version, replaces the old copy: the backup is
+// always the latest database before the update.
+func TestSchema2BackupReplacesOlderCopy(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(dir, BackupSchema2), []byte("an older copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(ctx, filepath.Join(dir, "library.db"), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stmts []sqlite.Statement
+	for _, sql := range append(slices.Clone(migrations[0]), migrations[1]...) {
+		stmts = append(stmts, sqlite.Statement{SQL: sql})
+	}
+	stmts = append(stmts, sqlite.Statement{
+		SQL:  "INSERT INTO history (show_id, show, episode, position, duration, updated) VALUES (?, ?, ?, ?, ?, ?)",
+		Args: []any{"s3", `{"ID":"s3","Title":"再升级"}`, 1, 25.0, 100.0, time.Now().UnixMilli()},
+	})
+	if _, err := db.Transaction(ctx, stmts); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	Load(dir).Close()
+	old, err := sqlite.Open(ctx, filepath.Join(dir, BackupSchema2), sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if rows, err := old.Query(ctx, "SELECT show_id FROM history"); err != nil || len(rows.Values) != 1 || asString(rows.Values[0][0]) != "s3" {
+		t.Fatalf("backup history %v, %v", rows, err)
+	}
+}
+
 // What a schema 2 database holds in its write-ahead log goes into the
 // copy, which is one file.
 func TestSchema2BackupTakesTheLog(t *testing.T) {

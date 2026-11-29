@@ -337,14 +337,12 @@ func (l *Library) open(dir string) error {
 const BackupSchema2 = "library.db.schema2-backup"
 
 // backupSchema2 copies the database file path to BackupSchema2 beside it
-// before it is opened, when it is of schema 2 and no copy is there: with
-// what its write-ahead log holds, as one file. A copy that fails is
-// logged; the update goes on.
+// before it is opened, when it is of schema 2: with what its
+// write-ahead log holds, as one file. A copy there already is older (the
+// user put it back to use an older version) and is replaced. A copy that
+// fails is logged; the update goes on.
 func backupSchema2(ctx context.Context, path string) {
 	backup := filepath.Join(filepath.Dir(path), BackupSchema2)
-	if _, err := os.Stat(backup); err == nil {
-		return
-	}
 	_, werr := os.Stat(path + "-wal")
 	// The header tells the version once the log went into the file; a
 	// log may hold a newer header, read from the copy.

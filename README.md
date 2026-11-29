@@ -99,7 +99,7 @@ macOS 上，目录名跟着系统语言：中文系统是 `一集`，其他语�
 
 Windows 上是 `%AppData%\Ichiwa\` 和 `%LocalAppData%\Ichiwa\`，Linux 上是 `~/.config/Ichiwa/` 和 `~/.cache/Ichiwa/`。
 
-以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。升级时一集把旧的记录另存了一份 `library.db.schema2-backup`：要退回 2026.1127.1 或更早的版本，先退出一集，把 `library.db` 换成这份备份（改名为 `library.db`）再打开旧版本；升级之后的新记录不在备份里。确认不再退回的话，可以删掉它。
+以前的版本自带红果短剧，留下的 `anonymous.json` 和 `sdk.log` 现在用不到了，可以删掉。升级时一集把旧的记录另存了一份 `library.db.schema2-backup`：要退回 2026.1127.1 或更早的版本，先用 ⌘Q 退出一集，把 `library.db` 和旁边的 `library.db-wal`、`library.db-shm`（不一定有）一起挪走，再把备份改名为 `library.db`，然后打开旧版本；升级之后的新记录不在备份里。确认不再退回的话，可以删掉它。
 
 卸载时删掉 `/Applications/Ichiwa.app` 和上面两个目录。
 
