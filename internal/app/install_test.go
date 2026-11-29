@@ -713,3 +713,71 @@ func TestBrokenListIsTold(t *testing.T) {
 		t.Fatal("the list was overwritten")
 	}
 }
+
+// A plugin from this computer: offered, installed as a copy bound to no
+// repository, updated by installing it again, left out of the look for
+// updates; uninstalled, its id installs from a repository.
+func TestInstallFromThisComputer(t *testing.T) {
+	site := newFakeSite(t)
+	dir := t.TempDir()
+	app, until := installApp(t, site, dir)
+	st := &app.Plugins
+	folder := devFolder(t, "mine")
+
+	app.PrepareLocal(folder)
+	until(func() bool { return st.Preparing == "" })
+	if st.Offer == nil || st.Offer.Local != folder || st.Offer.Listed {
+		t.Fatalf("offer %+v, %q", st.Offer, st.PrepareErr)
+	}
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	p, ok := app.Src.(*plugin.Plugin)
+	if !ok || p.Info().ID != "mine" || !app.IsInstalled(p) {
+		t.Fatalf("shown %v, toast %q", app.Src, app.Toast)
+	}
+	if rec, _ := app.Installed("mine"); !rec.Local() || rec.From() != "来自本机" {
+		t.Fatalf("record = %+v", rec)
+	}
+
+	// Installed again from the folder changed: an update in place, which
+	// asks first as it reaches a new host.
+	os.WriteFile(filepath.Join(folder, "plugin.json"), []byte(`{"id":"mine","name":"开发中","kind":"source","version":"0.0.2","apiVersion":1,"main":"index.js","permissions":{"network":["dev.example.com","new.example.com"]}}`), 0o644)
+	app.PrepareLocal(folder)
+	until(func() bool { return st.Preparing == "" })
+	if st.Offer == nil || st.Offer.Installed != "0.0.1" || fmt.Sprint(st.Offer.Added) != "[new.example.com]" {
+		t.Fatalf("update offer %+v, %q", st.Offer, st.PrepareErr)
+	}
+	app.ConfirmOffer()
+	until(func() bool { return !st.Installing })
+	if app.Src != source.Source(p) || p.Info().Version != "0.0.2" {
+		t.Fatalf("after the update: %v %s", app.Src, p.Info().Version)
+	}
+
+	// The look for updates passes it by.
+	app.CheckUpdates(true)
+	until(func() bool { return !st.Checking })
+	if app.Toast != "片源都是最新的" {
+		t.Fatalf("check: %q", app.Toast)
+	}
+
+	// It loads at the next launch, though the folder is gone.
+	os.RemoveAll(folder)
+	again, _ := installApp(t, site, dir)
+	if s := again.Sources.Get("mine"); s == nil || s.Info().Version != "0.0.2" {
+		t.Fatalf("next launch: %v", s)
+	}
+
+	// Uninstalled, the id installs from a repository.
+	app.Uninstall("mine")
+	site.publish(t, "owner/mine", "mine", "1.0.0")
+	installNow(t, app, until, "owner/mine")
+	if rec, _ := app.Installed("mine"); rec.Repo != "owner/mine" {
+		t.Fatalf("from the repository: %+v", rec)
+	}
+	// And then not from this computer.
+	app.PrepareLocal(devFolder(t, "mine"))
+	until(func() bool { return st.Preparing == "" })
+	if st.PrepareErr != "已有同名的插件来自 owner/mine" {
+		t.Fatalf("over a repository's: %q", st.PrepareErr)
+	}
+}

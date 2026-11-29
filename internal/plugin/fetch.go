@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,8 +18,12 @@ import (
 // DevIndex): a URL, or the path of a file.
 const IndexURL = "https://ichiwa.giuem.com/plugins.json"
 
-// githubURL is where releases are downloaded from.
-const githubURL = "https://github.com"
+// githubURL is where releases are downloaded from, codeloadURL source
+// archives.
+const (
+	githubURL   = "https://github.com"
+	codeloadURL = "https://codeload.github.com"
+)
 
 // Fetcher downloads the index and plugin packages: over HTTPS only, every
 // redirect included, and never from the GitHub API, whose quota for
@@ -28,8 +33,10 @@ type Fetcher struct {
 	Client *http.Client
 	// Index is the index's URL or file path; "" is IndexURL.
 	Index string
-	// GitHub replaces https://github.com, for tests.
-	GitHub string
+	// GitHub replaces https://github.com, and Codeload
+	// https://codeload.github.com, for tests.
+	GitHub   string
+	Codeload string
 }
 
 // DevIndex is where a development build of version appVersion reads the
@@ -220,14 +227,49 @@ func (f *Fetcher) LatestVersion(ctx context.Context, repo string) (string, error
 	}
 	loc, err := res.Location()
 	if err != nil {
-		return "", errors.New("这个仓库还没有发布插件")
+		return "", errNoRelease
 	}
 	_, tag, ok := strings.Cut(loc.Path, "/releases/tag/")
 	if !ok {
-		return "", errors.New("这个仓库还没有发布插件")
+		return "", errNoRelease
 	}
 	if tag, err = url.PathUnescape(tag); err != nil || !strings.HasPrefix(tag, "v") || !semverPattern.MatchString(tag[1:]) {
 		return "", fmt.Errorf("最新发布的标签 %q 不是 v<版本号>", tag)
 	}
 	return tag[1:], nil
+}
+
+// SourceURL is the source archive of commit of repo.
+func (f *Fetcher) SourceURL(repo, commit string) string {
+	base := codeloadURL
+	if f != nil && f.Codeload != "" {
+		base = f.Codeload
+	}
+	return base + "/" + repo + "/zip/" + commit
+}
+
+// maxFeedBytes bounds the feed of commits.
+const maxFeedBytes = 1 << 20
+
+// commitPattern is a commit of a feed of commits: in the id of an entry,
+// tag:github.com,2008:Grit::Commit/<sha>.
+var commitPattern = regexp.MustCompile(`<id>tag:github\.com,2008:Grit::Commit/([0-9a-f]{40})</id>`)
+
+// HeadCommit is the latest commit of the default branch of repo, read
+// from its feed of commits, https://github.com/<repo>/commits/HEAD.atom,
+// so that no API is called.
+func (f *Fetcher) HeadCommit(ctx context.Context, repo string) (string, error) {
+	data, err := f.get(ctx, f.github()+"/"+repo+"/commits/HEAD.atom", maxFeedBytes, false)
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && se.Code == http.StatusNotFound {
+			return "", errors.New("找不到这个仓库，或者它不是公开的")
+		}
+		return "", err
+	}
+	m := commitPattern.FindSubmatch(data)
+	if m == nil {
+		return "", errors.New("读不到这个仓库最新的提交")
+	}
+	return string(m[1]), nil
 }

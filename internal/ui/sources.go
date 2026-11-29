@@ -273,7 +273,7 @@ func (app *App) sourceRow(c *ui.Context, s source.Source) {
 	case app.DevSource(s):
 		kind = "开发者模式"
 	case installed:
-		kind = "来自 " + rec.Repo
+		kind = rec.From()
 	}
 	st := &app.Plugins
 	ui.Row(c.Key("src-"+id)).Gap(14).Padding(14, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).MaxWidth(720).Children(func() {
@@ -328,7 +328,7 @@ func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
 		app.sourceIcon(c, source.Info{ID: id, Name: name}, 40)
 		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
 			ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
-			ui.Text(c, "来自 "+rec.Repo+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
+			ui.Text(c, rec.From()+" · 版本 "+rec.Version).FontSize(12).TextColor(p.muted).SingleLine()
 			switch {
 			case app.Plugins.Blocked[id]:
 				ui.Text(c, "已被移出插件列表，建议卸载").FontSize(12).TextColor(p.accent).Role(ui.RoleAlert)
@@ -339,7 +339,7 @@ func (app *App) brokenRow(c *ui.Context, rec plugin.Installed) {
 				ui.Text(c, "加载失败："+app.Plugins.LoadErr[id]).FontSize(12).TextColor(p.accent).MaxLines(3).Role(ui.RoleAlert)
 			}
 		})
-		if !loaded && !app.Plugins.Blocked[id] {
+		if !loaded && !app.Plugins.Blocked[id] && !rec.Local() {
 			app.secondary(c.Key("reinstall"), nil, "重新安装").Label("重新安装" + name).OnClick(func() { app.PrepareInstall(rec.Repo) })
 		}
 		app.secondary(c.Key("uninstall"), nil, "卸载").Label("卸载" + name).OnClick(func() { app.askUninstall(id) })

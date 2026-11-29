@@ -16,10 +16,10 @@ import (
 	"github.com/giuem/ichiwa/internal/source"
 )
 
-// Plugins installed from GitHub (docs/plugin-design.md §13): the index of
-// plugins, installing one from it, from owner/repo or from an
-// ichiwa://install-plugin link, the daily look for updates, and
-// uninstalling.
+// Plugins installed (docs/plugin-design.md §13): the index of plugins,
+// installing one from it, from owner/repo, from an
+// ichiwa://install-plugin link or from this computer, the daily look for
+// updates, and uninstalling.
 
 // UpdateInterval is how often installed plugins are looked at for
 // updates.
@@ -137,7 +137,7 @@ func (app *App) InstalledShown(id string) bool {
 	return s != nil && app.Sources.Get(id) == s
 }
 
-// IsInstalled tells s is a plugin installed from GitHub.
+// IsInstalled tells s is a plugin installed, not the developer mode's.
 func (app *App) IsInstalled(s source.Source) bool {
 	return s != nil && app.Sources.installedSource(s.Info().ID) == s
 }
@@ -319,6 +319,48 @@ func (app *App) prepareInstall(repo string, quiet bool) {
 			app.Lib.LegacyAsked = true
 			app.Lib.MarkDirty()
 		}
+	})
+}
+
+// PrepareLocal reads and checks the plugin of the folder or zip file at
+// path, from this computer, and asks the user to agree to install it, or
+// to update the one installed from this computer to it (§13). The index
+// is read to check what it blocks, but installing does not need it.
+func (app *App) PrepareLocal(path string) {
+	st := &app.Plugins
+	if st.inst == nil || path == "" {
+		return
+	}
+	if st.Offer != nil || st.Installing {
+		app.Toast = "先处理正在确认的片源"
+		return
+	}
+	if st.Preparing != "" {
+		app.Toast = "正在检查 " + st.Preparing + "，稍等"
+		return
+	}
+	st.PrepareErr = ""
+	st.Preparing = path
+	app.Toast = "正在检查 " + filepath.Base(path) + "…"
+	async(app, func() (*plugin.Offer, error) {
+		// Not to wait long on a network that is down: the index read
+		// before stands in.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		idx, stale, err := app.readIndex(ctx)
+		cancel()
+		app.dispatch(func() { app.setIndex(idx, stale, err) })
+		return st.inst.PrepareLocal(idx, stale, path)
+	}, func(o *plugin.Offer, err error) {
+		st.Preparing = ""
+		if err != nil {
+			st.PrepareErr = installErrText(err)
+			app.Toast = "没装上：" + st.PrepareErr
+			return
+		}
+		if st.Offer != nil || st.Installing {
+			return // another dialog came first
+		}
+		st.Offer, st.OfferOpen = o, true
 	})
 }
 

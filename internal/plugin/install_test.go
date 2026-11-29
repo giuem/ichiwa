@@ -24,10 +24,12 @@ type fakeGitHub struct {
 	mu       sync.Mutex
 	latest   map[string]string            // repo → version
 	releases map[string]map[string][]byte // repo → version → zip
+	heads    map[string]string            // repo → commit of the default branch
+	sources  map[string][]byte            // repo@commit → source archive
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
-	g := &fakeGitHub{latest: map[string]string{}, releases: map[string]map[string][]byte{}}
+	g := &fakeGitHub{latest: map[string]string{}, releases: map[string]map[string][]byte{}, heads: map[string]string{}, sources: map[string][]byte{}}
 	g.Server = httptest.NewTLSServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.Close)
 	return g
@@ -37,6 +39,34 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	switch {
+	case len(parts) == 5 && parts[0] == "codeload" && parts[3] == "zip":
+		zip, ok := g.sources[parts[1]+"/"+parts[2]+"@"+parts[4]]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(zip)
+		return
+	case len(parts) == 4 && parts[2] == "commits" && parts[3] == "HEAD.atom":
+		c, ok := g.heads[parts[0]+"/"+parts[1]]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:github.com,2008:/%[1]s/commits/HEAD</id>
+  <entry>
+    <id>tag:github.com,2008:Grit::Commit/%[2]s</id>
+    <link type="text/html" rel="alternate" href="https://github.com/%[1]s/commit/%[2]s"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Grit::Commit/%[3]s</id>
+  </entry>
+</feed>`, parts[0]+"/"+parts[1], c, strings.Repeat("0", 40))
+		return
+	}
 	if len(parts) < 4 || parts[2] != "releases" {
 		http.NotFound(w, r)
 		return
@@ -46,6 +76,11 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 4 && parts[3] == "latest":
 		v, ok := g.latest[repo]
 		if !ok {
+			// A repository with no release, as github.com answers.
+			if _, ok := g.heads[repo]; ok {
+				http.Redirect(w, r, "/"+repo+"/releases", http.StatusFound)
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
@@ -90,7 +125,7 @@ func entry(repo, id, version string, zip []byte) IndexEntry {
 
 func newInstaller(t *testing.T, g *fakeGitHub) *Installer {
 	return &Installer{
-		Fetcher: &Fetcher{Client: g.Client(), GitHub: g.URL},
+		Fetcher: &Fetcher{Client: g.Client(), GitHub: g.URL, Codeload: g.URL + "/codeload"},
 		Store:   OpenStore(t.TempDir()),
 	}
 }

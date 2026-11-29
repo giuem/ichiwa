@@ -254,3 +254,41 @@ func TestOfferCountsWebsites(t *testing.T) {
 		}
 	}
 }
+
+// A plugin from this computer, or from a repository's source: the
+// dialog says where it comes from and that the index did not check it.
+func TestOfferDialogLocalAndSource(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	man := &plugin.Manifest{ID: "mine", Name: "我的片源", Version: "0.1.0"}
+	app.Plugins.Offer = &plugin.Offer{Local: "/Users/me/mine", Package: &plugin.Package{Manifest: man}}
+	app.Plugins.OfferOpen = true
+	tt := ui.NewTester(app.view, 1000, 800)
+	tt.Frame()
+	text := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"来自 /Users/me/mine", "从本机安装，没有经过插件列表核对"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the dialog does not say %q", want)
+		}
+	}
+	if strings.Contains(text, "github.com") || strings.Contains(text, "不在插件列表里") {
+		t.Error("a local plugin is said to come from GitHub")
+	}
+	app.Plugins.Offer = &plugin.Offer{Repo: "a/src", Commit: strings.Repeat("1", 40), Package: &plugin.Package{Manifest: man}}
+	tt.Frame()
+	text = strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"github.com/a/src", "这个仓库没有发布版本，装的是最新的源码", "不在插件列表里"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the dialog does not say %q", want)
+		}
+	}
+}
+
+// The sources page has the ways to install from this computer.
+func TestSourcesPageInstallsFromThisComputer(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	app.Go("sources")
+	tt := ui.NewTester(app.content, 1000, 900)
+	tt.Frame()
+	accessOf(t, tt, ui.RoleButton, "从文件夹安装…")
+	accessOf(t, tt, ui.RoleButton, "从 zip 安装…")
+}

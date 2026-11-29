@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
@@ -43,6 +44,17 @@ func (app *App) addSection(c *ui.Context) {
 			if st.PrepareErr != "" {
 				ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
 			}
+		})
+		// From this computer: for now here, and in the + menu once the
+		// sources page has one.
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Text(c, "从本机安装").FontSize(13).FontWeight(600).TextColor(p.text)
+			ui.Text(c, "装自己写的或别人发给你的插件：复制一份进一集，不经过插件列表核对。").FontSize(12.5).TextColor(p.muted)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				busy := st.Preparing != "" || st.Installing
+				app.secondary(c.Key("local-folder"), nil, "从文件夹安装…").Disabled(busy).OnClick(app.pickLocalFolder)
+				app.secondary(c.Key("local-zip"), nil, "从 zip 安装…").Disabled(busy).OnClick(app.pickLocalZip)
+			})
 		})
 		ui.Text(c, "插件列表").FontSize(13).FontWeight(600).TextColor(p.text).Margin(6, 0, 0)
 		app.indexList(c, 0)
@@ -172,12 +184,18 @@ func (app *App) offerDialog(c *ui.Context) {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2).SingleLine()
-				ui.Text(c, "来自 github.com/"+o.Repo).FontSize(12.5).TextColor(p.muted).SingleLine()
+				ui.Text(c, ternary(o.Local != "", "来自 "+o.Local, "来自 github.com/"+o.Repo)).FontSize(12.5).TextColor(p.muted).SingleLine()
 			})
 		})
 		ui.Column(c).Padding(0, 24, 12).Gap(8).Shrink(0).Children(func() {
-			if !o.Listed {
+			switch {
+			case o.Local != "":
+				app.note(c, "从本机安装，没有经过插件列表核对。")
+			case !o.Listed:
 				app.note(c, "这个插件不在插件列表里，没人核对过它。")
+			}
+			if o.Commit != "" {
+				app.note(c, "这个仓库没有发布版本，装的是最新的源码。")
 			}
 			if o.Stale {
 				app.note(c, "插件列表不是最新的，可能没有列出最近被移除的插件。")
@@ -320,4 +338,33 @@ func addedSites(added []string) int {
 		}
 	}
 	return n
+
+}
+
+// pickLocalFolder asks for a plugin folder to install from.
+func (app *App) pickLocalFolder() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      app.win,
+		Title:       "选择插件文件夹",
+		Message:     "从文件夹安装插件：复制一份进一集，之后文件夹改了也不影响",
+		ButtonLabel: "安装",
+		Directory:   true,
+	})
+	if err == nil && len(paths) > 0 {
+		app.PrepareLocal(paths[0])
+	}
+}
+
+// pickLocalZip asks for a plugin.zip to install from.
+func (app *App) pickLocalZip() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      app.win,
+		Title:       "选择插件包",
+		Message:     "从 zip 安装插件",
+		ButtonLabel: "安装",
+		Filters:     []mygo.FileFilter{{Name: "插件包", Extensions: []string{"zip"}}},
+	})
+	if err == nil && len(paths) > 0 {
+		app.PrepareLocal(paths[0])
+	}
 }
