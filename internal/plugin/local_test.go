@@ -547,3 +547,68 @@ func TestSourceLeavesOutWhatPackDoes(t *testing.T) {
 		}
 	}
 }
+
+// A plugin written in TypeScript installs from a folder, from a zip file
+// and from a repository's source as it is, with no build.
+func TestInstallTypeScript(t *testing.T) {
+	g := newFakeGitHub(t)
+	in := newInstaller(t, g)
+	o, err := in.PrepareLocal(nil, false, "testdata/typescript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(o.Manifest().Main, ".ts") {
+		t.Fatalf("main = %s", o.Manifest().Main)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Store.Read(o.Manifest().ID, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same files packed, from a zip file.
+	pkg, err := ReadDir("testdata/typescript", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := Pack("testdata/typescript", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "plugin.zip")
+	if err := os.WriteFile(zipPath, packed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o, err = in.PrepareLocal(nil, false, zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(o.Manifest().Main, ".ts") || !o.Reinstall {
+		t.Fatalf("zip offer = %+v", o)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same files as a repository's source.
+	top := "ts-" + commit('1') + "/"
+	var entries []zipEntry
+	for name, data := range pkg.Files {
+		entries = append(entries, zipEntry{name: top + name, body: string(data)})
+	}
+	g.mu.Lock()
+	g.heads["owner/ts"], g.sources["owner/ts@"+commit('1')] = commit('1'), makeZip(t, entries...)
+	g.mu.Unlock()
+	in = newInstaller(t, g)
+	o, err = in.Prepare(context.Background(), &Index{}, false, "owner/ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Commit != commit('1') || !strings.HasSuffix(o.Manifest().Main, ".ts") {
+		t.Fatalf("offer = %+v", o)
+	}
+	if err := in.Install(o); err != nil {
+		t.Fatal(err)
+	}
+}
