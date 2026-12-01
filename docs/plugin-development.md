@@ -483,7 +483,7 @@ ichiwa-plugin pack ./hello -o plugin.zip
    插件要先构建时，在 `uses:` 下面加上 `with:`，填 `node-version: "22"` 和 `build: npm ci && npm run build`；插件不在仓库根目录时填 `directory`。要固定一集的版本，把 `@main` 和 `ichiwa-ref` 一起改成同一个标签或提交。
 3. 改好 `plugin.json` 的 `version`，打标签 `v<version>` 并推送（`git tag v1.2.0 && git push origin v1.2.0`）。workflow 检查、打包，核对标签和 `version`，发布 Release，附上 `plugin.zip` 和 `SHA256SUMS`。
 
-插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。这样的仓库还没有 Release，或者最新的 Release 没有 `plugin.zip` 时，一集装默认分支最新提交的源码：仓库根目录要有 `plugin.json`，要先构建的插件就装不上。之后一集按提交检查更新，`version` 变大才算新版本。
+插件列表每天 04:00 UTC 更新一次，通过检查的插件会出现在[官网的插件页](https://ichiwa.giuem.com/plugins.html)和一集的“管理片源…”里。列表只决定插件出不出现在里面：已经装了的，一集直接看仓库的最新 Release 检查更新，发布以后不用等列表更新。一集的用户也可以直接填仓库 `owner/repo` 安装不在列表里的插件，确认框会标出“不在插件列表里”。这样的仓库还没有 Release，或者最新的 Release 没有 `plugin.zip` 时，一集装默认分支最新提交的源码：仓库根目录要有 `plugin.json`，要先构建的插件就装不上。之后一集按提交检查更新，`version` 变大才算新版本。
 
 - 第一次收录时，插件的 `id` 和仓库绑定，之后这个 `id` 只收这个仓库的发布。
 - 更新要多访问别的网站时，一集会先问用户；`permissions.network` 没有增加的更新会自动装上。从具体的主机变成 `*`、新加 `{setting:…}`、新加 `requestHeaders` 里带 `Cookie` 或 `Authorization` 的主机，都算增加。

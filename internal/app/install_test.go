@@ -916,9 +916,9 @@ func TestCheckOneUpdate(t *testing.T) {
 	until(func() bool { return !st.Checking })
 }
 
-// Offline, a plugin of the index looked at in the index saved is not
-// said to be up to date: the index read now may list a newer version.
-func TestCheckOneUpdateOffline(t *testing.T) {
+// With the index not read now, an update is still looked for on GitHub:
+// the index only lists plugins.
+func TestCheckOneUpdateWithAnOldIndex(t *testing.T) {
 	site := newFakeSite(t)
 	site.publish(t, "owner/test", "test", "1.0.0", "a.example.com")
 	app, until := installApp(t, site, t.TempDir())
@@ -929,11 +929,17 @@ func TestCheckOneUpdateOffline(t *testing.T) {
 	site.mu.Unlock()
 	app.CheckUpdate("test")
 	until(func() bool { return st.Check["test"] != CheckBusy })
-	if st.Check["test"] != CheckFailed {
-		t.Fatalf("offline: %v", st.Check["test"])
+	if st.Check["test"] != CheckLatest {
+		t.Fatalf("up to date: %v", st.Check["test"])
 	}
 	if !st.IndexStale || st.IndexErr == "" {
 		t.Fatalf("the index is not said to be old: stale %v, err %q", st.IndexStale, st.IndexErr)
+	}
+	site.publish(t, "owner/test", "test", "1.1.0", "a.example.com")
+	app.CheckUpdate("test")
+	until(func() bool { return st.Check["test"] != CheckBusy })
+	if rec, _ := st.inst.Store.Get("test"); rec.Version != "1.1.0" {
+		t.Fatalf("not updated: %v, %+v", st.Check["test"], rec)
 	}
 }
 

@@ -837,9 +837,6 @@ func (app *App) CheckUpdate(id string) {
 		if idx != nil {
 			o, err = st.inst.CheckUpdate(ctx, idx, rec)
 		}
-		// A plugin of the index, looked at in an index not read now, may
-		// have a newer version the index read now would list.
-		unsure := stale && idx != nil && idx.ByRepo(rec.Repo) != nil
 		var p *plugin.Plugin
 		var applyErr error
 		if err == nil && o != nil && len(o.Added) == 0 {
@@ -852,8 +849,6 @@ func (app *App) CheckUpdate(id string) {
 				// The card tells it was taken off the index.
 			case err != nil:
 				log.Printf("plugins: update %s: %s", id, describe(err))
-				st.Check[id] = CheckFailed
-			case o == nil && unsure:
 				st.Check[id] = CheckFailed
 			case o == nil:
 				st.Check[id] = CheckLatest

@@ -11,18 +11,18 @@ import (
 	"github.com/giuem/ichiwa/internal/netguard"
 )
 
-// Installing and updating (§13): a plugin.zip is downloaded, checked as
-// a whole (its digest against the index, its manifest, its files, its
-// exports) without running any of it, and only then offered to the user
-// or, for an update that reaches no new host, installed.
+// Installing and updating (§13): a plugin.zip is downloaded from the
+// repository's latest release on GitHub, checked as a whole (its
+// manifest, its files, its exports) without running any of it, and only
+// then offered to the user or, for an update that reaches no new host,
+// installed. The index only lists plugins and blocks some: which version
+// there is, and its package, come from GitHub.
 
 // Errors an install tells the user about.
 var (
-	ErrBlocked     = errors.New("这个插件已被移出插件列表，不能安装")
-	ErrMismatch    = errors.New("插件包和列表里的不一致，稍后再试")
-	ErrNoIndex     = errors.New("暂时读不到插件列表，稍后再试")
-	ErrBadRepo     = errors.New("仓库要写成 owner/repo，比如 giuem/ichiwa-hongguo")
-	ErrNotRunnable = errors.New("需要更新一集才能安装这个插件")
+	ErrBlocked = errors.New("这个插件已被移出插件列表，不能安装")
+	ErrNoIndex = errors.New("暂时读不到插件列表，稍后再试")
+	ErrBadRepo = errors.New("仓库要写成 owner/repo，比如 giuem/ichiwa-hongguo")
 )
 
 // ReservedIDs are ids bound to their repository by the app itself, as
@@ -52,8 +52,7 @@ type Offer struct {
 	Package *Package
 	Zip     []byte
 	SHA256  string
-	// Listed tells the plugin is in the index, which it was checked
-	// against.
+	// Listed tells the plugin is in the index.
 	Listed bool
 	// Commit is the commit of the source it was made of, "" when it is
 	// of a release.
@@ -102,10 +101,9 @@ type Installer struct {
 	AppVersion string
 }
 
-// Prepare downloads and checks the plugin of repo for installing, against
-// idx (stale when it is not the latest read): the version idx lists, or
-// the latest release when it lists none. idx nil refuses: without it
-// neither what is blocked nor the digest can be checked.
+// Prepare downloads and checks the plugin of repo for installing, of its
+// latest release, against idx (stale when it is not the latest read).
+// idx nil refuses: without it what is blocked cannot be checked.
 func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo string) (*Offer, error) {
 	if !ValidRepo(repo) {
 		return nil, ErrBadRepo
@@ -116,25 +114,19 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 	if idx.Blocks(repo, "") {
 		return nil, ErrBlocked
 	}
-	if rec, ok := in.Store.ByRepo(repo); ok {
+	rec, had := in.Store.ByRepo(repo)
+	if had {
 		repo = rec.Repo // as it was installed
+	} else if e := idx.ByRepo(repo); e != nil {
+		repo = e.Repo // as the index has it
 	}
-	var o *Offer
-	var err error
-	if e := idx.ByRepo(repo); e != nil {
-		if !e.Installable() {
-			return nil, ErrNotRunnable
-		}
-		o, err = in.fromIndex(ctx, e)
-	} else {
-		// A plugin installed from a release installs from a release
-		// again, as its updates do.
-		rec, had := in.Store.ByRepo(repo)
-		o, err = in.fromRelease(ctx, idx, repo, "", !had || rec.Commit != "")
-	}
+	// A plugin installed from a release installs from a release again,
+	// as its updates do.
+	o, err := in.fromRelease(ctx, idx, repo, "", !had || rec.Commit != "")
 	if err != nil {
 		return nil, err
 	}
+	o.Listed = idx.ByRepo(o.Repo) != nil
 	if o.Blocked(idx) {
 		return nil, ErrBlocked
 	}
@@ -156,31 +148,10 @@ func (in *Installer) Prepare(ctx context.Context, idx *Index, stale bool, repo s
 	return o, nil
 }
 
-// fromIndex downloads the version e lists and checks it is that one.
-func (in *Installer) fromIndex(ctx context.Context, e *IndexEntry) (*Offer, error) {
-	data, err := in.Fetcher.Download(ctx, in.Fetcher.ReleaseURL(e.Repo, e.Version))
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != e.SHA256 || int64(len(data)) != e.Size {
-		return nil, ErrMismatch
-	}
-	pkg, err := in.check(data)
-	if err != nil {
-		return nil, err
-	}
-	if pkg.Manifest.ID != e.ID || pkg.Manifest.Version != e.Version {
-		return nil, ErrMismatch
-	}
-	return &Offer{Repo: e.Repo, Package: pkg, Zip: data, SHA256: e.SHA256, Listed: true}, nil
-}
-
-// fromRelease downloads the plugin of a repository the index does not
-// list: of its latest release, or of version when it is not "". Its id
-// may be neither blocked nor another repository's. A repository with no
-// release, or none with a plugin.zip, installs from source when source
-// says so.
+// fromRelease downloads the plugin of repo: of its latest release, or of
+// version when it is not "". Its id may be neither blocked nor another
+// repository's in idx. A repository with no release, or none with a
+// plugin.zip, installs from source when source says so.
 func (in *Installer) fromRelease(ctx context.Context, idx *Index, repo, version string, source bool) (*Offer, error) {
 	if version == "" {
 		var err error
@@ -226,9 +197,9 @@ func (in *Installer) check(data []byte) (*Package, error) {
 	return CheckZip(data, in.AppVersion)
 }
 
-// CheckUpdate looks for a newer version of the installed plugin rec: the
-// one idx lists, or the latest release of a plugin it does not list, or,
-// for one installed from source, the source of a newer commit whose
+// CheckUpdate looks for a newer version of the installed plugin rec on
+// GitHub: its repository's latest release, or, for one installed from
+// source that idx does not list, the source of a newer commit whose
 // manifest has a greater version. It returns nil when there is none,
 // and for a plugin installed from this computer. A blocked plugin is
 // ErrBlocked, and is not updated.
@@ -244,21 +215,8 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 	}
 	var o *Offer
 	var err error
-	if e := idx.ByRepo(rec.Repo); e != nil {
-		if e.ID != rec.ID {
-			return nil, fmt.Errorf("插件列表里 %s 的插件 id 变成了 %s", rec.Repo, e.ID)
-		}
-		if CompareVersions(e.Version, rec.Version) <= 0 {
-			return nil, nil
-		}
-		if !e.Installable() {
-			return nil, ErrNotRunnable
-		}
-		o, err = in.fromIndex(ctx, e)
-		if err == nil {
-			o.Listed = true
-		}
-	} else if rec.Commit != "" {
+	listed := idx.ByRepo(rec.Repo) != nil
+	if rec.Commit != "" && !listed {
 		o, err = in.fromSource(ctx, idx, rec.Repo, rec.Commit)
 		if err == nil && (o == nil || CompareVersions(o.Manifest().Version, rec.Version) <= 0) {
 			return nil, nil
@@ -289,6 +247,7 @@ func (in *Installer) CheckUpdate(ctx context.Context, idx *Index, rec Installed)
 		return nil, err
 	}
 	o.Repo = rec.Repo
+	o.Listed = listed
 	o.Installed = rec.Version
 	o.Added = AddedHosts(rec.Network, o.Manifest().Permissions())
 	return o, nil

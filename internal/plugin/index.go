@@ -11,9 +11,9 @@ import (
 )
 
 // The plugin index, plugins.json (§13): what the index workflow found on
-// GitHub, which the app reads to list plugins, check what it installs
-// against and learn which are blocked. It is a catalog, not a source of
-// trust: what the app downloads it checks itself.
+// GitHub, which the app reads to list plugins and learn which are
+// blocked. It is only a catalog: which version a plugin has, and its
+// package, the app learns from GitHub, and checks itself.
 
 // IndexVersion is the format of the index this host reads.
 const IndexVersion = 1
@@ -35,8 +35,11 @@ type Blocked struct {
 	IDs   []string `json:"ids"`
 }
 
-// IndexEntry is a plugin of the index: its manifest, where it comes from,
-// and the plugin.zip of its release.
+// IndexEntry is a plugin of the index: its manifest and where it comes
+// from, as the index workflow last saw them. URL, SHA256 and Size are of
+// the release it saw; the index workflow writes them for older versions
+// of the app, which installed what the index listed. This one does not
+// read them.
 type IndexEntry struct {
 	ID            string    `json:"id"`
 	Name          string    `json:"name"`
@@ -59,11 +62,8 @@ type IndexEntry struct {
 // ErrIndexVersion is an index of a format this host does not know.
 var ErrIndexVersion = errors.New("需要更新一集才能读插件列表")
 
-var (
-	// repoPattern is a GitHub repository owner/name (§13).
-	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
-	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
+// repoPattern is a GitHub repository owner/name (§13).
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
 
 // ValidRepo tells s is a GitHub repository owner/name.
 func ValidRepo(s string) bool {
@@ -77,8 +77,7 @@ func ValidRepo(s string) bool {
 // SameRepo tells two repositories are the same: GitHub ignores case.
 func SameRepo(a, b string) bool { return strings.EqualFold(a, b) }
 
-// ReleaseURL is where the plugin.zip of the release v<version> of repo is,
-// the only URL an index entry may give.
+// ReleaseURL is where the plugin.zip of the release v<version> of repo is.
 func ReleaseURL(repo, version string) string {
 	return "https://github.com/" + repo + "/releases/download/v" + version + "/plugin.zip"
 }
@@ -137,11 +136,10 @@ func ParseIndex(data []byte) (*Index, error) {
 	return idx, nil
 }
 
-// valid tells the entry has what installing it needs, in the right form.
+// valid tells the entry has what listing it needs, in the right form.
 func (e *IndexEntry) valid() bool {
 	return idPattern.MatchString(e.ID) && e.Name != "" && ValidRepo(e.Repo) && len(e.Network) <= maxHosts &&
-		len(e.Version) <= maxVersion && semverPattern.MatchString(e.Version) && e.URL == ReleaseURL(e.Repo, e.Version) &&
-		sha256Pattern.MatchString(e.SHA256) && e.Size > 0 && e.Size <= MaxZipBytes
+		len(e.Version) <= maxVersion && semverPattern.MatchString(e.Version)
 }
 
 // Installable tells this host can run the plugin: of a kind and protocol

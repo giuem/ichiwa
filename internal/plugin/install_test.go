@@ -142,7 +142,7 @@ func newInstaller(t *testing.T, g *fakeGitHub) *Installer {
 func TestParseIndex(t *testing.T) {
 	good := entry("Some/Repo", "good", "1.0.0", []byte("zip"))
 	bad := good
-	bad.ID, bad.Repo, bad.URL = "bad", "some/other", "https://evil.example/plugin.zip"
+	bad.ID, bad.Repo, bad.Version = "bad", "some/other", "latest"
 	dup := good
 	dup.ID = "dup" // the same repository again
 	data, _ := json.Marshal(map[string]any{
@@ -205,26 +205,27 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
-func TestInstallFromIndex(t *testing.T) {
+func TestInstallListed(t *testing.T) {
 	g := newFakeGitHub(t)
 	zip := g.release(t, "owner/good", "good", "1.0.0", "api.example.com")
 	in := newInstaller(t, g)
 	idx := &Index{Version: 1, Plugins: []IndexEntry{entry("owner/good", "good", "1.0.0", zip)}}
-	// A newer release that the index does not list yet is not taken.
-	g.release(t, "owner/good", "good", "1.1.0")
+	// A newer release that the index does not list yet is taken: the
+	// index only lists plugins.
+	g.release(t, "owner/good", "good", "1.1.0", "api.example.com")
 
 	o, err := in.Prepare(context.Background(), idx, false, "Owner/Good")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !o.Listed || o.Manifest().Version != "1.0.0" || o.Repo != "owner/good" || o.Installed != "" {
+	if !o.Listed || o.Manifest().Version != "1.1.0" || o.Repo != "owner/good" || o.Installed != "" {
 		t.Fatalf("offer = %+v", o)
 	}
 	if err := in.Install(o); err != nil {
 		t.Fatal(err)
 	}
 	pkg, err := in.Store.Read("good", "")
-	if err != nil || pkg.Manifest.Version != "1.0.0" {
+	if err != nil || pkg.Manifest.Version != "1.1.0" {
 		t.Fatalf("read back: %v", err)
 	}
 	if rec, _ := in.Store.Get("good"); rec.Repo != "owner/good" || len(rec.Network) != 1 || rec.InstalledAt.IsZero() {
@@ -232,22 +233,12 @@ func TestInstallFromIndex(t *testing.T) {
 	}
 }
 
-func TestInstallRefusesWhatDoesNotMatchTheIndex(t *testing.T) {
+func TestInstallRefusesWithoutIndex(t *testing.T) {
 	g := newFakeGitHub(t)
-	zip := g.release(t, "owner/good", "good", "1.0.0")
+	g.release(t, "owner/good", "good", "1.0.0")
 	in := newInstaller(t, g)
 	ctx := context.Background()
 
-	e := entry("owner/good", "good", "1.0.0", zip)
-	e.SHA256 = strings.Repeat("0", 64)
-	if _, err := in.Prepare(ctx, &Index{Plugins: []IndexEntry{e}}, false, "owner/good"); !errors.Is(err, ErrMismatch) {
-		t.Errorf("digest: %v", err)
-	}
-	// The index says another id than the package has.
-	e = entry("owner/good", "other", "1.0.0", zip)
-	if _, err := in.Prepare(ctx, &Index{Plugins: []IndexEntry{e}}, false, "owner/good"); !errors.Is(err, ErrMismatch) {
-		t.Errorf("id: %v", err)
-	}
 	if _, err := in.Prepare(ctx, nil, false, "owner/good"); !errors.Is(err, ErrNoIndex) {
 		t.Errorf("no index: %v", err)
 	}
@@ -345,11 +336,11 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("up to date: %+v, %v", o, err)
 	}
 
-	// The same hosts: nothing to ask.
-	zip = g.release(t, "owner/p", "p", "1.1.0", "a.example.com")
-	idx.Plugins[0] = entry("owner/p", "p", "1.1.0", zip)
+	// The same hosts: nothing to ask. The index need not list the
+	// release.
+	g.release(t, "owner/p", "p", "1.1.0", "a.example.com")
 	o, err = in.CheckUpdate(ctx, idx, rec)
-	if err != nil || o == nil || len(o.Added) != 0 || o.Installed != "1.0.0" {
+	if err != nil || o == nil || len(o.Added) != 0 || o.Installed != "1.0.0" || !o.Listed {
 		t.Fatalf("1.1.0: %+v, %v", o, err)
 	}
 	if err := in.Install(o); err != nil {
@@ -358,21 +349,26 @@ func TestUpdates(t *testing.T) {
 	rec, _ = in.Store.Get("p")
 
 	// A new host: the user is asked.
-	zip = g.release(t, "owner/p", "p", "1.2.0", "a.example.com", "b.example.com")
-	idx.Plugins[0] = entry("owner/p", "p", "1.2.0", zip)
+	g.release(t, "owner/p", "p", "1.2.0", "a.example.com", "b.example.com")
 	o, err = in.CheckUpdate(ctx, idx, rec)
 	if err != nil || o == nil || len(o.Added) != 1 || o.Added[0] != "b.example.com" {
 		t.Fatalf("1.2.0: %+v, %v", o, err)
 	}
 
-	// A broken release keeps the version installed.
-	idx.Plugins[0].SHA256 = strings.Repeat("1", 64)
-	if _, err := in.CheckUpdate(ctx, idx, rec); !errors.Is(err, ErrMismatch) {
-		t.Fatalf("broken: %v", err)
+	// A broken release keeps the version installed: its tag is not the
+	// version of its plugin.json.
+	g.mu.Lock()
+	g.releases["owner/p"]["1.3.0"] = g.releases["owner/p"]["1.2.0"]
+	g.latest["owner/p"] = "1.3.0"
+	g.mu.Unlock()
+	if _, err := in.CheckUpdate(ctx, idx, rec); err == nil {
+		t.Fatal("broken: updated")
 	}
 	if pkg, err := in.Store.Read("p", ""); err != nil || pkg.Manifest.Version != "1.1.0" {
 		t.Fatalf("kept: %v", err)
 	}
+
+	g.release(t, "owner/p", "p", "1.2.0", "a.example.com", "b.example.com")
 
 	// Blocked: no updates.
 	idx.Blocked.IDs = []string{"p"}
