@@ -5,10 +5,10 @@ go 1.27.3
 require (
 	github.com/MoeForge/moejs v0.1.1
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v0.10.1-0.20261129015850-594011279f48
+	github.com/egoist/mygo v0.11.1
 	github.com/gen2brain/heic v0.7.2
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.59.0
+	golang.org/x/net v0.63.0
 	rsc.io/qr v0.2.0
 )
 
@@ -21,7 +21,7 @@ require (
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
