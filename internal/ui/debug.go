@@ -34,6 +34,10 @@ func (app *App) tour() {
 			fmt.Fprintln(os.Stderr, "shot", name)
 		}
 		goTo := func(page string) { app.win.Update(func() { app.Go(page) }) }
+		// ICHIWA_TOUR_THEME=dark walks the pages in the dark appearance.
+		if os.Getenv("ICHIWA_TOUR_THEME") == "dark" {
+			mygo.RunOnMain(func() { mygo.Theme.SetSource(mygo.ThemeDark) })
+		}
 		// ICHIWA_TOUR_PART=sources walks only the sources page.
 		if os.Getenv("ICHIWA_TOUR_PART") == "sources" {
 			app.tourSources(shot)
