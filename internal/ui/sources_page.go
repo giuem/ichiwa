@@ -220,7 +220,7 @@ func (app *App) pluginCard(c *ui.Context, marked bool, name string, on, reveal b
 	p := app.pal
 	st := &app.Plugins
 	fade := ternary[float32](on, 1, 0.5)
-	card := ui.Column(c).Padding(16).Gap(10).Radius(14).Background(p.surface).Role(ui.RoleGroup).Label(name)
+	card := app.sheet(ui.Column(c).Padding(16).Gap(10).Radius(16)).Role(ui.RoleGroup).Label(name)
 	ring := card.AnimateTo("marked", boolf(marked), ui.Animation{Duration: 240 * time.Millisecond})
 	card.Border(ternary[float32](ring > 0, 1, 0.5), p.hairline.Mix(p.accent, ring)).
 		Shadow(0, 0, 0, 3*ring, p.accent.Alpha(0.2*ring))
@@ -559,7 +559,7 @@ func (app *App) devFailedCard(c *ui.Context) {
 // the card's fill.
 func (app *App) cardButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	p := app.pal
-	return pillButton(c, icon, label, p.bg, p.text).Border(0.5, p.hairline)
+	return pillButton(c, icon, label, p.elevated, p.text).Border(1, p.hairline)
 }
 
 // errorBlock is why a plugin did not load, in a box of its own on its

@@ -101,7 +101,7 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 	rec, installed := app.Installed(e.ID)
 	installed = installed && plugin.SameRepo(rec.Repo, e.Repo)
 	owner, _, _ := strings.Cut(e.Repo, "/")
-	ui.Column(c).Padding(16).Gap(10).Radius(14).Background(p.surface).Border(0.5, p.hairline).Role(ui.RoleListItem).Label(e.Name).Children(func() {
+	app.sheet(ui.Column(c).Padding(16).Gap(10).Radius(16)).Role(ui.RoleListItem).Label(e.Name).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			info := source.Info{ID: e.ID, Name: e.Name}
 			u := app.IconURL(e)

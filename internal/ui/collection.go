@@ -494,7 +494,7 @@ func (app *App) headerFacts(c *ui.Context, info *source.Header) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			for i, m := range info.Meta {
 				if m.Label == "" {
-					ui.Text(c.Key(i), m.Value).FontSize(11.5).FontWeight(500).TextColor(p.muted).Padding(2, 8).Radius(6).Background(p.surface)
+					app.fact(c.Key(i), m.Value)
 				} else {
 					ui.Text(c.Key(i), m.Value+" "+m.Label).FontSize(12.5).TextColor(p.muted)
 				}

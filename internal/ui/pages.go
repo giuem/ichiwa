@@ -182,11 +182,13 @@ func (app *App) contentWidth(c *ui.Context) float32 {
 // poster draws a cover of the source sourceID, fading it in over a placeholder as it loads. It is
 // always beside the title, so assistive technology skips it.
 func (app *App) poster(c *ui.Context, sourceID, url, title string, radius float32) ui.Element {
-	return app.cover(c, sourceID, url, title, radius, 1)
+	box, _ := app.cover(c, sourceID, url, title, radius, 1)
+	return box
 }
 
-// cover is poster with its picture zoomed in by zoom within its frame.
-func (app *App) cover(c *ui.Context, sourceID, url, title string, radius, zoom float32) ui.Element {
+// cover is poster with its picture zoomed in by zoom within its frame. It
+// returns how far the picture has faded in too.
+func (app *App) cover(c *ui.Context, sourceID, url, title string, radius, zoom float32) (ui.Element, float32) {
 	p := app.pal
 	box := ui.Box(c).AspectRatio(cover).Radius(radius).Clip()
 	bmp := app.posters.Get(sourceID, url)
@@ -210,7 +212,7 @@ func (app *App) cover(c *ui.Context, sourceID, url, title string, radius, zoom f
 			}
 		}
 	})
-	return box
+	return box, in
 }
 
 func firstRune(s string) string {
@@ -283,16 +285,17 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 		note := s.Note
 		b.Children(func() {
 			ui.Column(c).Width(width).Gap(posterGap).Children(func() {
-				poster := app.cover(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 12, zoom)
+				poster, in := app.cover(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 12, zoom)
 				poster.Shadow(0, 2+10*lift, 8+18*lift, -2, p.shade.Alpha(0.35+0.65*lift)).
 					Shadow(0, 12*lift, 30*lift, -10, p.glow.Alpha(0.7*lift)).Translate(0, -2*lift)
 				poster.Children(func() {
-					// What shows over the cover sits on a shade along its bottom.
-					if x.badge != "" || x.watched > 0 {
-						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).HeightPercent(42).Gradient(ui.Transparent, black.Alpha(0.72), 180)
+					// What shows over the picture sits on a shade along its
+					// bottom, which comes with the picture.
+					if (x.badge != "" || x.watched > 0) && in > 0 {
+						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).HeightPercent(42).Gradient(ui.Transparent, black.Alpha(0.72), 180).Opacity(in)
 					}
 					if x.badge != "" {
-						ui.Text(c, x.badge).FontSize(11.5).FontWeight(600).LetterSpacing(0.3).TextColor(white).SingleLine().
+						ui.Text(c, x.badge).FontSize(11.5).FontWeight(600).LetterSpacing(0.3).TextColor(p.muted.Mix(white, in)).SingleLine().
 							Absolute().Left(10).Right(10).Bottom(ternary[float32](x.watched > 0, 11, 9))
 					}
 					if x.watched > 0 {
@@ -510,7 +513,7 @@ func (app *App) hotBoards(c *ui.Context) {
 					continue
 				}
 				list := items(b)
-				ui.Column(c.Key(bi)).Width(320).Padding(18, 14, 12).Radius(16).Background(p.surface).Gap(2).Children(func() {
+				app.sheet(ui.Column(c.Key(bi)).Width(320).Padding(18, 14, 12).Radius(18)).Gap(2).Children(func() {
 					ui.Row(c).Gap(7).Padding(0, 6, 10).Children(func() {
 						ui.Icon(c, iconFlame).Size(16, 16).TextColor(p.accent)
 						ui.Text(c, b.Title).FontSize(15).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)

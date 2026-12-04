@@ -259,6 +259,17 @@ func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32
 	}
 }
 
+// sheet gives el, a card that holds controls, the look of a raised panel:
+// lit from above, its rim drawn, and in the light a soft shadow.
+func (app *App) sheet(el ui.Element) ui.Element {
+	p := app.pal
+	el.Gradient(ternary(p.dark, p.surface, p.elevated), p.panel, 180).Border(1, p.hairline)
+	if p.dark {
+		return el.InsetShadow(0, 1, 0, 0, white.Alpha(0.05))
+	}
+	return el.Shadow(0, 8, 24, -12, p.shade).Shadow(0, 1, 2, 0, p.shade.Alpha(0.35))
+}
+
 // dialogText is a dialog's explanation under its title.
 func (app *App) dialogText(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(13.5).LineHeight(1.5).TextColor(app.pal.muted)

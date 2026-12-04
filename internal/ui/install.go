@@ -59,7 +59,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 	st := &app.Plugins
 	rec, installed := app.Installed(e.ID)
 	installed = installed && plugin.SameRepo(rec.Repo, e.Repo)
-	ui.Row(c.Key("idx-"+e.ID)).Gap(14).Padding(12, 16).Radius(14).Background(p.surface).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
+	app.sheet(ui.Row(c.Key("idx-"+e.ID)).Gap(14).Padding(12, 16).Radius(16)).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
 		info := source.Info{ID: e.ID, Name: e.Name}
 		if u := app.IconURL(e); u != "" {
 			if bmp := app.posters.Get("", u); bmp != nil {
