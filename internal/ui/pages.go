@@ -32,14 +32,15 @@ const (
 // header draws a page's bar and its large title, over content that does
 // not scroll; scrollPage lays out one that does in the same place.
 func (app *App) header(c *ui.Context, title, subtitle string, tools func()) {
-	app.pageHeader(c, title, subtitle, nil, tools)
+	app.pageHeader(c, "", title, subtitle, nil, tools)
 }
 
-// pageHeader is header with lead at the bar's start, as a back button.
-func (app *App) pageHeader(c *ui.Context, title, subtitle string, lead, tools func()) {
+// pageHeader is header with lead at the bar's start, as a back button,
+// and eyebrow over the title.
+func (app *App) pageHeader(c *ui.Context, eyebrow, title, subtitle string, lead, tools func()) {
 	app.tell(c, title)
 	app.pageBar(c, title, 0, false, lead, tools)
-	ui.Column(c).Padding(0, pagePad).Children(func() { app.largeTitle(c, title, subtitle) })
+	ui.Column(c).Padding(0, pagePad).Children(func() { app.largeTitle(c, eyebrow, title, subtitle) })
 }
 
 // pageBar is the bar along a page's top, which drags the window: lead,
@@ -88,15 +89,27 @@ func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title 
 }
 
 // largeTitle is a page's title at the top of its content, which scrolls
-// under the page's bar.
-func (app *App) largeTitle(c *ui.Context, title, subtitle string) {
+// under the page's bar, under eyebrow, what it belongs to, if any.
+func (app *App) largeTitle(c *ui.Context, eyebrow, title, subtitle string) {
 	p := app.pal
-	ui.Column(c).Gap(4).Padding(0, 0, 18).Children(func() {
-		ui.Text(c, title).FontSize(28).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
+	ui.Column(c).Gap(4).Padding(0, 0, 20).Children(func() {
+		if eyebrow != "" {
+			app.eyebrow(c, eyebrow).Margin(0, 0, 2)
+		}
+		ui.Text(c, title).FontSize(30).FontWeight(800).TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		if subtitle != "" {
 			ui.Text(c, subtitle).FontSize(13).TextColor(p.muted)
 		}
 	})
+}
+
+// srcName is the name of the source shown, which its pages' titles
+// belong to; "" with none.
+func (app *App) srcName() string {
+	if app.Src == nil {
+		return ""
+	}
+	return app.Src.Info().Name
 }
 
 // tell has screen readers read a page's title as the page changes, which
@@ -381,7 +394,7 @@ func (app *App) searchPage(c *ui.Context) {
 	s := app.Search
 	p := app.pal
 	app.ShowSearch()
-	app.header(c, "搜索", "", nil)
+	app.pageHeader(c, app.srcName(), "搜索", "", nil, nil)
 	ui.Column(c).Padding(0, pagePad, 22).Role(ui.RoleSearch).Children(func() {
 		f := ui.SearchField(c.Key("search"), &s.Query).Label("搜索").Placeholder("搜索剧名、演员、题材，回车搜索").Bind(&app.searchField).
 			MaxWidth(560).Height(40).Radius(10).FontSize(14)
@@ -525,7 +538,7 @@ func (app *App) hotBoards(c *ui.Context) {
 				continue
 			}
 			ui.Column(c.Key(fmt.Sprint("row", bi))).Margin(28, 0, 0).Children(func() {
-				ui.Text(c, b.Title).FontSize(17).Bold().TextColor(p.text).Margin(0, 0, 12).Role(ui.RoleHeading).Level(2)
+				app.sectionHead(c, b.Title, "", "", nil).Margin(0, 0, 12)
 				shown := list
 				if b.Layout != source.SectionGrid && len(shown) > n {
 					shown = shown[:n]
@@ -593,7 +606,7 @@ func (app *App) historyPage(c *ui.Context) {
 		cards[i] = w.Card
 	}
 	app.scrollPage(c, "history", &app.shelf, title, nil, nil, func() {
-		app.largeTitle(c, title, subtitle)
+		app.largeTitle(c, "", title, subtitle)
 		choices(c, "筛选观看记录").Gap(8).Margin(0, 0, 18).Children(func() {
 			for i, name := range historyFilters {
 				label := fmt.Sprintf("%s %d", name, len(core.HistoryShown(all, i)))
@@ -638,7 +651,7 @@ func (app *App) followsPage(c *ui.Context) {
 		cards[i] = fl.Card
 	}
 	app.scrollPage(c, "follows", &app.follows, title, nil, nil, func() {
-		app.largeTitle(c, title, subtitle)
+		app.largeTitle(c, "", title, subtitle)
 		app.grid(c, gridIn{&app.follows, "follows"}, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
 			w := app.Lib.History[fl.Ref()]

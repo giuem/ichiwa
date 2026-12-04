@@ -99,18 +99,20 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	}
 	info := app.Src.Info()
 	name := app.sourceName(app.Src)
-	b := ui.ButtonBase(c.Key("source")).Height(38).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).
-		Label("片源：" + name).Description("切换片源")
-	pressable(b, ui.Transparent, p.hover, 0.98)
+	// A card, as what the pages below belong to.
+	b := ui.ButtonBase(c.Key("source")).Height(46).PaddingX(10).Gap(10).Radius(12).AlignItems(ui.Center).Justify(ui.Start).
+		Label("片源："+name).Description("切换片源").Border(1, p.hairline).Margin(0, 0, 4)
+	card := ternary(p.dark, p.panel, p.elevated.Alpha(0.7))
+	pressable(b, card, card.Mix(p.text, 0.05), 0.98)
 	acct := app.Account(app.Src)
 	if acct != nil {
-		b.Height(44).Label("片源：" + name + "，已登录：" + acct.Name)
+		b.Height(52).Label("片源：" + name + "，已登录：" + acct.Name)
 	}
 	if app.NeedsSetup(app.Src) {
 		b.Label("片源：" + name + "，" + plugin.SetupMessage)
 	}
 	b.Children(func() {
-		app.sourceIcon(c, info, 24)
+		app.sourceIcon(c, info, 28)
 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				fullTip(c, ui.Text(c, name).FontSize(13.5).FontWeight(600).TextColor(p.text).Shrink(1).SingleLine(), name)
@@ -279,7 +281,7 @@ func (app *App) logPage(c *ui.Context, id string) {
 	app.scrollPage(c, "log-"+id, sc, title, func() {
 		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
 	}, tools, func() {
-		app.largeTitle(c, title, fmt.Sprintf("最新的 %d 行，有新内容时自动滚到底部", len(raw)))
+		app.largeTitle(c, "", title, fmt.Sprintf("最新的 %d 行，有新内容时自动滚到底部", len(raw)))
 		if len(shown) == 0 {
 			ui.Text(c, ternary(len(raw) == 0, "还没有日志", "没有警告和错误")).FontSize(13).TextColor(p.muted).Padding(40, 0).AlignSelf(ui.Center)
 			return

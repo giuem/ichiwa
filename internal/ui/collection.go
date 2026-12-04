@@ -43,7 +43,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		}
 	}
 	if len(r.Items) == 0 && cs.First == nil && !portrait {
-		app.pageHeader(c, title, subtitle, lead, tools)
+		app.pageHeader(c, app.srcName(), title, subtitle, lead, tools)
 		switch {
 		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
 			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
@@ -65,7 +65,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		case feature != nil:
 			app.hero(c, title, *feature)
 		default:
-			app.largeTitle(c, title, subtitle)
+			app.largeTitle(c, app.srcName(), title, subtitle)
 		}
 		if h := cs.Header; h != nil && !portrait {
 			facts := *h
@@ -86,9 +86,9 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		switch {
 		case len(r.Items) > 0:
 			if resumed || cs.First != nil && len(cs.First.Sections) > 0 {
-				ui.Text(c, "全部").FontSize(17).Bold().TextColor(p.text).Margin(8, 0, 14).Role(ui.RoleHeading).Level(2)
+				app.sectionHead(c, "全部", "", "", nil).Margin(8, 0, 14)
 			} else if portrait {
-				ui.Text(c, "作品").FontSize(17).Bold().TextColor(p.text).Margin(30, 0, 16).Role(ui.RoleHeading).Level(2)
+				app.sectionHead(c, "作品", "", "", nil).Margin(30, 0, 16)
 			}
 			layout := source.LayoutGrid
 			if cs.First != nil {
@@ -135,12 +135,8 @@ func (app *App) resumeShelf(c *ui.Context, cs *Collection, n int) bool {
 	for i, w := range recs {
 		cards[i] = w.Card
 	}
-	p := app.pal
 	ui.Column(c.Key("resume")).Margin(0, 0, 18).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(0, 0, 12).Children(func() {
-			ui.Text(c, "继续观看").FontSize(17).Bold().TextColor(p.text).Grow(1).Role(ui.RoleHeading).Level(2)
-			app.secondary(c, nil, "全部记录").OnClick(func() { app.Go(core.PageHistory) })
-		})
+		app.sectionHead(c, "继续观看", "从上次停下的地方接着看", "全部记录", func() { app.Go(core.PageHistory) }).Margin(0, 0, 12)
 		app.grid(c, gridIn{scrollOf(&cs.Results), "resume"}, cards, func(i int, _ Card) cardExtras {
 			return app.recordExtras(c, recs[i])
 		})
@@ -213,11 +209,7 @@ func (app *App) hero(c *ui.Context, title string, s Card) {
 					Shadow(0, 24, 50, -12, p.shade.Alpha(1.5)).Shadow(0, 10, 36, -14, p.glow)
 			}
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(10).Padding(0, 0, 4).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(18, 2).Radius(1).Gradient(p.accent, p.accent2, 90)
-					ui.Text(c, title).FontSize(11.5).FontWeight(700).LetterSpacing(2.5).TextColor(p.accent).SingleLine().
-						Role(ui.RoleHeading).Level(1)
-				})
+				app.eyebrow(c, title).Role(ui.RoleHeading).Level(1)
 				fullTip(c, ui.Text(c, s.Title).FontSize(ternary[float32](wide, 32, 24)).FontWeight(800).LineHeight(1.22).
 					MaxLines(2).TextColor(p.text).MaxWidth(640), s.Title)
 				if len(s.Badges) > 0 || s.Note != "" {
@@ -517,7 +509,6 @@ func (app *App) headerFacts(c *ui.Context, info *source.Header) {
 // section draws a section of a collection page: its cards, given or
 // loaded from its collection, in one row, a grid or a ranking.
 func (app *App) section(c *ui.Context, cs *Collection, i int, sec Section, n int) {
-	p := app.pal
 	items := sec.Items
 	var f *Feed
 	if len(items) == 0 && sec.Collection != "" {
@@ -525,15 +516,11 @@ func (app *App) section(c *ui.Context, cs *Collection, i int, sec Section, n int
 		items = f.Items
 	}
 	ui.Column(c).Margin(0, 0, 18).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(0, 0, 12).Children(func() {
-			ui.Text(c, sec.Title).FontSize(17).Bold().TextColor(p.text).Grow(1).Role(ui.RoleHeading).Level(2)
-			if sec.More != "" {
-				more := sec
-				app.secondary(c, nil, "查看全部").OnClick(func() {
-					app.OpenCollection(Card{Kind: source.CardCollection, ID: more.More, Title: more.Title})
-				})
-			}
-		})
+		var more func()
+		if sec.More != "" {
+			more = func() { app.OpenCollection(Card{Kind: source.CardCollection, ID: sec.More, Title: sec.Title}) }
+		}
+		app.sectionHead(c, sec.Title, "", "查看全部", more).Margin(0, 0, 12)
 		switch {
 		case len(items) > 0:
 			shown := items

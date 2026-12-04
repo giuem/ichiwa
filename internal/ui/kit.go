@@ -268,6 +268,44 @@ func (app *App) tag(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accentSoft).SingleLine()
 }
 
+// eyebrow is a small label in the accent over a title, set off by a dash
+// before it: what the title belongs to. It returns the label.
+func (app *App) eyebrow(c *ui.Context, text string) ui.Element {
+	p := app.pal
+	var t ui.Element
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(18, 2).Radius(1).Gradient(p.accent, p.accent2, 90)
+		t = ui.Text(c, text).FontSize(11.5).FontWeight(700).LetterSpacing(1.5).TextColor(p.accent).SingleLine()
+	})
+	return t
+}
+
+// sectionHead is the heading of a section of a page, with a note beside
+// it and, at its end, a quiet action, as "全部记录 ›"; it returns the row.
+func (app *App) sectionHead(c *ui.Context, title, note, action string, onAction func()) ui.Element {
+	p := app.pal
+	row := ui.Row(c).Gap(10).AlignItems(ui.Center).MinHeight(30)
+	row.Children(func() {
+		ui.Text(c, title).FontSize(19).FontWeight(700).TextColor(p.text).Shrink(0).Role(ui.RoleHeading).Level(2)
+		if note != "" {
+			ui.Text(c, note).FontSize(12.5).TextColor(p.muted).SingleLine().Shrink(1).Margin(3, 0, 0)
+		}
+		ui.Spacer(c)
+		if onAction == nil {
+			return
+		}
+		b := ui.ButtonBase(c.Key("action")).Height(28).PaddingX(8).Gap(1).Radius(8).AlignItems(ui.Center).Margin(0, -8, 0, 0).Label(action)
+		pressable(b, ui.Transparent, p.hover, 0.96)
+		fg := b.AnimateColor("fg", ternary(b.Hovered(), p.accent, p.muted), quick)
+		b.Children(func() {
+			ui.Text(c, action).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Icon(c, iconChevronRight).Size(13, 13).TextColor(fg)
+		})
+		b.OnClick(onAction)
+	})
+	return row
+}
+
 // fact is a small quiet tag, a fact about what it is beside, which reads
 // on a surface as well as over a picture.
 func (app *App) fact(c *ui.Context, text string) ui.Element {

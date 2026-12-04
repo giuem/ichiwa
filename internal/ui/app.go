@@ -279,7 +279,7 @@ func (app *App) sidebar(c *ui.Context) {
 }
 
 func (app *App) navSection(c *ui.Context, title string) {
-	ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(app.pal.faint).Padding(14, 10, 6).Role(ui.RoleHeading).Level(2)
+	ui.Text(c, title).FontSize(10.5).FontWeight(700).LetterSpacing(1.5).TextColor(app.pal.faint).Padding(16, 10, 6).Role(ui.RoleHeading).Level(2)
 }
 
 func (app *App) navItem(c *ui.Context, icon *ui.SVG, label, page string, count int) {
@@ -292,26 +292,35 @@ func (app *App) navItem(c *ui.Context, icon *ui.SVG, label, page string, count i
 	if count > 0 {
 		b.Description(fmt.Sprintf("%d部", count))
 	}
+	// The page shown is raised on a card of its own, marked in the accent
+	// at its start.
+	raised := ternary(p.dark, p.surface, p.elevated)
 	bg := ui.Transparent
 	switch {
 	case selected:
-		bg = p.press
+		bg = raised
 	case b.Hovered():
 		bg = p.hover
 	}
 	b.Background(b.AnimateColor("bg", bg, quick))
+	on := b.AnimateTo("on", boolf(selected), quick)
+	if !p.dark {
+		b.Shadow(0, 1, 3, 0, p.shade.Alpha(0.6*on))
+	}
 	color := p.muted
 	if selected {
 		color = p.accent
 	}
 	b.Children(func() {
+		ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Gradient(p.accent, p.accent2, 180).Opacity(on)
 		ui.Icon(c, icon).Size(17, 17).TextColor(b.AnimateColor("icon", color, quick))
 		t := ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
 		if selected {
-			t.FontWeight(600)
+			t.FontWeight(700)
 		}
 		if count > 0 {
-			ui.Text(c, itoa(count)).FontSize(11).TextColor(p.faint)
+			ui.Text(c, itoa(count)).FontSize(10.5).FontWeight(600).TextColor(ternary(selected, p.accent, p.muted)).
+				Padding(1, 7).Radius(999).Background(ternary(selected, p.accentSoft, p.text.Alpha(0.07)))
 		}
 	})
 	if b.Clicked() {
