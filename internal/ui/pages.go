@@ -231,7 +231,8 @@ type cardExtras struct {
 	// shape says what under draws, which cards drawing the same are as
 	// tall as: see cardShape.
 	shape cardShape
-	// corner draws controls of their own at the card's bottom right, which
+	// corner draws controls of their own at the cover's top right, shown
+	// under the pointer and with the keyboard on the card, which
 	// a card, being one button, could not hold inside it.
 	corner func()
 	// onClick overrides the default click action (e.g. for cross-source records).
@@ -334,7 +335,9 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 			}
 		}
 		if x.corner != nil {
-			ui.Box(c).Absolute().Right(0).Bottom(0).Children(x.corner)
+			// Under the pointer, or with the keyboard on the card or in it.
+			cb := ui.Box(c.Key("corner")).Absolute().Top(8).Right(8)
+			cb.Opacity(cb.AnimateTo("shown", boolf(box.Hovered() || hover || cb.FocusWithin()), ui.Smooth)).Children(x.corner)
 		}
 	})
 }
@@ -650,10 +653,10 @@ func (app *App) historyPage(c *ui.Context) {
 			w := recent[i]
 			x := app.recordExtras(c, w)
 			x.corner = func() {
-				b := ui.ButtonBase(c.Key("forget")).Label("移除“" + s.Title + "”的记录")
-				b.Children(func() {
-					ui.Text(c, "移除").FontSize(11).TextColor(b.AnimateColor("fg", ternary(b.Hovered(), p.accent, p.faint), quick))
-				})
+				b := ui.ButtonBase(c.Key("forget")).Size(26, 26).Radius(999).Center().Border(1, white.Alpha(0.2)).Label("移除“" + s.Title + "”的记录")
+				tooltip(c, b, "移除记录")
+				pressable(b, black.Alpha(0.55), p.accent, 0.9)
+				b.Children(func() { ui.Icon(c, iconX).Size(13, 13).TextColor(white) })
 				if b.Clicked() {
 					app.Lib.Forget(w.Ref())
 				}
