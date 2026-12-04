@@ -157,9 +157,7 @@ func (app *App) guidePage(c *ui.Context) {
 	app.tell(c, title)
 	ui.Box(c).Height(max(c.TitleBar().Height, 28) + 10).DragWindow()
 	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
-		ui.Box(c).Size(64, 64).Radius(999).Background(p.surface).Center().Margin(0, 0, 6).Children(func() {
-			ui.Icon(c, iconFilm).Size(26, 26).TextColor(p.muted)
-		})
+		app.emblem(c, iconFilm)
 		ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
 		ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {

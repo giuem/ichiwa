@@ -142,9 +142,7 @@ func (app *App) setupNeeded(c *ui.Context, title, detail string) {
 func (app *App) centeredAction(c *ui.Context, icon *ui.SVG, title, detail string, actionIcon *ui.SVG, label string, retry func()) {
 	p := app.pal
 	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
-		ui.Box(c).Size(64, 64).Radius(999).Background(p.surface).Center().Margin(0, 0, 6).Children(func() {
-			ui.Icon(c, icon).Size(26, 26).TextColor(p.muted)
-		})
+		app.emblem(c, icon)
 		message := ui.Column(c).Gap(10).AlignItems(ui.Center)
 		if retry != nil {
 			message.Role(ui.RoleAlert)
@@ -158,6 +156,15 @@ func (app *App) centeredAction(c *ui.Context, icon *ui.SVG, title, detail string
 		if retry != nil {
 			app.primary(c, actionIcon, label).Margin(10, 0, 0).OnClick(retry)
 		}
+	})
+}
+
+// emblem is the icon over a centered message, in the accent on a disc
+// of it.
+func (app *App) emblem(c *ui.Context, icon *ui.SVG) {
+	p := app.pal
+	ui.Box(c).Size(72, 72).Radius(999).Background(p.accentSoft).Border(1, p.accent.Alpha(0.14)).Center().Margin(0, 0, 8).Children(func() {
+		ui.Icon(c, icon).Size(28, 28).TextColor(p.accent)
 	})
 }
 

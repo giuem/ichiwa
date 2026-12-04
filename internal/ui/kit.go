@@ -246,14 +246,16 @@ func (app *App) chip(c *ui.Context, label string, selected bool) ui.Element {
 	return b
 }
 
-// dialogPanel gives a dialog's panel the app's look, w wide at most.
+// dialogPanel gives a dialog's panel the app's look, w wide at most: a
+// sheet lit from above, its rim drawn, over a dimmed window.
 func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32, label string) {
 	p := app.pal
 	ww, _ := c.Size()
-	backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-	panel.Width(min(w, ww-24)).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(label)
+	backdrop.Background(p.scrim)
+	panel.Width(min(w, ww-24)).Radius(20).Gradient(p.elevated, p.panel, 180).Border(1, p.hairline).
+		Padding(24).Gap(12).Shadow(0, 24, 64, -8, p.shade.Alpha(1.6)).Shadow(0, 2, 6, 0, p.shade.Alpha(0.5)).Label(label)
 	if p.dark {
-		panel.Border(1, p.hairline)
+		panel.InsetShadow(0, 1, 0, 0, white.Alpha(0.06))
 	}
 }
 

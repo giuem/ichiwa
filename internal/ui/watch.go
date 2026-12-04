@@ -459,7 +459,7 @@ func (app *App) drawer(c *ui.Context, w *Watching, width float32) {
 		w.Drawer = false
 	}
 	ui.Column(c.Key("drawer")).Absolute().Top(0).Right(0).Bottom(0).Width(min(core.PanelWidth, width-24)).
-		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
+		Background(p.panel).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Shadow(-24, 0, 60, 0, p.shade).Children(func() {
 		ui.Scroll(c.Key("drawer-list")).Grow(1).Padding(max(c.TitleBar().Height, 28)+12, 20, 28).Gap(24).Children(func() {
 			app.seasonRow(c, w)
 			app.episodes(c, w)
@@ -744,7 +744,7 @@ func (app *App) progress(c *ui.Context, w *Watching) {
 // sidePanel shows the drama, its episodes and related dramas.
 func (app *App) sidePanel(c *ui.Context, w *Watching) {
 	p := app.pal
-	ui.Column(c).Width(core.PanelWidth).Shrink(0).Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
+	ui.Column(c).Width(core.PanelWidth).Shrink(0).Background(p.panel).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Children(func() {
 		ui.Box(c).Height(max(c.TitleBar().Height, 28) + 12).DragWindow()
 		ui.Scroll(c.Key("side")).TrackScroll(&uiOf(w).side).Grow(1).Padding(0, 20, 28).Gap(24).Children(func() {
 			app.about(c, w)
@@ -768,7 +768,8 @@ func (app *App) about(c *ui.Context, w *Watching) {
 	p := app.pal
 	ref := w.Ref()
 	ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
-		app.poster(c, w.SourceID, w.Show.Image, w.Show.Title, 10).Width(96).Shrink(0)
+		app.poster(c, w.SourceID, w.Show.Image, w.Show.Title, 12).Width(104).Shrink(0).
+			Shadow(0, 10, 24, -6, p.shade).Shadow(0, 6, 20, -10, p.glow)
 		ui.Column(c).Grow(1).Gap(7).Children(func() {
 			fullTip(c, ui.Text(c, w.Show.Title).FontSize(17).Bold().MaxLines(3).TextColor(p.text).Role(ui.RoleHeading).Level(2), w.Show.Title)
 			var meta []string
@@ -795,7 +796,7 @@ func (app *App) about(c *ui.Context, w *Watching) {
 							continue
 						}
 						shown++
-						ui.Text(c, tag).FontSize(11).TextColor(p.muted).Padding(2, 8).Radius(5).Background(p.surface)
+						app.fact(c, tag)
 					}
 				})
 			}
@@ -880,8 +881,16 @@ func (app *App) episodes(c *ui.Context, w *Watching) {
 				if current {
 					cell.Current(ui.CurrentItem)
 				}
-				rest := ternary(current, p.accent, p.surface)
-				pressable(cell, rest, ternary(current, rest, p.surface.Mix(p.text, 0.08)), 0.92)
+				// The episode playing is lit in the accent; those watched
+				// sink toward the panel.
+				rest := p.surface
+				if done {
+					rest = p.surface.Mix(p.panel, 0.6)
+				}
+				pressable(cell, rest, rest.Mix(p.text, 0.08), 0.92)
+				if current {
+					cell.Gradient(p.accent, p.accent2, 135).Shadow(0, 4, 14, -4, p.glow)
+				}
 				cell.Children(func() {
 					if current && playing {
 						sfIcon(c, "waveform").Size(13).Color(white)
