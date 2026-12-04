@@ -89,10 +89,7 @@ func recordsExtras(c *ui.Context, app *App, cols int) func(i int, s Card) cardEx
 	return func(i int, s Card) cardExtras {
 		r := &Record{Source: "a", Card: s, Episode: 2, Episodes: 80}
 		if i/(20*cols)%2 == 0 {
-			return cardExtras{badge: watchBadge(r), shape: shapeWatched, source: "a", under: func() string {
-				app.watchBar(c, r)
-				return app.recordLine(c, "a", "1小时前")
-			}}
+			return app.recordExtras(c, r)
 		}
 		return cardExtras{shape: shapeRecord, source: "a", under: func() string { return app.recordLine(c, "a", "还没看") }}
 	}
@@ -133,7 +130,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 	cards := manyCards(0, 600)
 	cols, w := columns(1100 - sidebarWidth - 2*pagePad - 12)
 	// Down in the second block, of the cards watched.
-	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeWatched] + rowGap)}
+	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeRecord] + rowGap)}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
 			app.grid(c, gridIn{sc: &sc}, cards, oddExtras(c, app, cols))
@@ -143,7 +140,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("the grid keeps asking for frames")
 	}
-	for _, shape := range []cardShape{shapeWatched, shapeUnder} {
+	for _, shape := range []cardShape{shapeRecord, shapeUnder} {
 		if _, ok := app.cardGrid.rest[shape]; !ok {
 			t.Fatalf("no card %s measured", shape)
 		}

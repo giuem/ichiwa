@@ -1,7 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"hash/fnv"
+	"math"
+	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -184,10 +188,50 @@ func (app *App) guidePage(c *ui.Context) {
 // logPageLines is how much of a log the page shows: the newest lines.
 const logPageLines = 500
 
-// logPage shows the log of the source id as it grows.
+// logLine is a line of a plugin's log, its time and level apart; the
+// lines after the first of an entry have neither, and its level.
+type logLine struct {
+	time, level, text string
+	more              bool
+}
+
+// parseLog splits the lines of a log, as plugin.LogEntry writes them.
+func parseLog(lines []string) []logLine {
+	out := make([]logLine, 0, len(lines))
+	level := ""
+	for _, l := range lines {
+		t, rest, ok := strings.Cut(l, " [")
+		lv, text, ok2 := strings.Cut(rest, "] ")
+		if !ok || !ok2 || len(t) != len("15:04:05.000") || strings.ContainsRune(lv, ' ') {
+			out = append(out, logLine{level: level, text: l, more: true})
+			continue
+		}
+		level = lv
+		out = append(out, logLine{time: t, level: lv, text: text})
+	}
+	return out
+}
+
+// logLevelColor is the color of the level of a line of a log.
+func (app *App) logLevelColor(level string) ui.Color {
+	p := app.pal
+	switch level {
+	case "error":
+		return p.accent
+	case "warn":
+		return ui.Oklch(0.72, 0.16, 65)
+	case "debug", "host":
+		return p.faint
+	}
+	return p.muted
+}
+
+// logPage shows the log of the source id as it grows: the newest lines,
+// colored by level, following the end unless scrolled up from it.
 func (app *App) logPage(c *ui.Context, id string) {
 	p := app.pal
-	lines, ok := app.LogLines(id, logPageLines)
+	st := &app.src
+	raw, ok := app.LogLines(id, logPageLines)
 	if !ok {
 		app.LogOf = ""
 		return
@@ -197,18 +241,63 @@ func (app *App) logPage(c *ui.Context, id string) {
 	closeLog := func() { app.LogOf = "" }
 	c.OnShortcut(0, ui.KeyEscape, closeLog)
 	c.OnShortcut(0, ui.KeyBack, closeLog)
-	bar := c.TitleBar()
-	app.tell(c, name+"的日志")
-	ui.Row(c).Padding(max(bar.Height, 28)+4, pagePad-8, 6).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
-		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
-		ui.Text(c, name+"的日志").FontSize(20).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
-	})
-	if len(lines) == 0 {
-		lines = []string{"还没有日志"}
+	sc := &st.logScroll
+	if st.logOf != id {
+		st.logOf, st.logProblems = id, false
+		*sc = ui.ScrollState{Y: math.MaxFloat32}
+	} else if sc.Y >= sc.MaxY-24 {
+		sc.Y = math.MaxFloat32
 	}
-	ui.Scroll(c.Key("log-"+id)).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		for i, l := range lines {
-			ui.Text(c.Key(i), l).FontSize(12).TextColor(p.text).Selectable()
+	lines := parseLog(raw)
+	problems := 0
+	for _, l := range lines {
+		if !l.more && (l.level == "error" || l.level == "warn") {
+			problems++
 		}
+	}
+	shown := lines
+	if st.logProblems {
+		shown = slices.DeleteFunc(slices.Clone(lines), func(l logLine) bool { return l.level != "error" && l.level != "warn" })
+	}
+	title := name + "的日志"
+	services := c.Services()
+	tools := func() {
+		choices(c.Key("levels"), "显示").Gap(4).Children(func() {
+			for i, label := range []string{"全部", fmt.Sprintf("警告和错误 %d", problems)} {
+				on := st.logProblems == (i == 1)
+				if radio(app.chip(c.Key(i), label, on), on).Clicked() && !on {
+					st.logProblems = i == 1
+				}
+			}
+		})
+		b := iconButton(c.Key("copy"), iconCopy, 15, p.muted, "复制日志").Disabled(len(raw) == 0)
+		if b.Clicked() {
+			services.WriteClipboard(strings.Join(raw, "\n"))
+			app.Toast = "已复制日志"
+		}
+	}
+	app.scrollPage(c, "log-"+id, sc, title, func() {
+		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
+	}, tools, func() {
+		app.largeTitle(c, title, fmt.Sprintf("最新的 %d 行，有新内容时自动滚到底部", len(raw)))
+		if len(shown) == 0 {
+			ui.Text(c, ternary(len(raw) == 0, "还没有日志", "没有警告和错误")).FontSize(13).TextColor(p.muted).Padding(40, 0).AlignSelf(ui.Center)
+			return
+		}
+		ui.Column(c).Padding(10, 0).Radius(12).Background(p.surface).Border(0.5, p.hairline).Children(func() {
+			for i, l := range shown {
+				row := ui.Row(c.Key(i)).Gap(10).Padding(1.5, 14).AlignItems(ui.Start)
+				if l.level == "error" && !l.more {
+					row.Background(p.accent.Alpha(0.07))
+				}
+				row.Children(func() {
+					ui.Text(c, l.time).Font("monospace").FontSize(11.5).TextColor(p.faint).Width(88).Shrink(0).SingleLine()
+					ui.Text(c, ternary(l.more, "", l.level)).Font("monospace").FontSize(11.5).FontWeight(600).
+						TextColor(app.logLevelColor(l.level)).Width(40).Shrink(0).SingleLine()
+					ui.Text(c, l.text).Font("monospace").FontSize(11.5).LineHeight(1.45).TextColor(ternary(l.level == "error", p.accent, p.text)).
+						Grow(1).Shrink(1).MinWidth(0).Selectable()
+				})
+			}
+		})
 	})
 }

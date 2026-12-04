@@ -39,7 +39,17 @@ func focusField(t *testing.T, tt *ui.Tester, name string) {
 	tt.Frame()
 }
 
-// A plugin's card says what it may reach and has its settings: a value
+// openSheet opens the settings of the plugin name from its card.
+func openSheet(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	if err := tt.Click(name + "的设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+}
+
+// A plugin's card says what it may reach and opens its settings: a value
 // not fit is not kept and its field says why, one fit is kept as Enter is
 // pressed; a password is hidden until shown; a switch and a choice are
 // kept as they change.
@@ -55,6 +65,7 @@ func TestPluginCardSettings(t *testing.T) {
 		t.Errorf("the permissions: %q", tt.Texts())
 	}
 
+	openSheet(t, tt, "自己的服务器")
 	focusField(t, tt, "服务器地址")
 	tt.Type("nas.local")
 	tt.Key(0, ui.KeyEnter)
@@ -122,6 +133,7 @@ func TestPluginCardSettings(t *testing.T) {
 	// leaving the field, as ⌘F leaves it.
 	full := ui.NewTester(app.view, 1100, 900)
 	full.Frame()
+	full.Frame()
 	focusField(t, full, "API 密钥")
 	full.Type("2")
 	app.Go(core.PageSearch)
@@ -134,11 +146,21 @@ func TestPluginCardSettings(t *testing.T) {
 	}
 	app.Go(core.PageSources)
 
-	// Turned off, the card has no settings.
+	// The page left, the sheet closed; turned off, the card has no way
+	// to its settings.
+	if app.src.settingsOpen {
+		t.Error("the page left, the settings stay open")
+	}
+	tt.Frame()
+	openSheet(t, tt, "自己的服务器")
 	app.SetSourceOn("userserver", false)
+	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleTextField, "服务器地址"); ok {
 		t.Error("a source off shows its settings")
+	}
+	if _, ok := tt.Access("自己的服务器的设置"); ok {
+		t.Error("a source off offers its settings")
 	}
 }
 
@@ -281,10 +303,11 @@ func TestBrokenCard(t *testing.T) {
 	}
 }
 
-// In a narrow window the controls of a card go under its name, not the
-// name squeezed beside them; in a wide one, beside it.
-func TestCardControlsWrap(t *testing.T) {
-	app := viewApp(t, lightPalette(), settingsPlugin(t))
+// The cards of the plugins stand side by side in a wide window, one
+// under the other in a narrow one, each with its switch and menu at its
+// top, by its icon.
+func TestCardsInAGrid(t *testing.T) {
+	app := viewApp(t, lightPalette(), settingsPlugin(t), namedSource("a", "甲片源"))
 	app.Go(core.PageSources)
 	for _, w := range []int{1200, sidebarWidth + 400} {
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -294,20 +317,15 @@ func TestCardControlsWrap(t *testing.T) {
 			})
 		}, w, 900)
 		tt.Frame()
-		// The note under the name, in the column of what is said.
-		note := accessOf(t, tt, ui.RoleAlert, plugin.SetupMessage).Bounds
+		one := accessOf(t, tt, ui.RoleGroup, "自己的服务器").Bounds
+		two := accessOf(t, tt, ui.RoleGroup, "甲片源").Bounds
+		if side := two.X > one.X+one.W; side != (w >= 1000) {
+			t.Errorf("at %d wide, the cards at %+v and %+v", w, one, two)
+		}
 		sw := accessOf(t, tt, ui.RoleSwitch, "打开自己的服务器").Bounds
-		below := sw.Y >= note.Y+note.H
-		if below != (w < 1000) {
-			t.Errorf("at %d wide, the switch at %+v, the note at %+v", w, sw, note)
-		}
-		// The controls stay on one line.
-		more := accessOf(t, tt, ui.RoleMenuButton, "自己的服务器的更多操作").Bounds
-		if d := (more.Y + more.H/2) - (sw.Y + sw.H/2); d > sw.H/2 || d < -sw.H/2 {
-			t.Errorf("at %d wide, the menu at %+v, the switch at %+v", w, more, sw)
-		}
-		if note.H > 2*note.W {
-			t.Errorf("at %d wide, what is said is squeezed: %+v", w, note)
+		note := accessOf(t, tt, ui.RoleAlert, plugin.SetupMessage).Bounds
+		if sw.Y > note.Y || sw.X+sw.W > one.X+one.W {
+			t.Errorf("at %d wide, the switch at %+v, the note at %+v, the card at %+v", w, sw, note, one)
 		}
 	}
 }
@@ -364,7 +382,7 @@ func TestCardControlsStayInside(t *testing.T) {
 	}
 }
 
-// A setting typed in and left for the search with ⌘F is kept, and the
+// A setting typed in and left for the search from the menu bar is kept, and the
 // source shown loads again: the search stays, with the focus in its field.
 func TestDraftKeptForTheSearch(t *testing.T) {
 	q := make(chan func(), 64)
@@ -388,9 +406,12 @@ func TestDraftKeptForTheSearch(t *testing.T) {
 	app.Go(core.PageSources)
 	tt := ui.NewTester(app.view, 1200, 900)
 	tt.Frame()
+	openSheet(t, tt, "自己的服务器")
 	focusField(t, tt, "API 密钥")
 	tt.Type("k")
-	tt.Key(ui.Cmd, ui.KeyF)
+	// The sheet holds ⌘F of the window; the menu bar's search, as it does.
+	app.Go(core.PageSearch)
+	app.Search.Focus = true
 	tt.Frame()
 	if p.Setting("key") != "k" {
 		t.Fatalf("not kept: %q", p.Setting("key"))
@@ -420,6 +441,7 @@ func TestDraftKeptForAPage(t *testing.T) {
 	app.Nav = []source.NavItem{{ID: "a", Title: "甲页"}, {ID: "b", Title: "乙页"}}
 	tt := ui.NewTester(app.view, 1200, 900)
 	tt.Frame()
+	openSheet(t, tt, "两页")
 	focusField(t, tt, "密钥")
 	tt.Type("v")
 	app.Go("b") // as the sidebar's 乙页 does
@@ -475,6 +497,7 @@ func TestSettingsLeftAndDevFolder(t *testing.T) {
 	app.Go(core.PageSources)
 	tt := ui.NewTester(app.view, 1100, 900)
 	tt.Frame()
+	openSheet(t, tt, "自己的服务器")
 	focusField(t, tt, "服务器地址")
 	tt.Type("nas.local")
 	app.Go(core.PageHistory)
@@ -485,6 +508,7 @@ func TestSettingsLeftAndDevFolder(t *testing.T) {
 	}
 	app.Go(core.PageSources)
 	tt.Frame()
+	openSheet(t, tt, "自己的服务器")
 	if err := tt.Click("显示API 密钥"); err != nil {
 		t.Fatal(err)
 	}
@@ -493,6 +517,7 @@ func TestSettingsLeftAndDevFolder(t *testing.T) {
 	tt.Frame()
 	app.SetTab(core.TabInstalled)
 	tt.Frame()
+	openSheet(t, tt, "自己的服务器")
 	if a := accessOf(t, tt, ui.RoleTextField, "API 密钥"); !a.Password {
 		t.Error("a password shown stays shown through Discover")
 	}

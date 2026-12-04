@@ -106,6 +106,8 @@ func (app *App) tour() {
 		shot("17-filter", 6*time.Second)
 		app.win.Update(func() { app.Col("filter").Choose(filterKey, filterValue) })
 		shot("18-filter-chosen", 6*time.Second)
+		goTo(nav[0].ID)
+		shot("18-home-resume", 3*time.Second)
 		if !hg {
 			app.win.Update(func() { app.Col("filter").Choose(filterKey, "broken") })
 			shot("19-filter-broken", 3*time.Second)

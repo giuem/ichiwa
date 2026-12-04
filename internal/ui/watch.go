@@ -7,6 +7,7 @@ import (
 
 	core "github.com/giuem/ichiwa/internal/app"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/giuem/ichiwa/internal/source"
@@ -345,7 +346,7 @@ func (app *App) stage(c *ui.Context, w *Watching, playing, full bool) {
 			})
 			if w.Boost {
 				ui.Box(c).Absolute().Top(64).Left(0).Right(0).Center().PassThrough().Children(func() {
-					ui.Row(c).Gap(5).Padding(6, 12).Radius(999).Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+					ui.Row(c).Gap(5).Padding(6, 12).Radius(999).Material(glass.Glass{Style: glass.Clear}).Children(func() {
 						sfIcon(c, "forward.fill").Size(12).Color(white)
 						ui.Text(c, fmt.Sprintf("%gx 快进中", float64(core.BoostRate))).FontSize(12.5).FontWeight(600).TextColor(white)
 					})
@@ -577,8 +578,7 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 			}
 		})
 	case w.Paused && w.Player != nil:
-		ui.Box(c).Size(76, 76).Radius(999).Background(ui.RGBA(0, 0, 0, 0.45)).Center().
-			Border(1, white.Alpha(0.15)).Children(func() {
+		ui.Box(c).Size(76, 76).Radius(999).Material(glass.Glass{Style: glass.Clear}).Center().Children(func() {
 			sfIcon(c, "play.fill").Size(30).Color(white).Margin(0, 0, 0, 4)
 		})
 	}
@@ -680,7 +680,7 @@ func volumeSymbol(vol float64) string {
 // it a little above anchor, the button that opens it.
 func popPanel(panel, anchor ui.Element) ui.Element {
 	return panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 8, 0).
-		Background(ui.RGBA(30, 30, 32, 0.97)).Border(1, white.Alpha(0.08)).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.4))
+		Material(glass.Glass{}).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.3))
 }
 
 // spokenTime is a time as screen readers should say it.

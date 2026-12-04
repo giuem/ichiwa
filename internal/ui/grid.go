@@ -17,12 +17,11 @@ const (
 type cardShape string
 
 const (
-	shapeBare    cardShape = "bare"    // nothing
-	shapeNote    cardShape = "note"    // the note
-	shapeRank    cardShape = "rank"    // the place in a ranking, and the note
-	shapeRecord  cardShape = "record"  // the source of a record
-	shapeWatched cardShape = "watched" // how much was watched, and the source
-	shapeUnder   cardShape = "under"   // something else
+	shapeBare   cardShape = "bare"   // nothing
+	shapeNote   cardShape = "note"   // the note
+	shapeRank   cardShape = "rank"   // the place in a ranking, and the note
+	shapeRecord cardShape = "record" // the source of a record
+	shapeUnder  cardShape = "under"  // something else
 )
 
 // shapeRests is about how much taller than its cover a card of each shape
@@ -30,12 +29,11 @@ const (
 // the fraction of a DIP in every font, so the grid measures a card of each
 // shape as it builds (cardGrid.rest).
 var shapeRests = map[cardShape]float32{
-	shapeBare:    cardText,
-	shapeNote:    cardText + 3 + noteLine,
-	shapeRank:    cardText + 3 + noteLine,
-	shapeRecord:  cardText + 3 + noteLine,
-	shapeWatched: cardText + 3 + watchBarHeight + 3 + noteLine,
-	shapeUnder:   cardText + 3 + noteLine,
+	shapeBare:   cardText,
+	shapeNote:   cardText + 3 + noteLine,
+	shapeRank:   cardText + 3 + noteLine,
+	shapeRecord: cardText + 3 + noteLine,
+	shapeUnder:  cardText + 3 + noteLine,
 }
 
 // shapeOf is the shape of a card with extras x.

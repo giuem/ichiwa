@@ -6,6 +6,7 @@ import (
 
 	core "github.com/giuem/ichiwa/internal/app"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/giuem/ichiwa/internal/source"
@@ -21,27 +22,79 @@ const (
 	// noteLine is the line height of the line under a card's title, so
 	// that cards of a shape are as tall in any font (cardShape).
 	noteLine = 14
+	// posterGap is the space between a card's cover and its title.
+	posterGap = 9
 	// cardText is how much taller than its cover a card with nothing
 	// under its title is: the gap and the two lines of the title.
-	cardText = 9 + 2*titleLine
-	// watchBarHeight is the height of watchBar with its margins.
-	watchBarHeight = 3 + 2*2
+	cardText = posterGap + 2*titleLine
 )
 
-// header draws a page's title row, which also drags the window.
-func (app *App) header(c *ui.Context, title, subtitle string, trailing func()) {
-	p := app.pal
-	bar := c.TitleBar()
+// header draws a page's bar and its large title, over content that does
+// not scroll; scrollPage lays out one that does in the same place.
+func (app *App) header(c *ui.Context, title, subtitle string, tools func()) {
+	app.pageHeader(c, title, subtitle, nil, tools)
+}
+
+// pageHeader is header with lead at the bar's start, as a back button.
+func (app *App) pageHeader(c *ui.Context, title, subtitle string, lead, tools func()) {
 	app.tell(c, title)
-	ui.Row(c).Padding(max(bar.Height, 28)+10, pagePad, 18, pagePad).Gap(12).AlignItems(ui.End).DragWindow().Children(func() {
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, title).FontSize(28).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
-			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(13).TextColor(p.muted)
-			}
-		})
-		if trailing != nil {
-			trailing()
+	app.pageBar(c, title, 0, false, lead, tools)
+	ui.Column(c).Padding(0, pagePad).Children(func() { app.largeTitle(c, title, subtitle) })
+}
+
+// pageBar is the bar along a page's top, which drags the window: lead,
+// the title, small, as much as shown, and tools. Frosted, it frosts what
+// scrolls under it.
+func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool, lead, tools func()) ui.Element {
+	p := app.pal
+	// Its controls line up with the window's buttons.
+	bar := ui.Row(c.Key("bar")).Height(barHeight(c)).PaddingX(pagePad - 8).
+		Gap(6).AlignItems(ui.Center).Shrink(0).DragWindow()
+	if frosted {
+		bar.Material(glass.ScrollEdge{Hard: true, Background: p.bg})
+	}
+	bar.Children(func() {
+		if lead != nil {
+			lead()
+		}
+		ui.Text(c, title).FontSize(14).Bold().TextColor(p.text).SingleLine().Grow(1).Shrink(1).
+			Margin(0, 0, 0, ternary[float32](lead != nil, 0, 8)).Opacity(shown).AccessHidden(true)
+		if tools != nil {
+			tools()
+		}
+	})
+	return bar
+}
+
+// barHeight is the height of the bar along the top of a page: the title
+// bar's, and room for the controls in it.
+func barHeight(c *ui.Context) float32 { return max(c.TitleBar().Height, 28) + 24 }
+
+// scrollPage lays a page out as macOS does: its content, the large title
+// first, scrolls under a bar along the window's top, which once the
+// content has gone under it frosts it and shows the title small. lead
+// goes at the bar's start, as a back button, and tools at its end.
+func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title string, lead, tools, body func()) {
+	app.tell(c, title)
+	bh := barHeight(c)
+	ui.Box(c.Key(key)).Grow(1).Children(func() {
+		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, pagePad, 24).ScrollbarInsets(bh, 0, 0, 0).Children(body)
+		// The large title is under the bar by 40 DIPs down. Y may be set
+		// past the end, to follow it.
+		y := min(sc.Y, sc.MaxY)
+		shown := min(max((y-24)/16, 0), 1)
+		app.pageBar(c, title, shown, y > 0.5, lead, tools).Absolute().Top(0).Left(0).Right(0)
+	})
+}
+
+// largeTitle is a page's title at the top of its content, which scrolls
+// under the page's bar.
+func (app *App) largeTitle(c *ui.Context, title, subtitle string) {
+	p := app.pal
+	ui.Column(c).Gap(4).Padding(0, 0, 18).Children(func() {
+		ui.Text(c, title).FontSize(28).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
+		if subtitle != "" {
+			ui.Text(c, subtitle).FontSize(13).TextColor(p.muted)
 		}
 	})
 }
@@ -156,6 +209,9 @@ type cardExtras struct {
 	// source is the source of a record's card, which with its ID tells it
 	// from the others (§3); "" on a page of one source.
 	source string
+	// watched is how much of a record's drama was watched, which a bar
+	// along the cover's bottom shows; 0 for no bar.
+	watched float32
 }
 
 func cardBadge(s Card) string {
@@ -194,14 +250,20 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 		b.AnimatePose(ui.Pose{Scale: 1 - 0.02*boolf(b.Pressed())}, ui.Snappy)
 		note := s.Note
 		b.Children(func() {
-			ui.Column(c).Width(width).Gap(9).Children(func() {
+			ui.Column(c).Width(width).Gap(posterGap).Children(func() {
 				poster := app.poster(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 10)
 				poster.Shadow(0, 2+8*lift, 6+18*lift, 0, p.shade.Alpha(0.10+0.16*lift)).Translate(0, -3*lift)
 				poster.Children(func() {
 					if x.badge != "" {
 						ui.Text(c, x.badge).FontSize(11).FontWeight(600).TextColor(white).
 							Padding(3, 7).Radius(6).Background(ui.RGBA(0, 0, 0, 0.5)).
-							Absolute().Left(8).Bottom(8)
+							Absolute().Left(8).Bottom(ternary[float32](x.watched > 0, 19, 8))
+					}
+					if x.watched > 0 {
+						ui.Box(c).Absolute().Left(8).Right(8).Bottom(8).Height(4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.35)).
+							Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.3)).Children(func() {
+							ui.Box(c).Height(4).Radius(2).WidthPercent(100 * x.watched).Background(p.accent)
+						})
 					}
 					// A play button that rises in under the pointer.
 					if lift > 0.01 {
@@ -211,9 +273,12 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 							Children(func() { ui.Icon(c, iconPlayFill).Size(16, 16).TextColor(white).Margin(0, 0, 0, 2) })
 					}
 				})
-				ui.Column(c).Gap(3).Children(func() {
+				// The line under a title of one line goes right under it,
+				// and the room of the second line to the bottom, so that
+				// cards of a shape are as tall.
+				ui.Column(c).Gap(3).MinHeight(shapeRests[shapeOf(s, x)] - posterGap).Children(func() {
 					fullTip(c, ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
-						FixedLineHeight(titleLine).MaxLines(2).MinHeight(2*titleLine).
+						FixedLineHeight(titleLine).MaxLines(2).
 						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick)), s.Title)
 					if x.under != nil {
 						note = x.under()
@@ -471,32 +536,51 @@ func watchBadge(r *Record) string {
 	return fmt.Sprintf("看到第%d集", r.Episode+1)
 }
 
-// watchBar draws how much of a drama was watched, under a card's title.
-func (app *App) watchBar(c *ui.Context, r *Record) {
-	p := app.pal
-	frac := float32(0)
-	if n := r.Episodes; n > 0 {
-		done := float64(r.Episode)
-		if r.Duration > 0 {
-			done += min(r.Position/r.Duration, 1)
-		}
-		frac = float32(done / float64(n))
+// watchedOf is how much of a drama r has watched, at least a sliver for
+// a drama begun.
+func watchedOf(r *Record) float32 {
+	const sliver = 0.04
+	if r.Episodes <= 0 {
+		return sliver
 	}
-	ui.Box(c).Height(watchBarHeight-2*2).Radius(2).Background(p.hairline).Margin(2, 0).Draw(func(pt *ui.Painter, rc ui.Rect) {
-		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W * min(max(frac, 0.02), 1), H: rc.H}, p.accent, 2)
-	})
+	done := float64(r.Episode)
+	if r.Duration > 0 {
+		done += min(r.Position/r.Duration, 1)
+	}
+	return min(max(float32(done/float64(r.Episodes)), sliver), 1)
+}
+
+// recordExtras is how the card of the record w shows: where it got to
+// over the cover, how far along its bottom, and its source and when
+// under the title. It opens where it got to.
+func (app *App) recordExtras(c *ui.Context, w *Record) cardExtras {
+	return cardExtras{
+		badge:   watchBadge(w),
+		watched: watchedOf(w),
+		under:   func() string { return app.recordLine(c, w.Source, ago(w)) },
+		shape:   shapeRecord,
+		onClick: func() { app.Open(w.Source, w.Card, -1) },
+		source:  w.Source,
+	}
 }
 
 func (app *App) historyPage(c *ui.Context) {
 	p := app.pal
 	all := app.Lib.Recent()
-	app.header(c, "继续观看", "从上次停下的地方接着看", nil)
+	const title, subtitle = "继续观看", "从上次停下的地方接着看"
 	if len(all) == 0 {
+		app.header(c, title, subtitle, nil)
 		app.centered(c, iconClock, "还没有观看记录", "看过的短剧会出现在这里", nil)
 		return
 	}
-	ui.Row(c).Padding(0, pagePad, 18).Children(func() {
-		choices(c, "筛选观看记录").Gap(8).Children(func() {
+	recent := core.HistoryShown(all, app.historyFilter)
+	cards := make([]Card, len(recent))
+	for i, w := range recent {
+		cards[i] = w.Card
+	}
+	app.scrollPage(c, "history", &app.shelf, title, nil, nil, func() {
+		app.largeTitle(c, title, subtitle)
+		choices(c, "筛选观看记录").Gap(8).Margin(0, 0, 18).Children(func() {
 			for i, name := range historyFilters {
 				label := fmt.Sprintf("%s %d", name, len(core.HistoryShown(all, i)))
 				on := i == app.historyFilter
@@ -506,46 +590,32 @@ func (app *App) historyPage(c *ui.Context) {
 				}
 			}
 		})
-	})
-	recent := core.HistoryShown(all, app.historyFilter)
-	if len(recent) == 0 {
-		app.centered(c, iconClock, ternary(app.historyFilter == 2, "还没有看完的剧", "没有在看的剧"), "", nil)
-		return
-	}
-	cards := make([]Card, len(recent))
-	for i, w := range recent {
-		cards[i] = w.Card
-	}
-	ui.Scroll(c.Key("history")).TrackScroll(&app.shelf).Grow(1).Padding(4, pagePad, 24).Children(func() {
+		if len(recent) == 0 {
+			ui.Text(c, ternary(app.historyFilter == 2, "还没有看完的剧", "没有在看的剧")).FontSize(13).TextColor(p.muted).Padding(40, 0).AlignSelf(ui.Center)
+			return
+		}
 		app.grid(c, gridIn{&app.shelf, "history"}, cards, func(i int, s Card) cardExtras {
 			w := recent[i]
-			return cardExtras{
-				badge: watchBadge(w),
-				under: func() string {
-					app.watchBar(c, w)
-					return app.recordLine(c, w.Source, ago(w))
-				},
-				shape: shapeWatched,
-				corner: func() {
-					x := ui.ButtonBase(c.Key("forget")).Label("移除“" + s.Title + "”的记录")
-					x.Children(func() {
-						ui.Text(c, "移除").FontSize(11).TextColor(x.AnimateColor("fg", ternary(x.Hovered(), p.accent, p.faint), quick))
-					})
-					if x.Clicked() {
-						app.Lib.Forget(w.Ref())
-					}
-				},
-				onClick: func() { app.Open(w.Source, w.Card, -1) },
-				source:  w.Source,
+			x := app.recordExtras(c, w)
+			x.corner = func() {
+				b := ui.ButtonBase(c.Key("forget")).Label("移除“" + s.Title + "”的记录")
+				b.Children(func() {
+					ui.Text(c, "移除").FontSize(11).TextColor(b.AnimateColor("fg", ternary(b.Hovered(), p.accent, p.faint), quick))
+				})
+				if b.Clicked() {
+					app.Lib.Forget(w.Ref())
+				}
 			}
+			return x
 		})
 	})
 }
 
 func (app *App) followsPage(c *ui.Context) {
 	followed := app.Lib.Followed()
-	app.header(c, "追剧", "收藏的短剧都在这里", nil)
+	const title, subtitle = "追剧", "收藏的短剧都在这里"
 	if len(followed) == 0 {
+		app.header(c, title, subtitle, nil)
 		app.centered(c, iconHeart, "还没有追的剧", "在播放页点“追剧”即可收藏", nil)
 		return
 	}
@@ -553,8 +623,9 @@ func (app *App) followsPage(c *ui.Context) {
 	for i, fl := range followed {
 		cards[i] = fl.Card
 	}
-	ui.Scroll(c.Key("follows")).Grow(1).Padding(4, pagePad, 24).Children(func() {
-		app.grid(c, gridIn{}, cards, func(i int, s Card) cardExtras {
+	app.scrollPage(c, "follows", &app.follows, title, nil, nil, func() {
+		app.largeTitle(c, title, subtitle)
+		app.grid(c, gridIn{&app.follows, "follows"}, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
 			w := app.Lib.History[fl.Ref()]
 			if w == nil {
@@ -566,16 +637,9 @@ func (app *App) followsPage(c *ui.Context) {
 					source:  fl.Source,
 				}
 			}
-			return cardExtras{
-				badge: watchBadge(w),
-				under: func() string {
-					app.watchBar(c, w)
-					return app.recordLine(c, fl.Source, ago(w))
-				},
-				shape:   shapeWatched,
-				onClick: func() { app.Open(fl.Source, fl.Card, -1) },
-				source:  fl.Source,
-			}
+			x := app.recordExtras(c, w)
+			x.onClick = func() { app.Open(fl.Source, fl.Card, -1) }
+			return x
 		})
 	})
 }

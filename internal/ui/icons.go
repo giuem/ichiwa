@@ -27,5 +27,6 @@ var (
 	iconPlus        = lucide(`<path d="M5 12h14"/><path d="M12 5v14"/>`)
 	iconMore        = lucide(`<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`)
 	iconGlobe       = lucide(`<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>`)
+	iconCopy        = lucide(`<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`)
 	iconCheck       = lucide(`<path d="M20 6 9 17l-5-5"/>`)
 )

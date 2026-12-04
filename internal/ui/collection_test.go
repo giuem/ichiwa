@@ -282,3 +282,67 @@ func TestFilterPageRefreshes(t *testing.T) {
 		t.Errorf("refresh: loaded %v, chosen %v", cs.Results.Loaded, cs.Chosen)
 	}
 }
+
+// longRow is a filter row of more options than a line of 900 takes.
+func longRow() FilterRow {
+	row := FilterRow{Key: "tag", Title: "设定", Options: []source.FilterOption{{Title: "全部"}}}
+	for i := range 60 {
+		row.Options = append(row.Options, source.FilterOption{Value: "v" + itoa(i), Title: "设定" + itoa(i)})
+	}
+	return row
+}
+
+// A row of more options than a line shows one line of them until opened,
+// and stays open while the option chosen is below the first line.
+func TestLongFilterRowFolds(t *testing.T) {
+	app := viewApp(t, lightPalette())
+	cs := app.Col("filter")
+	cs.Rows = []FilterRow{{Key: "genre", Title: "体裁", Options: []source.FilterOption{{Title: "全部"}, {Value: "a", Title: "漫剧"}}}, longRow()}
+	tt := ui.NewTester(func(c *ui.Context) { app.filterRows(c, cs) }, 900, 600)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("收起") || !tt.HasText("更多") {
+		t.Fatal("a long row isn't folded with a way to open it")
+	}
+	if n := len(occurrences(tt, "更多")); n != 1 {
+		t.Fatalf("%d rows offer more, want the long one", n)
+	}
+	folded := rowHeight(t, tt)
+	if err := tt.Click("更多设定"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("收起") || rowHeight(t, tt) <= folded {
+		t.Fatal("opening the row didn't show all its options")
+	}
+	if err := tt.Click("收起设定"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if rowHeight(t, tt) != folded {
+		t.Fatal("closing the row didn't fold it")
+	}
+	cs.Choose("tag", "v59")
+	tt.Frame()
+	tt.Frame()
+	if rowHeight(t, tt) <= folded || tt.HasText("收起") {
+		t.Fatal("the option chosen is folded away")
+	}
+}
+
+// occurrences are the texts shown that read s.
+func occurrences(tt *ui.Tester, s string) []string {
+	var out []string
+	for _, x := range tt.Texts() {
+		if x == s {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// rowHeight is the height of the 设定 row.
+func rowHeight(t *testing.T, tt *ui.Tester) float32 {
+	t.Helper()
+	return accessOf(t, tt, ui.RoleRadioGroup, "设定").Bounds.H
+}

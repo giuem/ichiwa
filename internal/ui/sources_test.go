@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,25 @@ func TestRecordsOfSameIDApart(t *testing.T) {
 			t.Fatalf("%s: opened %+v", page, app.Watch)
 		}
 		app.CloseWatch()
+	}
+}
+
+// The lines of an entry of several keep its level; a line of a log
+// written otherwise shows whole.
+func TestParseLog(t *testing.T) {
+	got := parseLog([]string{
+		"12:00:01.250 [error] 请求失败",
+		"  at fetch (index.js:3)",
+		"12:00:02.000 [info] 好了",
+		"no prefix",
+	})
+	want := []logLine{
+		{time: "12:00:01.250", level: "error", text: "请求失败"},
+		{level: "error", text: "  at fetch (index.js:3)", more: true},
+		{time: "12:00:02.000", level: "info", text: "好了"},
+		{level: "info", text: "no prefix", more: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v", got)
 	}
 }

@@ -23,32 +23,27 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 	app.Ensure(cs)
 	retry := func() { r.Err = ""; app.LoadMore(r) }
 	portrait := opened && (cs.Header != nil && cs.Header.Image != "" || cs.Card != nil && cs.Card.Image != "")
+	title, subtitle := cs.PageTitle(), ""
+	var lead, tools func()
 	if opened {
 		c.OnShortcut(0, ui.KeyEscape, app.CloseCollection)
 		c.OnShortcut(0, ui.KeyBack, app.CloseCollection)
-		bar := c.TitleBar()
-		app.tell(c, cs.PageTitle())
-		ui.Row(c).Padding(max(bar.Height, 28)+4, pagePad-8, 6).Gap(6).AlignItems(ui.Center).DragWindow().Children(func() {
-			iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(app.CloseCollection)
-			if !portrait {
-				ui.Text(c, cs.PageTitle()).FontSize(20).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
-			}
-		})
+		lead = func() { iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(app.CloseCollection) }
 	} else {
-		subtitle := ""
 		if cs.Header != nil {
 			subtitle = cs.Header.Description
 		}
-		app.header(c, cs.PageTitle(), subtitle, func() {
+		tools = func() {
 			if !cs.Ranked() && len(cs.Chosen) > 0 {
 				app.secondary(c, nil, "重置").OnClick(cs.Clear)
 			}
 			if iconButton(c, iconRefresh, 16, p.muted, "刷新").Clicked() {
 				cs.Refresh()
 			}
-		})
+		}
 	}
 	if len(r.Items) == 0 && cs.First == nil && !portrait {
+		app.pageHeader(c, title, subtitle, lead, tools)
 		switch {
 		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
 			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
@@ -62,10 +57,13 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		return
 	}
 	n, _ := columns(app.contentWidth(c))
-	ui.Scroll(c.Key("col-"+cs.ID)).TrackScroll(scrollOf(r)).Grow(1).Padding(4, pagePad, 0).Children(func() {
+	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, func() {
 		if portrait {
 			app.portraitHeader(c, cs, retry)
-		} else if h := cs.Header; h != nil {
+		} else {
+			app.largeTitle(c, title, subtitle)
+		}
+		if h := cs.Header; h != nil && !portrait {
 			facts := *h
 			if !opened {
 				facts.Description = "" // the subtitle
@@ -74,6 +72,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 				ui.Column(c).Gap(8).Margin(0, 0, 16).Children(func() { app.headerFacts(c, &facts) })
 			}
 		}
+		resumed := !opened && app.resumeShelf(c, cs, n)
 		app.filterRows(c, cs)
 		if f := cs.First; f != nil {
 			for i, sec := range f.Sections {
@@ -82,7 +81,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		}
 		switch {
 		case len(r.Items) > 0:
-			if cs.First != nil && len(cs.First.Sections) > 0 {
+			if resumed || cs.First != nil && len(cs.First.Sections) > 0 {
 				ui.Text(c, "全部").FontSize(17).Bold().TextColor(p.text).Margin(8, 0, 14).Role(ui.RoleHeading).Level(2)
 			} else if portrait {
 				ui.Text(c, "作品").FontSize(17).Bold().TextColor(p.text).Margin(30, 0, 16).Role(ui.RoleHeading).Level(2)
@@ -106,6 +105,43 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		}
 	})
 	app.pump(c, r)
+}
+
+// resumeShelf leads a source's first page with a row of its dramas begun
+// and not finished, latest first, to go on with in one click. It reports
+// whether it showed.
+func (app *App) resumeShelf(c *ui.Context, cs *Collection, n int) bool {
+	if len(app.Nav) == 0 || cs.ID != app.Nav[0].ID || len(cs.Rows) > 0 {
+		return false
+	}
+	id := app.SourceID()
+	var recs []*Record
+	for _, w := range app.Lib.Recent() {
+		if w.Source == id && !w.Done() {
+			recs = append(recs, w)
+			if len(recs) == n {
+				break
+			}
+		}
+	}
+	if len(recs) == 0 {
+		return false
+	}
+	cards := make([]Card, len(recs))
+	for i, w := range recs {
+		cards[i] = w.Card
+	}
+	p := app.pal
+	ui.Column(c.Key("resume")).Margin(0, 0, 18).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(0, 0, 12).Children(func() {
+			ui.Text(c, "继续观看").FontSize(17).Bold().TextColor(p.text).Grow(1).Role(ui.RoleHeading).Level(2)
+			app.secondary(c, nil, "全部记录").OnClick(func() { app.Go(core.PageHistory) })
+		})
+		app.grid(c, gridIn{scrollOf(&cs.Results), "resume"}, cards, func(i int, _ Card) cardExtras {
+			return app.recordExtras(c, recs[i])
+		})
+	})
+	return true
 }
 
 // cards draws the cards of a list as its layout says: a grid of covers,
@@ -235,23 +271,65 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 	})
 	ui.Column(c).Gap(6).Children(func() {
 		for _, row := range cs.Rows {
-			choices(c.Key("row-"+row.Key), row.Title).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+			line := choices(c.Key("row-"+row.Key), row.Title).Gap(4).AlignItems(ui.Start)
+			// A row of more options than a line takes shows one line of
+			// them until opened, or while its choice or the focus is below.
+			open := ui.Local(line, "open", func() bool { return false })
+			line.Children(func() {
 				key := row.Key
 				if titled {
-					ui.Text(c, row.Title).FontSize(12.5).FontWeight(600).TextColor(p.muted).Width(56).SingleLine()
+					ui.Row(c).Width(56).Height(optionHeight).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, row.Title).FontSize(12.5).FontWeight(600).TextColor(p.muted).SingleLine()
+					})
 				}
 				cur := value(row)
-				for _, o := range row.Options {
-					value := o.Value
-					optKey := value
-					if optKey == "" {
-						optKey = "all"
-					}
-					el := app.option(c.Key(optKey), o.Title, cur == value)
-					if value == "" && !strings.HasPrefix(o.Title, "全部") {
-						el.Label("全部" + o.Title)
-					}
-					el.OnClick(func() { cs.Choose(key, value) })
+				below := false
+				clip := ui.Column(c).Grow(1).Shrink(1)
+				var wrap ui.Element
+				clip.Children(func() {
+					wrap = ui.Row(c).Gap(4).Wrap()
+					wrap.Children(func() {
+						top := float32(0)
+						for i, o := range row.Options {
+							value := o.Value
+							optKey := value
+							if optKey == "" {
+								optKey = "all"
+							}
+							el := app.option(c.Key(optKey), o.Title, cur == value)
+							if value == "" && !strings.HasPrefix(o.Title, "全部") {
+								el.Label("全部" + o.Title)
+							}
+							el.OnClick(func() { cs.Choose(key, value) })
+							b := el.LayoutBounds() // the last frame's
+							if i == 0 {
+								top = b.Y
+							} else if cur == value && b.H > 0 && b.Y > top+optionHeight/2 {
+								below = true
+							}
+						}
+					})
+				})
+				tall := wrap.LayoutBounds().H > optionHeight+1
+				if !tall {
+					return
+				}
+				held := below || wrap.FocusWithin()
+				if !*open && !held {
+					clip.Height(optionHeight).ClipY()
+				}
+				if held {
+					return
+				}
+				t := ui.ButtonBase(c.Key("more")).Height(optionHeight).PaddingX(9).Gap(3).Radius(7).AlignItems(ui.Center).Shrink(0).
+					Label(ternary(*open, "收起", "更多") + row.Title).Expanded(*open)
+				pressable(t, ui.Transparent, p.hover, 0.95)
+				t.Children(func() {
+					ui.Text(c, ternary(*open, "收起", "更多")).FontSize(12.5).TextColor(p.muted).SingleLine()
+					ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(p.muted).Rotate(t.AnimateTo("turn", boolf(*open)*180, ui.Smooth))
+				})
+				if t.Clicked() {
+					*open = !*open
 				}
 			})
 		}

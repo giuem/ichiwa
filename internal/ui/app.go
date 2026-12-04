@@ -63,6 +63,7 @@ type App struct {
 	// historyFilter is the history page's filter, in historyFilters.
 	historyFilter int
 	shelf         ui.ScrollState
+	follows       ui.ScrollState
 	cardGrid      cardGrid
 	searchField   ui.Handle
 	// unavail is the record whose source is not available that the

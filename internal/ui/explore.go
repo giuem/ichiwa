@@ -33,9 +33,12 @@ func (app *App) avatar(c *ui.Context, sourceID, url, name string, size float32) 
 }
 
 // option is a choice in a row of the filter panel.
+// optionHeight is the height of an option, and so of a line of them.
+const optionHeight = 28
+
 func (app *App) option(c *ui.Context, label string, selected bool) ui.Element {
 	p := app.pal
-	b := radio(ui.ButtonBase(c).Height(28).PaddingX(11).Radius(7).Center().Label(label), selected)
+	b := radio(ui.ButtonBase(c).Height(optionHeight).PaddingX(11).Radius(7).Center().Label(label), selected)
 	rest, fg := ui.Transparent, p.muted
 	if selected {
 		rest, fg = p.accent.Alpha(0.12), p.accent
