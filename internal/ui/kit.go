@@ -186,6 +186,11 @@ func (app *App) secondary(c *ui.Context, icon *ui.SVG, label string) ui.Element 
 	return pillButton(c, icon, label, app.pal.surface, app.pal.text)
 }
 
+// tinted is the accent pill, light: an action offered beside others.
+func (app *App) tinted(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return pillButton(c, icon, label, app.pal.accent.Alpha(0.12), app.pal.accent)
+}
+
 // chip is a small pill choosing one of several options.
 func (app *App) chip(c *ui.Context, label string, selected bool) ui.Element {
 	p := app.pal
@@ -203,6 +208,28 @@ func (app *App) chip(c *ui.Context, label string, selected bool) ui.Element {
 		}
 	})
 	return b
+}
+
+// dialogPanel gives a dialog's panel the app's look, w wide at most.
+func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32, label string) {
+	p := app.pal
+	ww, _ := c.Size()
+	backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
+	panel.Width(min(w, ww-24)).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(label)
+	if p.dark {
+		panel.Border(1, p.hairline)
+	}
+}
+
+// dialogText is a dialog's explanation under its title.
+func (app *App) dialogText(c *ui.Context, text string) ui.Element {
+	return ui.Text(c, text).FontSize(13.5).LineHeight(1.5).TextColor(app.pal.muted)
+}
+
+// tag is a small label in the accent, beside what it marks.
+func (app *App) tag(c *ui.Context, text string) ui.Element {
+	p := app.pal
+	return ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12)).SingleLine()
 }
 
 // radio makes b one of a group's choices for assistive technology, inside

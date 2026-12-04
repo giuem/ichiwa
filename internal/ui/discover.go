@@ -110,7 +110,7 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 			}
 			app.pictureTile(c, info, u, 36)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				l := ui.Link(c, e.Name, repoURL(e.Repo)).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
+				l := ui.Link(c, e.Name, repoURL(e.Repo)).FontSize(14.5).FontWeight(600).TextColor(p.text).SingleLine()
 				tooltip(c, l, "在浏览器里打开仓库")
 				ui.Text(c, owner).FontSize(12).TextColor(p.muted).SingleLine()
 			})
@@ -120,7 +120,7 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 			desc = e.Repo
 		}
 		fullTip(c, ui.Text(c, desc).FontSize(12.5).TextColor(p.muted).LineHeight(1.4).Lines(2, 2).Grow(1), desc)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(34).Children(func() {
 			ui.Text(c, "版本 "+e.Version).FontSize(12).TextColor(p.faint).Grow(1).Shrink(1).MinWidth(0).SingleLine()
 			status := func(icon *ui.SVG, text string) {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -138,22 +138,11 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 			case st.Preparing == e.Repo:
 				status(nil, "正在下载…")
 			default:
-				pillButton(c.Key("install"), nil, "安装", p.accent.Alpha(0.12), p.accent).Height(30).Label("安装" + e.Name).
+				app.tinted(c.Key("install"), nil, "安装").Label("安装" + e.Name).
 					Disabled(st.Busy()).OnClick(func() { app.PrepareInstall(e.Repo) })
 			}
 		})
 	})
-}
-
-// dialogPanel gives a dialog's panel the app's look, w wide at most.
-func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32, label string) {
-	p := app.pal
-	ww, _ := c.Size()
-	backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-	panel.Width(min(w, ww-24)).Radius(16).Background(p.bg).Padding(24).Gap(10).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(label)
-	if p.dark {
-		panel.Border(1, p.hairline)
-	}
 }
 
 // repoDialog installs from a repository on GitHub: a field, which Enter
@@ -181,7 +170,7 @@ func (app *App) repoDialog(c *ui.Context) {
 	ui.DialogBase(c.Key("repo-dialog"), &st.RepoOpen, func(backdrop, panel ui.Element) {
 		app.dialogPanel(c, backdrop, panel, 420, "从 GitHub 安装")
 		ui.Text(c, "从 GitHub 安装").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
-		ui.Text(c, "填入插件的仓库，owner/repo 或仓库的地址。装之前会列出它要访问的网站，你同意了才装。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
+		app.dialogText(c, "填入插件的仓库，owner/repo 或仓库的地址。装之前会列出它要访问的网站，你同意了才装。")
 		in := ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").AutoFocus().
 			Invalid(st.PrepareErr != "").Margin(4, 0, 0)
 		if in.Submitted() {
@@ -210,7 +199,7 @@ func (app *App) devDialog(c *ui.Context) {
 	ui.DialogBase(c.Key("dev-dialog"), &app.src.devOpen, func(backdrop, panel ui.Element) {
 		app.dialogPanel(c, backdrop, panel, 460, "开发者模式")
 		ui.Text(c, "开发者模式").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
-		ui.Text(c, "从本机的文件夹加载正在开发的片源插件，文件改动后自动重新加载。开着时，它在“已安装”的最上面。").FontSize(13).LineHeight(1.5).TextColor(p.muted)
+		app.dialogText(c, "从本机的文件夹加载正在开发的片源插件，文件改动后自动重新加载。开着时，它在“已安装”的最上面。")
 		if app.Dev.Dir != "" {
 			ui.Column(c).Gap(4).Padding(12, 14).Radius(12).Background(p.surface).Margin(4, 0, 0).Children(func() {
 				ui.Text(c, "文件夹").FontSize(11.5).FontWeight(600).TextColor(p.muted)

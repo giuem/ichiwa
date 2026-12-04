@@ -692,14 +692,9 @@ func (app *App) unavailableDialog(c *ui.Context) {
 		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源现在没有安装，暂时打不开。观看记录会一直保留。", u.Title, u.Name)
 	}
 	ui.DialogBase(c, &app.unavailOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(400).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
-			Label("片源不可用")
-		if p.dark {
-			panel.Border(1, p.hairline)
-		}
+		app.dialogPanel(c, backdrop, panel, 400, "片源不可用")
 		ui.Text(c, "片源不可用").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
-		ui.Text(c, detail).FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
+		app.dialogText(c, detail)
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
 			app.secondary(c, nil, "好").OnClick(func() { app.Unavailable = nil })
 			if !u.Installed && u.Repo != "" {

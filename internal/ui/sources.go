@@ -88,7 +88,7 @@ func (app *App) sourceSwitch(c *ui.Context) {
 		pressable(b, ui.Transparent, p.hover, 0.98)
 		b.Children(func() {
 			ui.Box(c).Size(24, 24).Radius(7).Center().Background(p.accent.Alpha(0.12)).Children(func() {
-				ui.Text(c, "+").FontSize(16).Bold().TextColor(p.accent)
+				ui.Icon(c, iconPlus).Size(14, 14).TextColor(p.accent)
 			})
 			ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(p.text).Grow(1).SingleLine()
 		})

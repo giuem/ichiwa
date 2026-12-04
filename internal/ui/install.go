@@ -128,13 +128,11 @@ func (app *App) offerDialog(c *ui.Context) {
 	hosts := orderHosts(m.Permissions(), o.Added)
 	// In a small window the hosts scroll and shrink, so that the buttons
 	// stay in view.
-	w, h := c.Size()
+	_, h := c.Size()
 	ui.DialogBase(c, &st.OfferOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(min(460, w-24)).MaxHeight(h-24).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
-		if p.dark {
-			panel.Border(1, p.hairline)
-		}
+		// Its parts run to the edges, each padded on its own.
+		app.dialogPanel(c, backdrop, panel, 460, title)
+		panel.MaxHeight(h - 24).Padding(0).Gap(0)
 		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
@@ -211,7 +209,7 @@ func (app *App) offerDialog(c *ui.Context) {
 							ui.Row(c.Key("host-" + h)).Gap(8).AlignItems(ui.Center).Role(ui.RoleListItem).Children(func() {
 								ui.Text(c, plugin.PermissionLabel(h, m)).FontSize(12.5).TextColor(p.text).SingleLine().Selectable()
 								if slices.Contains(o.Added, h) {
-									ui.Text(c, "新增").FontSize(10.5).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
+									app.tag(c, "新增")
 								}
 							})
 						}
@@ -286,15 +284,9 @@ func (app *App) uninstallDialog(c *ui.Context) {
 	p := app.pal
 	name := app.SourceName(id)
 	ui.DialogBase(c, &app.uninstallOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		w, _ := c.Size()
-		panel.Width(min(400, w-24)).Radius(16).Background(p.bg).Padding(24).Gap(12).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
-			Label("卸载" + name)
-		if p.dark {
-			panel.Border(1, p.hairline)
-		}
+		app.dialogPanel(c, backdrop, panel, 400, "卸载"+name)
 		ui.Text(c, "卸载 "+name+"？").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
-		ui.Text(c, "插件和它保存的数据会删掉；观看记录和追剧保留，重新安装后接上。").FontSize(13.5).LineHeight(1.5).TextColor(p.muted)
+		app.dialogText(c, "插件和它保存的数据会删掉；观看记录和追剧保留，重新安装后接上。")
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
 			app.secondary(c, nil, "取消").OnClick(func() { app.uninstallAsk, app.uninstallOpen = "", false })
 			app.primary(c, nil, "卸载").OnClick(func() {

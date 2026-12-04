@@ -281,12 +281,9 @@ func (app *App) updateDialog(c *ui.Context) {
 	}
 	p := app.pal
 	d := ui.DialogBase(c, &u.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(440).Radius(16).Background(p.bg).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).
-			Label("发现新版本 " + u.up.Version)
-		if p.dark {
-			panel.Border(1, p.hairline)
-		}
+		// Its parts run to the edges, each padded on its own.
+		app.dialogPanel(c, backdrop, panel, 440, "发现新版本 "+u.up.Version)
+		panel.Padding(0).Gap(0)
 		ui.Row(c).Padding(24, 24, 18).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Image(c, logo).Size(56, 56).Margin(-4, -4, -4, -4)
 			ui.Column(c).Gap(5).Grow(1).Children(func() {
@@ -308,8 +305,7 @@ func (app *App) updateDialog(c *ui.Context) {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, n.version).FontSize(12.5).FontWeight(600).TextColor(p.text)
 								if i == 0 {
-									ui.Text(c, "最新").FontSize(10.5).FontWeight(600).TextColor(p.accent).
-										Padding(1, 6).Radius(999).Background(p.accent.Alpha(0.12))
+									app.tag(c, "最新")
 								}
 							})
 						}

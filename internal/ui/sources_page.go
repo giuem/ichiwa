@@ -176,8 +176,8 @@ func (app *App) installedTab(c *ui.Context) {
 		}
 		if len(all) == 0 && len(recs) == 0 && app.Dev.Dir == "" {
 			ui.Column(c).Gap(12).Padding(48, 0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "还没有安装片源").FontSize(14).FontWeight(600).TextColor(p.text)
-				ui.Text(c, "在“发现”里找一个装上，或者用右上角的 + 从 GitHub、本机安装。").FontSize(12.5).TextColor(p.muted).TextAlign(ui.Center)
+				ui.Text(c, "还没有安装片源").FontSize(16).Bold().TextColor(p.text)
+				ui.Text(c, "在“发现”里找一个装上，或者用右上角的 + 从 GitHub、本机安装。").FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
 				app.primary(c.Key("discover"), nil, "去发现").OnClick(func() { app.SetTab(core.TabDiscover) })
 			})
 			return
@@ -258,7 +258,7 @@ func (app *App) cardAbout(c *ui.Context, name, version, badge, from, fromTail, r
 			ui.Text(c, version).FontSize(12).TextColor(p.faint).SingleLine().Shrink(0)
 		}
 		if badge != "" {
-			ui.Text(c, badge).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12)).Shrink(0)
+			app.tag(c, badge).Shrink(0)
 		}
 	})
 	if from != "" || signedIn != "" {
@@ -414,7 +414,7 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 			}
 			if update {
 				v := st.Updates[id].Manifest().Version
-				pillButton(c.Key("update"), nil, "更新到 "+v, app.pal.accent.Alpha(0.12), app.pal.accent).
+				app.tinted(c.Key("update"), nil, "更新到 "+v).
 					Label("把" + info.Name + "更新到 " + v).Disabled(st.Busy()).OnClick(func() { app.ConfirmUpdate(id) })
 			}
 		}
@@ -706,7 +706,7 @@ func (app *App) settingsDialog(c *ui.Context) {
 				ui.Text(c, "设置").FontSize(12.5).TextColor(p.muted)
 			})
 		})
-		ui.Box(c).Height(1).Background(p.hairline)
+		ui.Box(c).Height(1).Margin(0, -24).Background(p.hairline)
 		ui.Scroll(c.Key("fields")).MaxHeight(420).Shrink(1).Children(func() {
 			ui.Column(c).Gap(18).Padding(2).Children(func() {
 				for _, set := range plug.Manifest().Settings {

@@ -364,7 +364,7 @@ func (app *App) portraitHeader(c *ui.Context, cs *Collection, retry func()) {
 			app.poster(c, app.SourceID(), image, name, 10).Width(96).Shrink(0)
 		}
 		ui.Column(c).Grow(1).Shrink(1).Gap(8).Children(func() {
-			ui.Text(c, name).FontSize(26).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
+			ui.Text(c, name).FontSize(28).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 			r := &cs.Results
 			switch info := cs.Header; {
 			case info == nil && cs.First == nil && r.Err != "":

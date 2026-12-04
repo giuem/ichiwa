@@ -59,18 +59,14 @@ func (app *App) signInDialog(c *ui.Context) {
 		if backdrop.Clicked() {
 			st.open = true
 		}
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(max(360, st.qrSide+72)).Radius(16).Background(p.bg).Padding(24).Gap(14).AlignItems(ui.Center).
-			Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, 0.3)).Label(title)
-		if p.dark {
-			panel.Border(1, p.hairline)
-		}
+		app.dialogPanel(c, backdrop, panel, max(360, st.qrSide+72), title)
+		panel.Gap(14).AlignItems(ui.Center)
 		ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		switch {
 		case si.Err != "":
 			ui.Text(c, "登录失败："+si.Err).FontSize(13.5).LineHeight(1.5).TextColor(p.text).Role(ui.RoleAlert).TextAlign(ui.Center)
 		case si.Web:
-			ui.Text(c, "在打开的窗口里登录。登录完成后窗口会自动关闭。").FontSize(13.5).LineHeight(1.5).TextColor(p.muted).TextAlign(ui.Center)
+			app.dialogText(c, "在打开的窗口里登录。登录完成后窗口会自动关闭。").TextAlign(ui.Center)
 		default:
 			if st.qr != nil {
 				// A white square with a margin, as phones read it best.
@@ -84,7 +80,7 @@ func (app *App) signInDialog(c *ui.Context) {
 			if text == "" {
 				text = "正在登录…"
 			}
-			ui.Text(c, text).FontSize(13.5).LineHeight(1.5).TextColor(p.muted).TextAlign(ui.Center)
+			app.dialogText(c, text).TextAlign(ui.Center)
 		}
 		ui.Row(c).Gap(10).Justify(ui.End).Margin(4, 0, 0).AlignSelf(ui.Stretch).Children(func() {
 			if si.Err != "" {
