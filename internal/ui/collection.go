@@ -193,8 +193,6 @@ func (app *App) hero(c *ui.Context, title string, s Card) {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).ObjectPosition(0.5, 0.3).
 					Scale(1.25, 1.25).Blur(40).Opacity(in)
 			}
-			// The backdrop melts into the page: under the text at the
-			// start, and along the bottom.
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 				{Color: p.bg.Alpha(0.7), At: 0}, {Color: p.bg.Alpha(0.4), At: 0.5}, {Color: p.bg.Alpha(0.1), At: 1},
 			}})
@@ -233,7 +231,6 @@ func (app *App) hero(c *ui.Context, title string, s Card) {
 					}
 					following := app.Lib.Following(source.Ref{Source: src, ID: s.ID})
 					icon, label := ternary(following, iconCheck, iconPlus), ternary(following, "已追剧", "追剧")
-					// Glass in the dark, frost in the light.
 					var follow ui.Element
 					if p.dark {
 						follow = clearButton(c.Key("follow"), icon, label, p.text)

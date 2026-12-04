@@ -292,8 +292,6 @@ func (app *App) navItem(c *ui.Context, icon *ui.SVG, label, page string, count i
 	if count > 0 {
 		b.Description(fmt.Sprintf("%d部", count))
 	}
-	// The page shown is raised on a card of its own, marked in the accent
-	// at its start.
 	raised := ternary(p.dark, p.surface, p.elevated)
 	bg := ui.Transparent
 	switch {

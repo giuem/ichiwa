@@ -289,8 +289,8 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 				poster.Shadow(0, 2+10*lift, 8+18*lift, -2, p.shade.Alpha(0.35+0.65*lift)).
 					Shadow(0, 12*lift, 30*lift, -10, p.glow.Alpha(0.7*lift)).Translate(0, -2*lift)
 				poster.Children(func() {
-					// What shows over the picture sits on a shade along its
-					// bottom, which comes with the picture.
+					// The shade comes in with the picture: on a cover still
+					// loading it would be a smear.
 					if (x.badge != "" || x.watched > 0) && in > 0 {
 						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).HeightPercent(42).Gradient(ui.Transparent, black.Alpha(0.72), 180).Opacity(in)
 					}

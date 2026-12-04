@@ -881,8 +881,6 @@ func (app *App) episodes(c *ui.Context, w *Watching) {
 				if current {
 					cell.Current(ui.CurrentItem)
 				}
-				// The episode playing is lit in the accent; those watched
-				// sink toward the panel.
 				rest := p.surface
 				if done {
 					rest = p.surface.Mix(p.panel, 0.6)

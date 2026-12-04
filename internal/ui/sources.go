@@ -99,7 +99,6 @@ func (app *App) sourceSwitch(c *ui.Context) {
 	}
 	info := app.Src.Info()
 	name := app.sourceName(app.Src)
-	// A card, as what the pages below belong to.
 	b := ui.ButtonBase(c.Key("source")).Height(46).PaddingX(10).Gap(10).Radius(12).AlignItems(ui.Center).Justify(ui.Start).
 		Label("片源："+name).Description("切换片源").Border(1, p.hairline).Margin(0, 0, 4)
 	card := ternary(p.dark, p.panel, p.elevated.Alpha(0.7))
