@@ -58,14 +58,18 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 	}
 	n, _ := columns(app.contentWidth(c))
 	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, func() {
-		if portrait {
+		feature := ternary(opened, nil, app.featured(cs))
+		switch {
+		case portrait:
 			app.portraitHeader(c, cs, retry)
-		} else {
+		case feature != nil:
+			app.hero(c, title, *feature)
+		default:
 			app.largeTitle(c, title, subtitle)
 		}
 		if h := cs.Header; h != nil && !portrait {
 			facts := *h
-			if !opened {
+			if !opened && feature == nil {
 				facts.Description = "" // the subtitle
 			}
 			if len(facts.Meta) > 0 || facts.Description != "" {
@@ -111,7 +115,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 // and not finished, latest first, to go on with in one click. It reports
 // whether it showed.
 func (app *App) resumeShelf(c *ui.Context, cs *Collection, n int) bool {
-	if len(app.Nav) == 0 || cs.ID != app.Nav[0].ID || len(cs.Rows) > 0 {
+	if !app.firstPage(cs) {
 		return false
 	}
 	id := app.SourceID()
@@ -142,6 +146,113 @@ func (app *App) resumeShelf(c *ui.Context, cs *Collection, n int) bool {
 		})
 	})
 	return true
+}
+
+// firstPage tells cs is a source's first page, unfiltered: the page it
+// opens on, which a hero and the dramas to go on with lead.
+func (app *App) firstPage(cs *Collection) bool {
+	return len(app.Nav) > 0 && cs.ID == app.Nav[0].ID && len(cs.Rows) == 0
+}
+
+// featured is the card a source's first page features in its hero: the
+// first of its first section, or of its list; nil on any other page, or
+// for a person, round.
+func (app *App) featured(cs *Collection) *Card {
+	if !app.firstPage(cs) {
+		return nil
+	}
+	var s Card
+	switch {
+	case cs.First != nil && len(cs.First.Sections) > 0 && len(cs.First.Sections[0].Items) > 0:
+		s = cs.First.Sections[0].Items[0]
+	case len(cs.Results.Items) > 0:
+		s = cs.Results.Items[0]
+	default:
+		return nil
+	}
+	if s.Shape == source.ShapeCircle {
+		return nil
+	}
+	return &s
+}
+
+// hero leads a source's first page with the card s, over its cover
+// blurred and melting into the page: the page's title above it, what it
+// says, and buttons to play it and to follow it. It runs under the
+// page's bar, to the content's edges.
+func (app *App) hero(c *ui.Context, title string, s Card) {
+	p := app.pal
+	_, wh := c.Size()
+	bh := barHeight(c)
+	height := min(440, max(340, 0.55*wh))
+	wide := app.contentWidth(c) >= 560
+	src := app.SourceID()
+	bmp := app.posters.Get(src, s.Image)
+	media := s.Kind != source.CardCollection
+	ui.Box(c.Key("hero")).Height(height).Margin(-bh, -pagePad, 26).Children(func() {
+		back := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().Gradient(p.accentSoft, p.bg, 160)
+		in := artIn(back, bmp)
+		back.Children(func() {
+			if bmp != nil {
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).ObjectPosition(0.5, 0.3).
+					Scale(1.25, 1.25).Blur(40).Opacity(in)
+			}
+			// The backdrop melts into the page: under the text at the
+			// start, and along the bottom.
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+				{Color: p.bg.Alpha(0.7), At: 0}, {Color: p.bg.Alpha(0.4), At: 0.5}, {Color: p.bg.Alpha(0.1), At: 1},
+			}})
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: p.bg.Alpha(0.45), At: 0}, {Color: p.bg.Alpha(0), At: 0.3}, {Color: p.bg.Alpha(0.3), At: 0.6},
+				{Color: p.bg.Alpha(0.65), At: 0.76}, {Color: p.bg.Alpha(0.9), At: 0.9}, {Color: p.bg, At: 1},
+			}})
+		})
+		ui.Row(c).Absolute().Top(bh + 6).Left(pagePad).Right(pagePad).Bottom(30).Gap(30).AlignItems(ui.End).Children(func() {
+			if wide {
+				app.poster(c, src, s.Image, s.Title, 14).Width((height-bh-36)*cover).Shrink(0).
+					Shadow(0, 24, 50, -12, p.shade.Alpha(1.5)).Shadow(0, 10, 36, -14, p.glow)
+			}
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(10).Padding(0, 0, 4).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(18, 2).Radius(1).Gradient(p.accent, p.accent2, 90)
+					ui.Text(c, title).FontSize(11.5).FontWeight(700).LetterSpacing(2.5).TextColor(p.accent).SingleLine().
+						Role(ui.RoleHeading).Level(1)
+				})
+				fullTip(c, ui.Text(c, s.Title).FontSize(ternary[float32](wide, 32, 24)).FontWeight(800).LineHeight(1.22).
+					MaxLines(2).TextColor(p.text).MaxWidth(640), s.Title)
+				if len(s.Badges) > 0 || s.Note != "" {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						for i, b := range s.Badges {
+							app.fact(c.Key(i), b)
+						}
+						if s.Note != "" {
+							ui.Text(c, s.Note).FontSize(12.5).TextColor(p.muted).SingleLine()
+						}
+					})
+				}
+				if s.Subtitle != "" {
+					ui.Text(c, s.Subtitle).FontSize(13.5).LineHeight(1.6).TextColor(p.muted).MaxLines(ternary(wide, 3, 2)).MaxWidth(600)
+				}
+				ui.Row(c).Gap(10).Margin(8, 0, 0).Wrap().Children(func() {
+					app.primary(c.Key("play"), ternary(media, iconPlayFill, nil), ternary(media, "立即播放", "打开")).
+						Description(s.Title).OnClick(func() { app.openCard(src, s) })
+					if !media {
+						return
+					}
+					following := app.Lib.Following(source.Ref{Source: src, ID: s.ID})
+					icon, label := ternary(following, iconCheck, iconPlus), ternary(following, "已追剧", "追剧")
+					// Glass in the dark, frost in the light.
+					var follow ui.Element
+					if p.dark {
+						follow = clearButton(c.Key("follow"), icon, label, p.text)
+					} else {
+						follow = pillButton(c.Key("follow"), icon, label, white.Alpha(0.65), p.text).Border(1, p.hairline)
+					}
+					follow.Description(s.Title).OnClick(func() { app.ToggleFollow(src, s) })
+				})
+			})
+		})
+	})
 }
 
 // cards draws the cards of a list as its layout says: a grid of covers,

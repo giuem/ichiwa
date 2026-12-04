@@ -346,3 +346,55 @@ func rowHeight(t *testing.T, tt *ui.Tester) float32 {
 	t.Helper()
 	return accessOf(t, tt, ui.RoleRadioGroup, "设定").Bounds.H
 }
+
+// A source's first page leads with its first card in a hero: the page's
+// title is the page's heading, once, and the hero's buttons follow the
+// card and play it. A filtered page shows its title as usual.
+func TestFirstPageHero(t *testing.T) {
+	app := collectionApp(t, &sourcetest.Source{InfoData: source.Info{ID: "a"}}, func(func()) {})
+	app.Nav = []source.NavItem{{ID: "home", Title: "推荐"}}
+	app.Page = "home"
+	cs := app.Col("home")
+	cs.Results.Loaded, cs.Results.More = true, false
+	cs.Results.Items = []Card{{Kind: source.CardMedia, ID: "m1", Title: "好剧", Subtitle: "一部好剧的简介"}}
+	tt := ui.NewTester(app.content, 1100, 700)
+	tt.Frame()
+	if a := accessOf(t, tt, ui.RoleHeading, "推荐"); a.Level != 1 {
+		t.Errorf("the page's title is at level %d", a.Level)
+	}
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "推荐" {
+			n++
+		}
+	}
+	if n != 2 { // the hero's, and the bar's, small
+		t.Errorf("the title shows %d times", n)
+	}
+	if !tt.HasText("一部好剧的简介") {
+		t.Error("the hero leaves out what the card says")
+	}
+	if err := tt.Click("追剧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !app.Lib.Following(source.Ref{Source: "a", ID: "m1"}) {
+		t.Error("the hero's 追剧 didn't follow the drama")
+	}
+	accessOf(t, tt, ui.RoleButton, "已追剧")
+	if err := tt.Click("立即播放"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if app.Watch == nil || app.Watch.Show.ID != "m1" {
+		t.Error("the hero's 立即播放 didn't open the drama")
+	}
+	app.CloseWatch()
+
+	cs.Rows = []FilterRow{{Key: "k", Title: "题材", Options: []source.FilterOption{{Title: "全部"}, {Value: "v", Title: "甜宠"}}}}
+	tt.Frame()
+	if _, ok := tt.Access("立即播放"); ok {
+		t.Error("a page with filters shows the hero")
+	}
+	accessOf(t, tt, ui.RoleHeading, "推荐")
+}

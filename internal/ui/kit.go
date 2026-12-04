@@ -268,6 +268,14 @@ func (app *App) tag(c *ui.Context, text string) ui.Element {
 	return ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accentSoft).SingleLine()
 }
 
+// fact is a small quiet tag, a fact about what it is beside, which reads
+// on a surface as well as over a picture.
+func (app *App) fact(c *ui.Context, text string) ui.Element {
+	p := app.pal
+	return ui.Text(c, text).FontSize(11.5).FontWeight(500).TextColor(p.muted).Padding(2, 8).Radius(6).
+		Background(p.text.Alpha(0.06)).Border(1, p.hairline).SingleLine()
+}
+
 // radio makes b one of a group's choices for assistive technology, inside
 // a choices row.
 func radio(b ui.Element, on bool) ui.Element { return b.Role(ui.RoleRadio).Checked(on) }
