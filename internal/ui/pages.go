@@ -162,12 +162,17 @@ func (app *App) contentWidth(c *ui.Context) float32 {
 // poster draws a cover of the source sourceID, fading it in over a placeholder as it loads. It is
 // always beside the title, so assistive technology skips it.
 func (app *App) poster(c *ui.Context, sourceID, url, title string, radius float32) ui.Element {
+	return app.cover(c, sourceID, url, title, radius, 1)
+}
+
+// cover is poster with its picture zoomed in by zoom within its frame.
+func (app *App) cover(c *ui.Context, sourceID, url, title string, radius, zoom float32) ui.Element {
 	p := app.pal
 	box := ui.Box(c).AspectRatio(cover).Radius(radius).Clip()
 	bmp := app.posters.Get(sourceID, url)
 	in := artIn(box, bmp)
 	if in < 1 {
-		box.Background(p.surface)
+		box.Gradient(p.surface, p.panel, 160)
 	}
 	box.Children(func() {
 		if in < 1 {
@@ -179,6 +184,9 @@ func (app *App) poster(c *ui.Context, sourceID, url, title string, radius float3
 			img := ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
 			if in < 1 {
 				img.Opacity(in)
+			}
+			if zoom != 1 {
+				img.Scale(zoom, zoom)
 			}
 		}
 	})
@@ -248,28 +256,35 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 		hover := b.Hovered() || b.FocusVisible()
 		lift := b.AnimateTo("lift", boolf(hover), ui.Smooth)
 		b.AnimatePose(ui.Pose{Scale: 1 - 0.02*boolf(b.Pressed())}, ui.Snappy)
+		zoom := float32(1)
+		if !c.Preferences().ReduceMotion {
+			zoom += 0.06 * lift
+		}
 		note := s.Note
 		b.Children(func() {
 			ui.Column(c).Width(width).Gap(posterGap).Children(func() {
-				poster := app.poster(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 10)
-				poster.Shadow(0, 2+8*lift, 6+18*lift, 0, p.shade.Alpha(0.10+0.16*lift)).Translate(0, -3*lift)
+				poster := app.cover(c, ternary(x.source != "", x.source, app.SourceID()), s.Image, s.Title, 12, zoom)
+				poster.Shadow(0, 2+10*lift, 8+18*lift, -2, p.shade.Alpha(0.35+0.65*lift)).
+					Shadow(0, 12*lift, 30*lift, -10, p.glow.Alpha(0.7*lift)).Translate(0, -2*lift)
 				poster.Children(func() {
+					// What shows over the cover sits on a shade along its bottom.
+					if x.badge != "" || x.watched > 0 {
+						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).HeightPercent(42).Gradient(ui.Transparent, black.Alpha(0.72), 180)
+					}
 					if x.badge != "" {
-						ui.Text(c, x.badge).FontSize(11).FontWeight(600).TextColor(white).
-							Padding(3, 7).Radius(6).Background(ui.RGBA(0, 0, 0, 0.5)).
-							Absolute().Left(8).Bottom(ternary[float32](x.watched > 0, 19, 8))
+						ui.Text(c, x.badge).FontSize(11.5).FontWeight(600).LetterSpacing(0.3).TextColor(white).SingleLine().
+							Absolute().Left(10).Right(10).Bottom(ternary[float32](x.watched > 0, 11, 9))
 					}
 					if x.watched > 0 {
-						ui.Box(c).Absolute().Left(8).Right(8).Bottom(8).Height(4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.35)).
-							Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.3)).Children(func() {
-							ui.Box(c).Height(4).Radius(2).WidthPercent(100 * x.watched).Background(p.accent)
+						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(white.Alpha(0.24)).Children(func() {
+							ui.Box(c).Height(3).WidthPercent(100*x.watched).Gradient(p.accent, p.accent2, 90)
 						})
 					}
 					// A play button that rises in under the pointer.
 					if lift > 0.01 {
-						ui.Box(c).Size(40, 40).Radius(999).Background(p.accent).Center().
-							Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.3)).
-							Absolute().Right(10).Bottom(10).Opacity(lift).Scale(0.7+0.3*lift, 0.7+0.3*lift).
+						ui.Box(c).Size(40, 40).Radius(999).Gradient(p.accent, p.accent2, 135).Center().
+							Shadow(0, 6, 16, -2, p.glow).
+							Absolute().Right(10).Bottom(ternary[float32](x.watched > 0, 13, 10)).Opacity(lift).Scale(0.7+0.3*lift, 0.7+0.3*lift).
 							Children(func() { ui.Icon(c, iconPlayFill).Size(16, 16).TextColor(white).Margin(0, 0, 0, 2) })
 					}
 				})
@@ -278,8 +293,7 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 				// cards of a shape are as tall.
 				ui.Column(c).Gap(3).MinHeight(shapeRests[shapeOf(s, x)] - posterGap).Children(func() {
 					fullTip(c, ui.Text(c, s.Title).FontSize(13.5).FontWeight(600).
-						FixedLineHeight(titleLine).MaxLines(2).
-						TextColor(b.AnimateColor("title", ternary(hover, p.accent, p.text), quick)), s.Title)
+						FixedLineHeight(titleLine).MaxLines(2).TextColor(p.text), s.Title)
 					if x.under != nil {
 						note = x.under()
 					} else if s.Note != "" {
@@ -311,7 +325,7 @@ func (app *App) skeletonGrid(c *ui.Context, rows int) {
 			ui.Row(c.Key(r)).Gap(cardGap).Children(func() {
 				for i := range n {
 					ui.Column(c.Key(i)).Width(w).Gap(9).Children(func() {
-						s.bone(c, 10).AspectRatio(cover)
+						s.bone(c, 12).AspectRatio(cover)
 						// Two title lines, as tall as a card's title.
 						ui.Column(c).Height(2*titleLine).Gap(5).Padding(2, 0).Children(func() {
 							s.bone(c, 4).Height(13).WidthPercent(92)
