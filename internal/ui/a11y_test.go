@@ -240,6 +240,12 @@ func TestSourcePagesSpeak(t *testing.T) {
 	app.Search.Suggests, app.Search.SuggestFor, app.Search.Query = []string{"兔子", "兔子二"}, "兔", "兔"
 	tt = ui.NewTester(app.content, 1000, 700)
 	tt.Frame()
+	if _, ok := tt.Access("搜索建议"); ok {
+		t.Error("the suggestions show while the field is not in use")
+	}
+	app.Search.Focus = true
+	tt.Frame()
+	tt.Frame()
 	accessOf(t, tt, ui.RoleList, "搜索建议")
 	if err := tt.Click("兔子二"); err != nil {
 		t.Fatal(err)

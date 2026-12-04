@@ -355,7 +355,10 @@ func (app *App) stage(c *ui.Context, w *Watching, playing, full bool) {
 		})
 
 		// Title bar.
-		ui.Row(c).Padding(max(bar.Height, 28)/2-2, bar.Right+14, 34, bar.Left+14).Gap(8).DragWindow().
+		// The back button follows the window's buttons, centered on their
+		// line; without them, as in full screen, it keeps off the corner.
+		barH, lead := max(bar.Height, 44), ternary[float32](bar.Left > 0, bar.Left+4, 14)
+		ui.Row(c).Height(barH+34).Padding(0, bar.Right+14, 34, lead).Gap(6).AlignItems(ui.Center).DragWindow().
 			Gradient(ui.RGBA(0, 0, 0, 0.7), ui.Transparent, 180).Opacity(max(show, boolf(!playing))).
 			Children(func() {
 				if symbolButton(c, "chevron.left", 15, white, "返回 (Esc)").KeyShortcuts(0, ui.KeyEscape).Clicked() {

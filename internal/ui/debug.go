@@ -85,7 +85,7 @@ func (app *App) tour() {
 		}
 		goTo(core.PageSearch)
 		shot("10-search", 5*time.Second)
-		app.win.Update(func() { app.Search.Query = query[:3]; app.Typed(query[:3]) })
+		app.win.Update(func() { app.Search.Query, app.Search.Focus = query[:3], true; app.Typed(query[:3]) })
 		shot("11-suggest", 3*time.Second)
 		app.win.Update(func() { app.Search.Query = query; app.RunSearch(query) })
 		shot("12-results", 6*time.Second)

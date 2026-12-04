@@ -418,9 +418,24 @@ func (app *App) searchPage(c *ui.Context) {
 		if f.Changed() {
 			app.Typed(s.Query)
 		}
-		if len(s.Suggests) > 0 && s.SuggestFor == strings.TrimSpace(s.Query) {
-			ui.Column(c.Key("suggests")).MaxWidth(560).Margin(6, 0, 0).Padding(4).Radius(10).Background(p.surface).
-				Role(ui.RoleList).Label("搜索建议").Children(func() {
+		if f.FocusWithin() {
+			app.suggestsOpen = true
+		}
+		if !app.suggestsOpen || len(s.Suggests) == 0 || s.SuggestFor != strings.TrimSpace(s.Query) {
+			return
+		}
+		c.OnShortcut(0, ui.KeyEscape, func() { app.suggestsOpen = false })
+		// Over the page, below the field, as wide as it.
+		w := f.Bounds().W
+		ui.Overlay(c, func() {
+			list := ui.Column(c.Key("suggests")).Width(ternary[float32](w > 0, w, 560)).Padding(5).Radius(12).Background(p.elevated).
+				Border(1, p.hairline).Shadow(0, 12, 32, 0, p.shade).
+				AttachTo(f, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).
+				Role(ui.RoleList).Label("搜索建议")
+			if list.PressedOutside() {
+				app.suggestsOpen = false
+			}
+			list.Children(func() {
 				for i, word := range s.Suggests {
 					b := ui.ButtonBase(c.Key(i)).Height(32).PaddingX(10).Radius(7).Justify(ui.Start).AlignItems(ui.Center).Gap(10).Label(word)
 					pressable(b, ui.Transparent, p.hover, 0.98)
@@ -434,7 +449,7 @@ func (app *App) searchPage(c *ui.Context) {
 					}
 				}
 			})
-		}
+		})
 	})
 	if s.Shown == "" {
 		app.hotBoards(c)

@@ -66,6 +66,9 @@ type App struct {
 	follows       ui.ScrollState
 	cardGrid      cardGrid
 	searchField   ui.Handle
+	// suggestsOpen is whether the search suggestions show: from the
+	// field taking the focus to a press outside them or Escape.
+	suggestsOpen bool
 	// unavail is the record whose source is not available that the
 	// dialog tells about, while unavailOpen.
 	unavail     *core.Unavailable
