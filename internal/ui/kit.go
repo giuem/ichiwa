@@ -10,20 +10,27 @@ import (
 )
 
 // palette holds the app's colors, for the light and the dark appearance.
+// The surfaces step up from the canvas: bg, panel, surface, elevated.
 type palette struct {
-	dark     bool
-	bg       ui.Color // the content's background
-	sidebar  ui.Color // under the sidebar where no material shows
-	surface  ui.Color // cards, chips, cells
-	text     ui.Color
-	muted    ui.Color
-	faint    ui.Color
-	hairline ui.Color
-	hover    ui.Color
-	press    ui.Color
-	accent   ui.Color
-	onAccent ui.Color
-	shade    ui.Color // the shadow under posters
+	dark       bool
+	bg         ui.Color // the canvas: the content's background
+	sidebar    ui.Color // under the sidebar where no material shows
+	panel      ui.Color // sections, sheets, the player's side panel
+	surface    ui.Color // cards, chips, cells
+	elevated   ui.Color // the top of a dialog
+	text       ui.Color
+	muted      ui.Color
+	faint      ui.Color
+	hairline   ui.Color
+	hover      ui.Color
+	press      ui.Color
+	accent     ui.Color
+	accent2    ui.Color // the accent's partner in a gradient, as in the icon
+	accentSoft ui.Color // fills tinted with the accent
+	onAccent   ui.Color
+	glow       ui.Color // the accent's glow under what it fills
+	shade      ui.Color // the shadow under posters and panels
+	scrim      ui.Color // over the window under a dialog
 }
 
 var (
@@ -32,46 +39,63 @@ var (
 )
 
 func lightPalette() palette {
+	accent := ui.Oklch(0.62, 0.22, 18)
 	return palette{
-		bg:       ui.Hex("#ffffff"),
-		sidebar:  ui.Hex("#f5f5f7"),
-		surface:  ui.Hex("#f2f2f5"),
-		text:     ui.Hex("#1d1d1f"),
-		muted:    ui.RGBA(60, 60, 67, 0.62),
-		faint:    ui.RGBA(60, 60, 67, 0.3),
-		hairline: ui.RGBA(0, 0, 0, 0.07),
-		hover:    ui.RGBA(0, 0, 0, 0.045),
-		press:    ui.RGBA(0, 0, 0, 0.08),
-		accent:   ui.Oklch(0.62, 0.22, 18),
-		onAccent: white,
-		shade:    ui.RGBA(0, 0, 0, 0.16),
+		bg:         ui.Hex("#ffffff"),
+		sidebar:    ui.Hex("#f5f5f7"),
+		panel:      ui.Hex("#f6f7f9"),
+		surface:    ui.Hex("#eff1f4"),
+		elevated:   ui.Hex("#ffffff"),
+		text:       ui.Hex("#1d1d1f"),
+		muted:      ui.RGBA(60, 60, 67, 0.64),
+		faint:      ui.RGBA(60, 60, 67, 0.32),
+		hairline:   ui.RGBA(0, 0, 0, 0.08),
+		hover:      ui.RGBA(0, 0, 0, 0.045),
+		press:      ui.RGBA(0, 0, 0, 0.08),
+		accent:     accent,
+		accent2:    ui.Oklch(0.7, 0.18, 42),
+		accentSoft: accent.Alpha(0.11),
+		onAccent:   white,
+		glow:       accent.Alpha(0.32),
+		shade:      ui.RGBA(16, 18, 27, 0.18),
+		scrim:      ui.RGBA(10, 11, 16, 0.38),
 	}
 }
 
 func darkPalette() palette {
+	accent := ui.Oklch(0.66, 0.21, 18)
 	return palette{
-		dark:     true,
-		bg:       ui.Hex("#141416"),
-		sidebar:  ui.Hex("#1c1c1f"),
-		surface:  ui.Hex("#202024"),
-		text:     ui.Hex("#f5f5f7"),
-		muted:    ui.RGBA(235, 235, 245, 0.58),
-		faint:    ui.RGBA(235, 235, 245, 0.3),
-		hairline: ui.RGBA(255, 255, 255, 0.08),
-		hover:    ui.RGBA(255, 255, 255, 0.06),
-		press:    ui.RGBA(255, 255, 255, 0.1),
-		accent:   ui.Oklch(0.66, 0.21, 18),
-		onAccent: white,
-		shade:    ui.RGBA(0, 0, 0, 0.45),
+		dark:       true,
+		bg:         ui.Hex("#0c0d11"),
+		sidebar:    ui.Hex("#101116"),
+		panel:      ui.Hex("#14161c"),
+		surface:    ui.Hex("#1b1e25"),
+		elevated:   ui.Hex("#23262f"),
+		text:       ui.Hex("#f3f4f7"),
+		muted:      ui.RGBA(228, 231, 242, 0.6),
+		faint:      ui.RGBA(228, 231, 242, 0.32),
+		hairline:   ui.RGBA(255, 255, 255, 0.08),
+		hover:      ui.RGBA(255, 255, 255, 0.06),
+		press:      ui.RGBA(255, 255, 255, 0.1),
+		accent:     accent,
+		accent2:    ui.Oklch(0.72, 0.17, 42),
+		accentSoft: accent.Alpha(0.16),
+		onAccent:   white,
+		glow:       accent.Alpha(0.4),
+		shade:      ui.RGBA(0, 0, 0, 0.55),
+		scrim:      ui.RGBA(0, 0, 0, 0.6),
 	}
 }
 
 // contrasted is p for a desktop asking for more contrast (Increase Contrast):
-// secondary text and lines stand out clearly on the background.
+// secondary text and lines stand out clearly on the background, and the
+// accent fills flat, without the lighter partner its text sits less well on.
 func (p palette) contrasted() palette {
 	p.muted = p.text.Alpha(0.85)
 	p.faint = p.text.Alpha(0.7)
 	p.hairline = p.text.Alpha(0.35)
+	p.accent2 = p.accent
+	p.accentSoft = p.accent.Alpha(0.2)
 	return p
 }
 
@@ -166,7 +190,7 @@ func symbolButton(c *ui.Context, symbol string, size float32, color ui.Color, la
 
 // pillButton is a rounded button with an optional icon and a label.
 func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Height(34).PaddingX(16).Gap(7).Radius(999).AlignItems(ui.Center).TextColor(fg)
+	b := ui.ButtonBase(c).Height(36).PaddingX(17).Gap(7).Radius(999).AlignItems(ui.Center).TextColor(fg)
 	pressable(b, bg, bg.Mix(fg, 0.12), 0.96)
 	b.Children(func() {
 		if icon != nil {
@@ -177,18 +201,30 @@ func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.E
 	return b
 }
 
-// primary is the accent pill; secondary the quiet one.
+// primary is the accent pill, lit from the accent to its partner and
+// glowing; secondary the quiet one.
 func (app *App) primary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return pillButton(c, icon, label, app.pal.accent, app.pal.onAccent)
+	p := app.pal
+	b := pillButton(c, icon, label, ui.Transparent, p.onAccent)
+	lit := b.AnimateTo("lit", boolf(b.Hovered()), quick)
+	return b.Gradient(p.accent.MixOklab(white, 0.12*lit), p.accent2.MixOklab(white, 0.12*lit), 90).
+		Shadow(0, 4+2*lit, 14+6*lit, -4, p.glow)
 }
 
 func (app *App) secondary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return pillButton(c, icon, label, app.pal.surface, app.pal.text)
+	p := app.pal
+	return pillButton(c, icon, label, p.surface, p.text).Border(1, p.hairline)
 }
 
 // tinted is the accent pill, light: an action offered beside others.
 func (app *App) tinted(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return pillButton(c, icon, label, app.pal.accent.Alpha(0.12), app.pal.accent)
+	return pillButton(c, icon, label, app.pal.accentSoft, app.pal.accent)
+}
+
+// clearButton is a pill of ink, see-through, over a picture: white over a
+// video, the text's color over a backdrop that fades into the page.
+func clearButton(c *ui.Context, icon *ui.SVG, label string, ink ui.Color) ui.Element {
+	return pillButton(c, icon, label, ink.Alpha(0.12), ink).Border(1, ink.Alpha(0.22))
 }
 
 // chip is a small pill choosing one of several options.
@@ -229,7 +265,7 @@ func (app *App) dialogText(c *ui.Context, text string) ui.Element {
 // tag is a small label in the accent, beside what it marks.
 func (app *App) tag(c *ui.Context, text string) ui.Element {
 	p := app.pal
-	return ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accent.Alpha(0.12)).SingleLine()
+	return ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(p.accent).Padding(1, 6).Radius(5).Background(p.accentSoft).SingleLine()
 }
 
 // radio makes b one of a group's choices for assistive technology, inside
@@ -277,10 +313,7 @@ const (
 )
 
 func (app *App) shimmer(c *ui.Context) shimmer {
-	s := shimmer{base: ui.RGBA(0, 0, 0, 0.06), sheen: ui.RGBA(0, 0, 0, 0.02)}
-	if app.pal.dark {
-		s.base, s.sheen = white.Alpha(0.07), white.Alpha(0.13)
-	}
+	s := shimmer{base: app.pal.surface, sheen: app.pal.elevated}
 	s.span, _ = c.Size()
 	s.still = c.Preferences().ReduceMotion
 	return s

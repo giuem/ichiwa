@@ -41,7 +41,7 @@ func (app *App) option(c *ui.Context, label string, selected bool) ui.Element {
 	b := radio(ui.ButtonBase(c).Height(optionHeight).PaddingX(11).Radius(7).Center().Label(label), selected)
 	rest, fg := ui.Transparent, p.muted
 	if selected {
-		rest, fg = p.accent.Alpha(0.12), p.accent
+		rest, fg = p.accentSoft, p.accent
 	}
 	pressable(b, rest, ternary(selected, rest, p.hover), 0.95)
 	b.Children(func() {

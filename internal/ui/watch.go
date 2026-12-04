@@ -512,7 +512,7 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 		sfIcon(c, "exclamationmark.triangle").Size(30).Color(dim)
 		ui.Text(c, w.DetailErr).FontSize(15).TextColor(white).Role(ui.RoleAlert)
 		ui.Row(c).Gap(10).Margin(6, 0, 0).Children(func() {
-			app.secondary(c, nil, "返回").OnClick(app.CloseWatch)
+			clearButton(c, nil, "返回", white).OnClick(app.CloseWatch)
 			if w.DetailCode == source.ErrSignIn && core.CanSignIn(w.Src) {
 				app.primary(c, iconUser, "登录").OnClick(func() { app.SignIn(w.SourceID) })
 			}
@@ -530,7 +530,7 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 			if wait > 0 {
 				label = fmt.Sprintf("重试 (%ds)", wait)
 			}
-			app.secondary(c, iconRefresh, label).Disabled(wait > 0).OnClick(func() {
+			clearButton(c, iconRefresh, label, white).Disabled(wait > 0).OnClick(func() {
 				if w.RetryWait() == 0 {
 					w.Play(w.Index, w.ResumeAt())
 				}
@@ -551,7 +551,7 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 	case w.Halt:
 		ui.Text(c, fmt.Sprintf("第%d集播完", w.Index+1)).FontSize(24).Bold().TextColor(white)
 		ui.Row(c).Gap(10).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, iconRefresh, "重播").OnClick(func() { w.Play(w.Index, 0) })
+			clearButton(c, iconRefresh, "重播", white).OnClick(func() { w.Play(w.Index, 0) })
 			app.primary(c, nil, ternary(w.LastEpisode(), "下一季", "下一集")).OnClick(func() { w.Step(1) })
 		})
 	case w.Ended:
@@ -567,12 +567,12 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 		ui.Text(c, seasonLine(next)).FontSize(13).TextColor(dim)
 		nextRef := source.Ref{Source: w.Ref().Source, ID: next.ID}
 		ui.Row(c).Gap(10).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, iconRefresh, "从头再看").OnClick(func() { w.Play(0, 0) })
+			clearButton(c, iconRefresh, "从头再看", white).OnClick(func() { w.Play(0, 0) })
 			switch {
 			case next.IsAvailable():
 				app.primary(c, nil, "看"+next.Title).OnClick(func() { w.SwitchSeason(next, -1) })
 			case app.Lib.Following(nextRef):
-				app.secondary(c, nil, "已追"+next.Title).OnClick(func() { app.ToggleFollow(nextRef.Source, core.SeasonCard(next)) })
+				clearButton(c, nil, "已追"+next.Title, white).OnClick(func() { app.ToggleFollow(nextRef.Source, core.SeasonCard(next)) })
 			default:
 				app.primary(c, iconHeart, "追"+next.Title).OnClick(func() { app.ToggleFollow(nextRef.Source, core.SeasonCard(next)) })
 			}

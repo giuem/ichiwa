@@ -260,7 +260,7 @@ func (app *App) sidebar(c *ui.Context) {
 				if up := app.upd.up; up != nil {
 					b := ui.ButtonBase(c.Key("new-version")).Height(18).PaddingX(7).Radius(999).Center().FocusRing(false).
 						Label("新版本 " + up.Version).Description("点击查看并安装")
-					pressable(b, p.accent.Alpha(0.12), p.accent.Alpha(0.2), 0.95)
+					pressable(b, p.accentSoft, p.accentSoft.Mix(p.accent, 0.1), 0.95)
 					b.Children(func() { ui.Text(c, "新版本").FontSize(10.5).FontWeight(600).TextColor(p.accent).SingleLine() })
 					if b.Clicked() {
 						app.upd.Open = true
