@@ -66,7 +66,13 @@ xattr -dr com.apple.quarantine /Applications/Ichiwa.app
 
 用免费 Apple ID 签的应用 7 天后打不开，要重新签一次；AltStore 和 SideStore 能自动续签。付费的开发者账号签一次能用一年。
 
-iOS 版不会自动更新：下载新的 `.ipa`，用同一个工具再装一次，观看记录不会丢。
+用 SideStore 或 AltStore 的话，可以添加一集的软件源，以后在里面直接更新：
+
+```
+https://github.com/giuem/ichiwa/releases/latest/download/sidestore.json
+```
+
+用别的工具装的，iOS 版不会自动更新：下载新的 `.ipa`，用同一个工具再装一次，观看记录不会丢。
 
 ### Windows 和 Linux
 

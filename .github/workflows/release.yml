@@ -109,6 +109,14 @@ jobs:
           awk -v f="$ipa" '$2 != f' "$RUNNER_TEMP/SHA256SUMS" > SHA256SUMS
           (cd build/ios-arm64 && shasum -a 256 "$ipa") >> SHA256SUMS
           gh release upload "$TAG" --clobber "build/ios-arm64/$ipa" SHA256SUMS
+      # The SideStore / AltStore source, served from the latest release:
+      # https://github.com/giuem/ichiwa/releases/latest/download/sidestore.json
+      - name: Upload the SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/sidestore-source.sh "$TAG" "build/ios-arm64/ichiwa-${TAG#v}.ipa" > sidestore.json
+          gh release upload "$TAG" --clobber sidestore.json
       - name: Publish the release
         run: gh release edit "$TAG" --draft=false --latest
         env:
