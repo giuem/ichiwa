@@ -20,10 +20,13 @@ func (app *App) discoverTab(c *ui.Context) {
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Wrap().Margin(0, 0, 18).Children(func() {
 		ui.Text(c, "片源插件是别人写的，只装你信任的。").FontSize(13).TextColor(p.muted).LineHeight(1.45).
 			Grow(1).Shrink(1).MinWidth(180)
-		ui.SearchField(c.Key("find"), &app.src.query).Label("搜索插件").Placeholder("搜索插件").Width(240).Shrink(1).MinWidth(160)
+		find := ui.SearchField(c.Key("find"), &app.src.query).Label("搜索插件").Placeholder("搜索插件").Width(240).Shrink(1).MinWidth(160)
+		if side := app.m().hit; side > 0 {
+			find.Grow(1).Height(side).Radius(side / 2).FontSize(17)
+		}
 	})
 	retry := func() {
-		app.secondary(c.Key("index-retry"), iconRefresh, ternary(st.IndexBusy, "正在读取…", "重试")).
+		app.button(c.Key("index-retry"), pillSecondary, iconRefresh, ternary(st.IndexBusy, "正在读取…", "重试")).
 			Disabled(st.IndexBusy).OnClick(func() { app.RefreshIndex(true) })
 	}
 	switch {
@@ -135,7 +138,7 @@ func (app *App) indexCard(c *ui.Context, e *plugin.IndexEntry) {
 			case st.Preparing == e.Repo:
 				status(nil, "正在下载…")
 			default:
-				app.tinted(c.Key("install"), nil, "安装").Label("安装" + e.Name).
+				app.button(c.Key("install"), pillTinted, nil, "安装").Label("安装" + e.Name).
 					Disabled(st.Busy()).OnClick(func() { app.PrepareInstall(e.Repo) })
 			}
 		})

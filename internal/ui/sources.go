@@ -167,10 +167,10 @@ func (app *App) guidePage(c *ui.Context) {
 		ui.Row(c).Gap(10).Margin(10, 0, 0).Children(func() {
 			if legacy {
 				busy := st.Preparing != "" || st.Installing
-				app.primary(c.Key("legacy"), nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(st.Busy()).OnClick(app.InstallLegacy)
-				app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+				app.button(c.Key("legacy"), pillPrimary, nil, ternary(busy, "正在检查…", "安装红果短剧")).Disabled(st.Busy()).OnClick(app.InstallLegacy)
+				app.button(c, pillSecondary, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 			} else {
-				app.primary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+				app.button(c, pillPrimary, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 			}
 		})
 		// Without the index, the list below tells so, and how to try again.
@@ -271,15 +271,21 @@ func (app *App) logPage(c *ui.Context, id string) {
 	}
 	title := name + "的日志"
 	services := c.Services()
-	tools := func() {
-		choices(c.Key("levels"), "显示").Gap(4).Children(func() {
+	levels := func() {
+		choices(c.Key("levels"), "显示").Gap(ternary[float32](app.form.touch(), 8, 4)).Children(func() {
 			for i, label := range []string{"全部", fmt.Sprintf("警告和错误 %d", problems)} {
 				on := st.logProblems == (i == 1)
-				if radio(app.chip(c.Key(i), label, on), on).Clicked() && !on {
+				if radio(app.pageChip(c.Key(i), label, on), on).Clicked() && !on {
 					st.logProblems = i == 1
 				}
 			}
 		})
+	}
+	tools := func() {
+		// A phone's bar has no room for them: they go under the title.
+		if !app.form.touch() {
+			levels()
+		}
 		b := app.barButton(c.Key("copy"), iconCopy, 15, "复制日志").Disabled(len(raw) == 0)
 		if b.Clicked() {
 			services.WriteClipboard(strings.Join(raw, "\n"))
@@ -288,8 +294,11 @@ func (app *App) logPage(c *ui.Context, id string) {
 	}
 	app.scrollPage(c, "log-"+id, sc, title, func() {
 		app.barButton(c, iconChevronLeft, 18, "返回").OnClick(closeLog)
-	}, tools, func() {
+	}, tools, nil, func() {
 		app.largeTitle(c, "", title, fmt.Sprintf("最新的 %d 行，有新内容时自动滚到底部", len(raw)))
+		if app.form.touch() {
+			ui.Box(c).Margin(-8, 0, 12).Children(levels)
+		}
 		if len(shown) == 0 {
 			ui.Text(c, ternary(len(raw) == 0, "还没有日志", "没有警告和错误")).FontSize(13).TextColor(p.muted).Padding(40, 0).AlignSelf(ui.Center)
 			return

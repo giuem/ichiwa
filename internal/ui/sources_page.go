@@ -72,24 +72,45 @@ func (app *App) sourcesPage(c *ui.Context) {
 		return
 	}
 	st := &app.Plugins
-	app.header(c, "片源", "", func() {
+	parts := func() ui.Element {
 		tab := st.Tab
-		if ui.Segmented(c.Key("tab"), &tab, "已安装", "发现").Label("显示").Changed() {
+		seg := ui.Segmented(c.Key("tab"), &tab, "已安装", "发现").Label("显示")
+		if seg.Changed() {
 			app.SetTab(tab)
 		}
-		app.addMenu(c)
-	})
-	app.sourcesStatus(c)
-	app.settingsDialog(c)
+		return seg
+	}
 	sc := &app.src.scrolls[st.Tab]
-	app.scrollTop = sc
-	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).TrackScroll(sc).Grow(1).Padding(4, app.m().pagePad, 28+app.tabClear).Children(func() {
+	body := func() {
 		if st.Tab == core.TabDiscover {
 			app.discoverTab(c)
 		} else {
 			app.installedTab(c)
 		}
+	}
+	if app.form.touch() {
+		app.settingsDialog(c)
+		// As iOS's pages: the parts under the large title, which scroll
+		// with the rest, and the version at the foot.
+		app.scrollPage(c, "sources-"+itoa(st.Tab), sc, "片源", nil, func() { app.addMenu(c) }, nil, func() {
+			app.largeTitle(c, "", "片源", "")
+			parts().AlignSelf(ui.Stretch).Height(36).Margin(-6, 0, 16)
+			app.sourcesStatus(c)
+			body()
+			if v := mygo.App.Version(); v != "" {
+				ui.Text(c, "一集 v"+v).FontSize(12).TextColor(app.pal.faint).AlignSelf(ui.Center).Margin(28, 0, 0)
+			}
+		})
+		return
+	}
+	app.header(c, "片源", "", func() {
+		parts()
+		app.addMenu(c)
 	})
+	app.sourcesStatus(c)
+	app.settingsDialog(c)
+	app.scrollTop = sc
+	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).TrackScroll(sc).Grow(1).Padding(4, app.m().pagePad, 28).Children(body)
 }
 
 // addMenu is the + by the title: the ways to add a source, and the
@@ -143,7 +164,8 @@ func (app *App) sourcesStatus(c *ui.Context) {
 	if text == "" {
 		return
 	}
-	ui.Box(c).Padding(0, app.m().pagePad, 10).Children(func() {
+	// On a touch screen it is in the page, padded already.
+	ui.Box(c).Padding(0, ternary(app.form.touch(), 0, app.m().pagePad), 10).Children(func() {
 		row := ui.Row(c.Key("status")).Gap(8).Padding(8, 8, 8, 12).Radius(10).AlignItems(ui.Center).MaxWidth(statusMaxW).
 			Background(ternary(alert, p.accent.Alpha(0.1), p.surface))
 		row.Children(func() {
@@ -153,7 +175,7 @@ func (app *App) sourcesStatus(c *ui.Context) {
 				return
 			}
 			t.Role(ui.RoleAlert)
-			iconButton(c.Key("dismiss"), iconX, 12, p.muted, "知道了").OnClick(func() { st.LocalErr, st.PrepareErr = "", "" })
+			app.hitSized(iconButton(c.Key("dismiss"), iconX, 12, p.muted, "知道了")).OnClick(func() { st.LocalErr, st.PrepareErr = "", "" })
 		})
 	})
 }
@@ -171,9 +193,9 @@ func (app *App) installedTab(c *ui.Context) {
 		all := app.Sources.All()
 		if len(recs) > 0 || len(all) > 0 {
 			ui.Row(c).GapX(12).GapY(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, "打开的片源会出现在侧栏顶部，可以随时切换。").FontSize(13).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(200)
+				ui.Text(c, ternary(app.form == formTabs, "打开的片源可以在首页顶部随时切换。", "打开的片源会出现在侧栏顶部，可以随时切换。")).FontSize(13).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(200)
 				if len(recs) > 0 {
-					app.secondary(c.Key("check"), iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
+					app.button(c.Key("check"), pillSecondary, iconRefresh, ternary(st.Checking, "正在检查…", "检查更新")).
 						Disabled(st.Checking).OnClick(func() { app.CheckUpdates(true) })
 				}
 			})
@@ -182,7 +204,7 @@ func (app *App) installedTab(c *ui.Context) {
 			ui.Column(c).Gap(12).Padding(48, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "还没有安装片源").FontSize(16).Bold().TextColor(p.text)
 				ui.Text(c, "在“发现”里找一个装上，或者用右上角的 + 从 GitHub、本机安装。").FontSize(13).TextColor(p.muted).TextAlign(ui.Center)
-				app.primary(c.Key("discover"), nil, "去发现").OnClick(func() { app.SetTab(core.TabDiscover) })
+				app.button(c.Key("discover"), pillPrimary, nil, "去发现").OnClick(func() { app.SetTab(core.TabDiscover) })
 			})
 			return
 		}
@@ -406,19 +428,25 @@ func (app *App) sourceCard(c *ui.Context, s source.Source) {
 			}
 			if hasSettings {
 				label := "设置"
-				b := ternary(app.NeedsSetup(s), app.primary, app.cardButton)(c.Key("settings"), iconSliders, label).Label(info.Name + "的设置")
+				var b ui.Element
+				if app.NeedsSetup(s) {
+					b = app.button(c.Key("settings"), pillPrimary, iconSliders, label)
+				} else {
+					b = app.cardButton(c.Key("settings"), iconSliders, label)
+				}
+				b.Label(info.Name + "的设置")
 				b.OnClick(func() { app.openSettings(plug, false) })
 			}
 			if account {
 				if acct != nil {
 					app.cardButton(c.Key("signout"), nil, "退出登录").Label("退出" + info.Name + "的登录").OnClick(func() { app.SignOut(id) })
 				} else {
-					app.primary(c.Key("signin"), iconUser, "登录").Label("登录" + info.Name).OnClick(func() { app.SignIn(id) })
+					app.button(c.Key("signin"), pillPrimary, iconUser, "登录").Label("登录" + info.Name).OnClick(func() { app.SignIn(id) })
 				}
 			}
 			if update {
 				v := st.Updates[id].Manifest().Version
-				app.tinted(c.Key("update"), nil, "更新到 "+v).
+				app.button(c.Key("update"), pillTinted, nil, "更新到 "+v).
 					Label("把" + info.Name + "更新到 " + v).Disabled(st.Busy()).OnClick(func() { app.ConfirmUpdate(id) })
 			}
 		}
@@ -482,7 +510,7 @@ func (app *App) updateNotes(id string) []cardNote {
 
 // cardMenu is the ⋯ of a card: what else can be done with its plugin.
 func (app *App) cardMenu(c *ui.Context, name string, build func(m *ui.Menu)) {
-	b := iconButton(c.Key("more"), iconMore, 18, app.pal.muted, "更多").Label(name + "的更多操作")
+	b := app.hitSized(iconButton(c.Key("more"), iconMore, 18, app.pal.muted, "更多")).Label(name + "的更多操作")
 	b.Menu(build)
 }
 
@@ -501,7 +529,8 @@ func (app *App) checkItem(m *ui.Menu, rec plugin.Installed) {
 
 // revealItem shows path in the file manager.
 func (app *App) revealItem(m *ui.Menu, path string) {
-	if path == "" {
+	// A phone's or a tablet's files are not the user's to browse.
+	if path == "" || app.form.touch() {
 		return
 	}
 	if m.Item(revealLabel()).Chosen() {
@@ -563,7 +592,7 @@ func (app *App) devFailedCard(c *ui.Context) {
 // the card's fill.
 func (app *App) cardButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	p := app.pal
-	return pillButton(c, icon, label, p.elevated, p.text).Border(1, p.hairline)
+	return pillSized(c, app.m().button, icon, label, p.elevated, p.text).Border(1, p.hairline)
 }
 
 // errorBlock is why a plugin did not load, in a box of its own on its

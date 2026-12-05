@@ -76,8 +76,10 @@ type App struct {
 	shelf         ui.ScrollState
 	follows       ui.ScrollState
 	hotScroll     ui.ScrollState
-	cardGrid      cardGrid
-	searchField   ui.Handle
+	// pull is a page's pull to refresh.
+	pull        ui.RefreshState
+	cardGrid    cardGrid
+	searchField ui.Handle
 	// suggestsOpen is whether the search suggestions show: from the
 	// field taking the focus to a press outside them or Escape. On a
 	// touch screen searchFocus follows whether the field has the focus,

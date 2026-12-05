@@ -33,7 +33,7 @@ func (app *App) indexList(c *ui.Context, limit int) {
 	case st.Index == nil:
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, ternary(st.IndexErr == plugin.ErrIndexVersion.Error(), "需要更新一集才能读插件列表", "暂时读不到插件列表，检查网络后重试")).FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1)
-			app.secondary(c.Key("index-retry"), iconRefresh, "重试").OnClick(func() { app.RefreshIndex(true) })
+			app.button(c.Key("index-retry"), pillSecondary, iconRefresh, "重试").OnClick(func() { app.RefreshIndex(true) })
 		})
 		return
 	case len(entries) == 0:
@@ -87,7 +87,7 @@ func (app *App) indexRow(c *ui.Context, e *plugin.IndexEntry) {
 		case st.Preparing == e.Repo:
 			ui.Text(c, "正在下载…").FontSize(12).TextColor(p.muted)
 		default:
-			app.tinted(c.Key("install"), nil, "安装").Label("安装" + e.Name).Disabled(st.Busy()).
+			app.button(c.Key("install"), pillTinted, nil, "安装").Label("安装" + e.Name).Disabled(st.Busy()).
 				OnClick(func() { app.PrepareInstall(e.Repo) })
 		}
 	})
@@ -307,7 +307,7 @@ func (app *App) blockedBanner(c *ui.Context) {
 	p := app.pal
 	ui.Row(c.Key("blocked")).Gap(12).Padding(10, app.m().pagePad).AlignItems(ui.Center).Background(p.accent.Alpha(0.1)).Role(ui.RoleAlert).Children(func() {
 		ui.Text(c, app.Src.Info().Name+"已被移出插件列表，建议卸载").FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1)
-		app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
+		app.button(c, pillSecondary, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 	})
 }
 

@@ -120,8 +120,9 @@ func (app *App) barHeight(c *ui.Context) float32 {
 // scrollPage lays a page out as macOS does: its content, the large title
 // first, scrolls under a bar along the window's top, which once the
 // content has gone under it frosts it and shows the title small. lead
-// goes at the bar's start, as a back button, and tools at its end.
-func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title string, lead, tools, body func()) {
+// goes at the bar's start, as a back button, and tools at its end. On a
+// touch screen a finger pulls the content down to refresh, when set.
+func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title string, lead, tools, refresh, body func()) {
 	app.tell(c, title)
 	app.scrollTop = sc
 	m := app.m()
@@ -133,7 +134,14 @@ func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title 
 		page.Margin(-top, 0, 0, 0)
 	}
 	page.Children(func() {
-		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, m.pagePad, 24+app.tabClear).ScrollbarInsets(bh, 0, app.tabClear, 0).Children(body)
+		scroll := ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, m.pagePad, 24+app.tabClear).ScrollbarInsets(bh, 0, app.tabClear, 0)
+		// What refreshes starts over, its page loading in place of this
+		// one: the indicator goes as it does.
+		if refresh != nil && app.form.touch() && scroll.PullToRefresh(&app.pull) {
+			refresh()
+			app.pull.Refreshing = false
+		}
+		scroll.Children(body)
 		// The title shows small as the large one goes under the bar. Y
 		// may be set past the end, to follow it.
 		y := min(sc.Y, sc.MaxY)
@@ -208,7 +216,7 @@ func (app *App) centeredAction(c *ui.Context, icon *ui.SVG, title, detail string
 			}
 		})
 		if retry != nil {
-			app.primary(c, actionIcon, label).Margin(10, 0, 0).OnClick(retry)
+			app.button(c, pillPrimary, actionIcon, label).Margin(10, 0, 0).OnClick(retry)
 		}
 	})
 }
@@ -284,8 +292,11 @@ type cardExtras struct {
 	shape cardShape
 	// corner draws controls of their own at the cover's top right, shown
 	// under the pointer and with the keyboard on the card, which
-	// a card, being one button, could not hold inside it.
+	// a card, being one button, could not hold inside it. A touch screen,
+	// without a pointer to show them, holds them in menu, which a finger
+	// held on the card opens.
 	corner func()
+	menu   func(m *ui.Menu)
 	// onClick overrides the default click action (e.g. for cross-source records).
 	onClick func()
 	// source is the source of a record's card, which with its ID tells it
@@ -385,7 +396,10 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 				app.openCard(app.SourceID(), s)
 			}
 		}
-		if x.corner != nil {
+		if x.menu != nil && app.form.touch() {
+			b.ContextMenu(x.menu)
+		}
+		if x.corner != nil && !app.form.touch() {
 			// Under the pointer, or with the keyboard on the card or in it.
 			cb := ui.Box(c.Key("corner")).Absolute().Top(8).Right(8)
 			cb.Opacity(cb.AnimateTo("shown", boolf(box.Hovered() || hover || cb.FocusWithin()), ui.Smooth)).Children(x.corner)
@@ -428,10 +442,10 @@ func (app *App) signInFixes(code source.ErrorCode) bool {
 func (app *App) retryButton(c *ui.Context, code source.ErrorCode, retry func()) {
 	if app.signInFixes(code) {
 		id := app.SourceID()
-		app.primary(c, iconUser, "登录").OnClick(func() { app.SignIn(id) })
+		app.button(c, pillPrimary, iconUser, "登录").OnClick(func() { app.SignIn(id) })
 		return
 	}
-	app.secondary(c, iconRefresh, "重试").OnClick(retry)
+	app.button(c, pillSecondary, iconRefresh, "重试").OnClick(retry)
 }
 
 // feedFooter shows the state of a feed below its grid.
@@ -781,13 +795,13 @@ func (app *App) historyPage(c *ui.Context) {
 	for i, w := range recent {
 		cards[i] = w.Card
 	}
-	app.scrollPage(c, "history", &app.shelf, title, nil, nil, func() {
+	app.scrollPage(c, "history", &app.shelf, title, nil, nil, nil, func() {
 		app.largeTitle(c, "", title, subtitle)
 		choices(c, "筛选观看记录").Gap(8).Margin(0, 0, 18).Children(func() {
 			for i, name := range historyFilters {
 				label := fmt.Sprintf("%s %d", name, len(core.HistoryShown(all, i)))
 				on := i == app.historyFilter
-				if radio(app.chip(c.Key(i), label, on), on).Label(name).Clicked() && !on {
+				if radio(app.pageChip(c.Key(i), label, on), on).Label(name).Clicked() && !on {
 					app.historyFilter = i
 					app.shelf = ui.ScrollState{}
 				}
@@ -800,6 +814,11 @@ func (app *App) historyPage(c *ui.Context) {
 		app.grid(c, gridIn{&app.shelf, "history"}, cards, func(i int, s Card) cardExtras {
 			w := recent[i]
 			x := app.recordExtras(c, w)
+			x.menu = func(m *ui.Menu) {
+				if m.Item("移除记录").Chosen() {
+					app.Lib.Forget(w.Ref())
+				}
+			}
 			x.corner = func() {
 				b := ui.ButtonBase(c.Key("forget")).Size(26, 26).Radius(999).Center().Border(1, white.Alpha(0.2)).Label("移除“" + s.Title + "”的记录")
 				tooltip(c, b, "移除记录")
@@ -826,7 +845,7 @@ func (app *App) followsPage(c *ui.Context) {
 	for i, fl := range followed {
 		cards[i] = fl.Card
 	}
-	app.scrollPage(c, "follows", &app.follows, title, nil, nil, func() {
+	app.scrollPage(c, "follows", &app.follows, title, nil, nil, nil, func() {
 		app.largeTitle(c, "", title, subtitle)
 		app.grid(c, gridIn{&app.follows, "follows"}, cards, func(i int, s Card) cardExtras {
 			fl := followed[i]
