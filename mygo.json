@@ -28,6 +28,20 @@
       "LSApplicationCategoryType": "public.app-category.entertainment"
     }
   },
+  "ios": {
+    "backgroundModes": [
+      "audio"
+    ],
+    "infoPlist": {
+      "CFBundleDisplayName": "一集",
+      "CFBundleDevelopmentRegion": "en",
+      "CFBundleLocalizations": [
+        "en",
+        "zh-Hans",
+        "zh-Hant"
+      ]
+    }
+  },
   "windows": {
     "displayName": "一集",
     "installDirName": "Ichiwa"
