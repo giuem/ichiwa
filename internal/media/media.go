@@ -173,7 +173,7 @@ func New(cacheDir string) (*Manager, error) {
 func Prefer() source.PlayPrefer {
 	return source.PlayPrefer{
 		MaxHeight: 1080,
-		HEVC:      runtime.GOOS == "darwin",
+		HEVC:      runtime.GOOS == "darwin" || runtime.GOOS == "ios",
 	}
 }
 

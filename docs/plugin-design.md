@@ -421,7 +421,7 @@ interface Host {
     utf8(s: string): Uint8Array;          fromUtf8(b: Uint8Array): string;
     gunzip(b: Uint8Array): Uint8Array;    inflate(b: Uint8Array, raw?: boolean): Uint8Array; // 结果 ≤ 4 MiB
   };
-  device(): { platform: "macos" | "windows" | "linux" | "tvos"; appVersion: string; locale: string };
+  device(): { platform: "macos" | "windows" | "linux" | "ios" | "tvos"; appVersion: string; locale: string };
   error(code: ErrorCode, message?: string, extra?: { retryAfter?: number }): Error;
 
   setting(key: string): string | undefined;  // 用户填的设置，见第 4 节 settings；清单里没有的 key 返回 undefined
