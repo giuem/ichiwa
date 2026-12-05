@@ -46,10 +46,19 @@ func (app *App) touchStage(c *ui.Context, w *Watching, playing, full bool) {
 			Description("轻点显示或隐藏控制，双击两侧快退快进，按住2倍速")
 		app.pictureGestures(c, w, pic, false)
 		pic.Children(func() {
+			vw, vh := 0, 0
 			if w.Player != nil {
 				ui.Video(c, rawPlayer(w.Player)).Fill().Fit(ui.Contain)
+				if w.Player.Ready() {
+					vw, vh = w.Player.Size()
+				}
 			}
-			app.danmakuLayer(c, w)
+			// The comments fly over the picture, not the bars beside it.
+			b := pic.Bounds()
+			at := shownRect(ui.Rect{W: b.W, H: b.H}, vw, vh, ui.Contain)
+			ui.Box(c.Key("dm")).Absolute().Left(at.X).Top(at.Y).Width(at.W).Height(at.H).PassThrough().Children(func() {
+				app.danmakuLayer(c, w)
+			})
 			if w.Player == nil || !w.Player.Ready() {
 				if bmp := app.posters.Get(w.SourceID, w.Show.Image); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(0.3).Blur(40)
@@ -99,7 +108,7 @@ func (app *App) touchStage(c *ui.Context, w *Watching, playing, full bool) {
 			if short || w.Player == nil || w.Err != "" || w.Halt || w.Ended {
 				return
 			}
-			if symbolButton(c.Key("back10"), "gobackward.10", 26, white, "快退10秒").Clicked() {
+			if symbolButton(c.Key("back10"), "gobackward.10", 32, white, "快退10秒").Clicked() {
 				w.SeekBy(-10)
 			}
 			pb := ui.ButtonBase(c.Key("play")).Size(72, 72).Radius(999).Center().Material(glass.Glass{Style: glass.Clear}).
@@ -108,7 +117,7 @@ func (app *App) touchStage(c *ui.Context, w *Watching, playing, full bool) {
 			if pb.Clicked() {
 				w.TogglePlay()
 			}
-			if symbolButton(c.Key("fwd10"), "goforward.10", 26, white, "快进10秒").Clicked() {
+			if symbolButton(c.Key("fwd10"), "goforward.10", 32, white, "快进10秒").Clicked() {
 				w.SeekBy(10)
 			}
 		})
@@ -205,7 +214,7 @@ func (app *App) touchDrawer(c *ui.Context, w *Watching, width, top, right, botto
 		w.Drawer = false
 	}
 	ui.Column(c.Key("drawer")).Absolute().Top(0).Right(0).Bottom(0).Width(min(core.PanelWidth+right, width-24)).
-		Background(p.panel.Alpha(0.96)).Shadow(-24, 0, 60, 0, p.shade).Children(func() {
+		Background(p.panel).Shadow(-24, 0, 60, 0, p.shade).Children(func() {
 		ui.Scroll(c.Key("drawer-list")).Grow(1).Padding(top+16, right+20, bottom+20, 20).Gap(24).Children(func() {
 			app.seasonRow(c, w)
 			app.episodes(c, w)

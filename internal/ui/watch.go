@@ -38,7 +38,9 @@ func (app *App) syncOnTop(full bool) { app.SetAlwaysOnTop(app.Lib.OnTop && !full
 // watchUI is what the view keeps of the player page.
 type watchUI struct {
 	seekBar ui.Handle
-	side    ui.ScrollState
+	// controls are the controls along the bottom of a phone held upright.
+	controls ui.Handle
+	side     ui.ScrollState
 	// dm lays out the comments of dmFor, of which it took dmTaken.
 	dm      *danmaku
 	dmFor   *core.Danmaku

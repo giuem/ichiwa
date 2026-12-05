@@ -123,19 +123,43 @@ func (app *App) neighbor(c *ui.Context, w *Watching, step int, height float32) {
 }
 
 // pictureBox is where a phone held upright shows a video vw×vh on a screen
-// width×height, its top inset top: the whole screen, or, for a wide video,
-// a band a little above the middle, under the top bar.
-func pictureBox(vw, vh int, width, height, top float32) ui.Rect {
+// width×height: the whole screen, or, for a wide video, a band a little
+// above the middle, between the top bar, which ends at barEnd, and the
+// pill under the band, which ends above the controls along the bottom,
+// from controls down, as far as there is room.
+func pictureBox(vw, vh int, width, height, barEnd, controls float32) ui.Rect {
 	if !wideVideo(vw, vh) {
 		return ui.Rect{W: width, H: height}
 	}
 	h := width * float32(vh) / float32(vw)
-	y := max(height*0.42-h/2, top+topBarHeight)
-	return ui.Rect{Y: y, W: width, H: h}
+	y := height*0.42 - h/2
+	if controls > 0 {
+		y = min(y, controls-pillRoom-h)
+	}
+	return ui.Rect{Y: max(y, barEnd), W: width, H: h}
 }
 
-// topBarHeight is the height of the bar of the back button and ⋯.
-const topBarHeight = 44
+// pillRoom is the room under a wide video's band for the pill that turns
+// the player on its side.
+const pillRoom = 62
+
+// shownRect is where a video vw×vh shows in box, fitted as fit.
+func shownRect(box ui.Rect, vw, vh int, fit ui.Fit) ui.Rect {
+	if fit != ui.Contain || vw <= 0 || vh <= 0 {
+		return box
+	}
+	k := min(box.W/float32(vw), box.H/float32(vh))
+	w, h := float32(vw)*k, float32(vh)*k
+	return ui.Rect{X: box.X + (box.W-w)/2, Y: box.Y + (box.H-h)/2, W: w, H: h}
+}
+
+// topBarHeight is the height of the bar of the back button and ⋯, and
+// controlsPad the room the shade over the controls along the bottom takes
+// above them.
+const (
+	topBarHeight = 44
+	controlsPad  = 60
+)
 
 // uprightPane is the episode playing: the picture, which a tap plays or
 // pauses, a hold speeds up and a swipe leaves, and the controls over it.
@@ -146,8 +170,12 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 	if p := w.Player; p != nil && p.Ready() {
 		vw, vh = p.Size()
 	}
-	box := pictureBox(vw, vh, width, height, top)
+	u := uiOf(w)
+	controls := u.controls.Bounds(c)
+	box := pictureBox(vw, vh, width, height, top+topBarHeight+8, ternary(controls.H > 0, controls.Y+controlsPad, 0))
 	wide := wideVideo(vw, vh)
+	fit := fillFor(ternary(wide, "contain", app.Lib.Fill), vw, vh, box.W, box.H)
+	shown := shownRect(box, vw, vh, fit)
 	scrubbing := w.Dragging
 
 	pane := ui.Box(c.Key("pane")).Absolute().Top(0).Left(0).Width(width).Height(height)
@@ -163,13 +191,12 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 			}
 			ui.Box(c).Absolute().Left(box.X).Top(box.Y).Width(box.W).Height(box.H).PassThrough().Children(func() {
 				if w.Player != nil {
-					ui.Video(c, rawPlayer(w.Player)).Fill().Fit(fillFor(ternary(wide, "contain", app.Lib.Fill), vw, vh, box.W, box.H))
+					ui.Video(c, rawPlayer(w.Player)).Fill().Fit(fit)
 				}
 			})
-			// The comments fly under the top bar, over a band the height of
-			// a wide video, or the whole screen.
-			dmTop := max(box.Y, top+topBarHeight)
-			ui.Box(c.Key("dm")).Absolute().Left(0).Right(0).Top(dmTop).Height(box.Y + box.H - dmTop).PassThrough().Children(func() {
+			// The comments fly over the picture, under the top bar.
+			dmTop := max(shown.Y, top+topBarHeight)
+			ui.Box(c.Key("dm")).Absolute().Left(shown.X).Width(shown.W).Top(dmTop).Height(shown.Y + shown.H - dmTop).PassThrough().Children(func() {
 				app.danmakuLayer(c, w)
 			})
 		})
@@ -222,7 +249,7 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 
 		// Along the bottom: the rail, the drama and the episode, the
 		// progress and the bar of the episodes.
-		ui.Column(c.Key("bottom")).Absolute().Left(0).Right(0).Bottom(0).Padding(60, 0, bottom).PassThrough().
+		ui.Column(c.Key("bottom")).Absolute().Left(0).Right(0).Bottom(0).Padding(controlsPad, 0, bottom).PassThrough().Bind(&u.controls).
 			Gradient(ui.Transparent, ui.RGBA(0, 0, 0, 0.6*show), 180).Children(func() {
 			ui.Column(c).Gap(14).PassThrough().Opacity(show).Children(func() {
 				app.rail(c, w)
