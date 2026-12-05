@@ -227,21 +227,41 @@ func clearButton(c *ui.Context, icon *ui.SVG, label string, ink ui.Color) ui.Ele
 	return pillButton(c, icon, label, ink.Alpha(0.12), ink).Border(1, ink.Alpha(0.22))
 }
 
-// chip is a small pill choosing one of several options.
+// chip is a small pill choosing one of several options, as a computer
+// shows it, whatever the form.
 func (app *App) chip(c *ui.Context, label string, selected bool) ui.Element {
+	return app.chipSized(c, metricsOf[formDesktop].chip, label, selected)
+}
+
+// pageChip is chip sized for the form: taller for a finger, which taps a
+// band of the row around the pill.
+func (app *App) pageChip(c *ui.Context, label string, selected bool) ui.Element {
+	return app.chipSized(c, app.m().chip, label, selected)
+}
+
+func (app *App) chipSized(c *ui.Context, sz chipSize, label string, selected bool) ui.Element {
 	p := app.pal
 	// The ring goes inside: chips sit at the edges of scrolling rows, which clip.
-	b := ui.ButtonBase(c).Height(30).PaddingX(14).Radius(999).Center().FocusRingOffset(-2)
+	b := ui.ButtonBase(c).Height(sz.hit).Center().FocusRingOffset(-2)
 	rest, fg := p.surface, p.muted
 	if selected {
 		rest, fg = p.text, p.bg
 	}
-	pressable(b, rest, rest.Mix(p.text, 0.08), 0.95)
-	b.Children(func() {
-		t := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(b.AnimateColor("fg", fg, quick))
+	text := func() {
+		t := ui.Text(c, label).FontSize(sz.text).SingleLine().TextColor(b.AnimateColor("fg", fg, quick))
 		if selected {
 			t.FontWeight(600)
 		}
+	}
+	if sz.hit <= sz.h {
+		b.PaddingX(14).Radius(999)
+		pressable(b, rest, rest.Mix(p.text, 0.08), 0.95)
+		b.Children(text)
+		return b
+	}
+	b.AnimatePose(ui.Pose{Scale: 1 - 0.05*boolf(b.Pressed())}, ui.Snappy)
+	b.Children(func() {
+		ui.Row(c).Height(sz.h).PaddingX(16).Radius(999).Center().Background(b.AnimateColor("bg", rest, quick)).Children(text)
 	})
 	return b
 }

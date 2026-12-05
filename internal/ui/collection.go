@@ -28,7 +28,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 	if opened {
 		c.OnShortcut(0, ui.KeyEscape, app.CloseCollection)
 		c.OnShortcut(0, ui.KeyBack, app.CloseCollection)
-		lead = func() { iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(app.CloseCollection) }
+		lead = func() { app.barButton(c, iconChevronLeft, 18, "返回").OnClick(app.CloseCollection) }
 	} else {
 		if cs.Header != nil {
 			subtitle = cs.Header.Description
@@ -37,13 +37,20 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 			if !cs.Ranked() && len(cs.Chosen) > 0 {
 				app.secondary(c, nil, "重置").OnClick(cs.Clear)
 			}
-			if iconButton(c, iconRefresh, 16, p.muted, "刷新").Clicked() {
+			if app.barButton(c, iconRefresh, 16, "刷新").Clicked() {
 				cs.Refresh()
 			}
 		}
 	}
+	// On a phone the source and its pages head its pages.
+	home := !opened && app.form == formTabs
 	if len(r.Items) == 0 && cs.First == nil && !portrait {
-		app.pageHeader(c, app.srcName(), title, subtitle, lead, tools)
+		if home {
+			app.tell(c, title)
+			app.homeTop(c)
+		} else {
+			app.pageHeader(c, app.srcName(), title, subtitle, lead, tools)
+		}
 		switch {
 		case r.Err != "" && r.Code == source.ErrSetup && app.Src != nil:
 			app.setupNeeded(c, "片源的设置需要修改", r.ErrText())
@@ -58,9 +65,12 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 	}
 	n, _ := app.m().columns(app.contentWidth(c))
 	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, func() {
-		if portrait {
+		switch {
+		case portrait:
 			app.portraitHeader(c, cs, retry)
-		} else {
+		case home:
+			app.homeHead(c, subtitle)
+		default:
 			app.largeTitle(c, app.srcName(), title, subtitle)
 		}
 		if h := cs.Header; h != nil && !portrait {

@@ -39,8 +39,17 @@ type App struct {
 	win     *mygo.Window
 	pal     palette
 	posters *Posters
-	// form is how this frame lays the app out.
-	form form
+	// form is how this frame lays the app out, and insets how far the
+	// system's bars reach in from the screen's edges, on a touch screen.
+	form   form
+	insets insets
+	// tabClear is the room a page leaves at its bottom for the bar of
+	// tabs, home the page of the source the home tab showed last, and
+	// scrollTop what scrolls of the page shown, which choosing its tab
+	// again scrolls to the top.
+	tabClear  float32
+	home      string
+	scrollTop *ui.ScrollState
 
 	// narrowed tells the window gave up the width of the folded panel.
 	narrowed bool
@@ -66,6 +75,7 @@ type App struct {
 	historyFilter int
 	shelf         ui.ScrollState
 	follows       ui.ScrollState
+	hotScroll     ui.ScrollState
 	cardGrid      cardGrid
 	searchField   ui.Handle
 	// suggestsOpen is whether the search suggestions show: from the
@@ -162,6 +172,14 @@ var logo, _ = ui.DecodeBitmap(logoPNG)
 func (app *App) view(c *ui.Context) {
 	width, _ := c.Size()
 	app.form = formFor(touchOS, width)
+	app.insets, app.tabClear, app.scrollTop = insets{}, 0, nil
+	if app.form.touch() {
+		t, r, b, l := c.SafeArea()
+		app.insets = insets{t, r, b, l}
+	}
+	if app.form == formTabs {
+		app.tabClear = tabBarClear(app.insets.bottom)
+	}
 	if app.win != nil { // none in tests
 		app.syncMini()
 		app.syncNarrow()
@@ -205,8 +223,27 @@ func (app *App) view(c *ui.Context) {
 	if app.HasCap(source.CapSearch) {
 		c.OnShortcut(ui.Cmd, ui.KeyF, func() { app.Go(core.PageSearch); app.Search.Focus = true })
 	}
+	if app.Page != "" && !core.AppPage(app.Page) && app.Page != core.PageSearch {
+		app.home = app.Page
+	}
+	if app.form.touch() {
+		// The system's bars show the page's background.
+		c.Root().Background(app.pal.bg)
+	}
+	if app.form == formTabs {
+		app.tabsView(c)
+		app.keepDrafts()
+		app.Lib.Flush()
+		return
+	}
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		side := ui.Column(c).Width(app.m().sidebar).Shrink(0).Role(ui.RoleNavigation).Label("主导航")
+		in := app.insets
+		// On a touch screen it runs under the system's bars at its top,
+		// side and bottom.
+		side := ui.Column(c).Width(app.m().sidebar + in.left).Shrink(0).Role(ui.RoleNavigation).Label("主导航")
+		if in != (insets{}) {
+			side.Margin(-in.top, 0, -in.bottom, -in.left)
+		}
 		if !c.Vibrancy() {
 			side.Background(app.pal.sidebar)
 		}
@@ -240,8 +277,14 @@ func navIcon(ic source.Icon) *ui.SVG {
 
 func (app *App) sidebar(c *ui.Context) {
 	p := app.pal
-	top := max(c.TitleBar().Height, 28) + 10
-	ui.Column(c).Fill().Padding(top, 12, 14).Gap(2).DragWindow().Children(func() {
+	in := app.insets
+	col := ui.Column(c).Fill().Gap(2)
+	if app.form.touch() {
+		col.Padding(in.top+12, 12, in.bottom+14, in.left+12)
+	} else {
+		col.Padding(max(c.TitleBar().Height, 28)+10, 12, 14).DragWindow()
+	}
+	col.Children(func() {
 		app.sourceSwitch(c)
 		if app.Src != nil {
 			app.navSection(c, "发现")
@@ -260,7 +303,9 @@ func (app *App) sidebar(c *ui.Context) {
 			ui.Image(c, logo).Size(36, 36).Margin(-3, -3, -3, -3)
 			ui.Text(c, "一集").FontSize(15).Bold().TextColor(p.text)
 		})
-		if v := mygo.App.Version(); v != "" {
+		// Phones and tablets have no updater: their stores update the app,
+		// and the sources page tells the version.
+		if v := mygo.App.Version(); v != "" && !app.form.touch() {
 			ui.Row(c).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "v"+v).FontSize(10.5).TextColor(p.faint)
 				if up := app.upd.up; up != nil {
@@ -274,7 +319,7 @@ func (app *App) sidebar(c *ui.Context) {
 				}
 			})
 		}
-		if runtime.GOOS != "darwin" { // a hidden title bar hides the menu bar
+		if runtime.GOOS != "darwin" && !app.form.touch() { // a hidden title bar hides the menu bar
 			b := ui.ButtonBase(c.Key("updates")).Padding(4, 10).Justify(ui.Start).FocusRing(false).Label("检查更新")
 			b.Children(func() { ui.Text(c, "检查更新").FontSize(10.5).TextColor(ternary(b.Hovered(), p.muted, p.faint)) })
 			if b.Clicked() {
@@ -341,6 +386,9 @@ func (app *App) content(c *ui.Context) {
 	// A source whose required settings are not filled in shows none of
 	// its pages, and is not called (§14).
 	if app.Src != nil && app.NeedsSetup(app.Src) && !core.AppPage(app.Page) {
+		if app.Page != core.PageSearch {
+			app.homeTop(c)
+		}
 		app.setupNeeded(c, plugin.SetupMessage, "在片源管理里填好“"+app.Src.Info().Name+"”的设置。")
 		return
 	}
@@ -370,6 +418,16 @@ func (app *App) content(c *ui.Context) {
 	case app.Page != "":
 		app.collectionPage(c, app.Col(app.Page), false)
 		app.blockedBanner(c)
+	default:
+		app.navState(c)
+	}
+}
+
+// navState is what shows of the source shown before its pages: while its
+// navigation loads, and why it did not.
+func (app *App) navState(c *ui.Context) {
+	app.homeTop(c)
+	switch {
 	case app.NavErr != "" && app.NavCode == source.ErrSetup:
 		app.setupNeeded(c, "片源的设置需要修改", app.NavErr)
 	case app.NavErr != "" && app.NavCode == source.ErrSignIn && core.CanSignIn(app.Src):
@@ -408,7 +466,7 @@ func (app *App) hideWindow() {
 func Run() {
 	// Windows and Linux start the app again for a link: the instance
 	// running takes it.
-	if runtime.GOOS != "darwin" && !mygo.App.RequestSingleInstanceLock() {
+	if runtime.GOOS != "darwin" && !touchOS && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 	left := fixDirs()
