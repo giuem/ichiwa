@@ -1,6 +1,6 @@
 # 推送形如 v2026.1107.1 的 tag 就是发布：构建 macOS 应用（Apple 芯片和
-# Intel），给更新包签名，上传到这个 tag 的 release 并发布，已安装的应用
-# 随即更新。tag 由 scripts/release.sh tag -push 带着 CHANGELOG 的提交一起
+# Intel）和给自签安装用的 iOS .ipa，给更新包签名，上传到这个 tag 的
+# release 并发布，已安装的应用随即更新。tag 由 scripts/release.sh tag -push 带着 CHANGELOG 的提交一起
 # 推送；RELEASING.md 说明整个流程。
 name: Release
 run-name: Release ${{ inputs.tag || github.ref_name }}
@@ -50,6 +50,9 @@ jobs:
           mv mygo.json.new mygo.json
       - name: Test
         run: go test ./...
+      # Before the draft release: a release without the ipa is never published.
+      - name: Build the iOS app
+        run: scripts/ios-ipa.sh -version "${TAG#v}"
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,6 +98,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform darwin/arm64,darwin/amd64 -upload
+      # mygo uploads no ipa, so it is uploaded here, and its line added to the
+      # release's SHA256SUMS.
+      - name: Upload the iOS app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ipa="ichiwa-${TAG#v}.ipa"
+          gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP" --clobber
+          awk -v f="$ipa" '$2 != f' "$RUNNER_TEMP/SHA256SUMS" > SHA256SUMS
+          (cd build/ios-arm64 && shasum -a 256 "$ipa") >> SHA256SUMS
+          gh release upload "$TAG" --clobber "build/ios-arm64/$ipa" SHA256SUMS
       - name: Publish the release
         run: gh release edit "$TAG" --draft=false --latest
         env:
