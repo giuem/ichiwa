@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -227,4 +228,60 @@ func TestPhoneSearch(t *testing.T) {
 		t.Errorf("取消 left %q searched, %q typed", app.Search.Shown, app.Search.Query)
 	}
 	accessOf(t, tt, ui.RoleHeading, "搜索")
+}
+
+// A phone's page of the source: its filter rows are lines a finger
+// scrolls across, tall enough to tap, and no button refreshes it, which a
+// finger pulling it down does (the Tester's Mac has no overscroll to pull).
+func TestPhoneCollectionPage(t *testing.T) {
+	onTouch(t)
+	done := make(chan func(), 8)
+	rows := []FilterRow{{Key: "genre", Title: "体裁", Options: []source.FilterOption{{Title: "全部"}, {Value: "comic", Title: "漫剧"}, {Value: "real", Title: "真人剧"}}}}
+	src := &sourcetest.Source{
+		InfoData: source.Info{ID: "a", Name: "甲片源"},
+		OnCollection: func(context.Context, source.CollectionRequest) (*source.CollectionPage, error) {
+			return &source.CollectionPage{Filters: rows, Items: manyCards(0, 30)}, nil
+		},
+	}
+	app := collectionApp(t, src, func(fn func()) { done <- fn })
+	app.Nav = []source.NavItem{{ID: "home", Title: "推荐"}, {ID: "filter", Title: "筛选"}}
+	app.Go("filter")
+	tt := screen(app, 402, 874)
+	drainer(t, done)()
+	tt.Frame()
+	if b := accessOf(t, tt, ui.RoleRadio, "漫剧").Bounds; b.H < 44 {
+		t.Errorf("an option is %v tall", b.H)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "刷新"); ok {
+		t.Error("a phone shows the refresh button")
+	}
+	if !accessOf(t, tt, ui.RoleTab, "筛选").Selected {
+		t.Error("the page's chip isn't chosen")
+	}
+}
+
+// On a phone a finger held on a record's card opens its menu, which
+// forgets it: there is no pointer to show the button on its cover.
+func TestPhoneRecordMenu(t *testing.T) {
+	onTouch(t)
+	app := tabsApp(t, true)
+	app.Lib.Progress("a", Card{Kind: source.CardMedia, ID: "m1", Title: "长安"}, "e1", 0, 10, 1, 100)
+	app.Go(core.PageHistory)
+	tt := screen(app, 402, 874)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "移除“长安”的记录"); ok {
+		t.Error("the cover's button is built on a phone")
+	}
+	card := accessOf(t, tt, ui.RoleButton, "长安").Bounds
+	tt.FingerDown(card.X+card.W/2, card.Y+card.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	tt.FingerUp(card.X+card.W/2, card.Y+card.H/2)
+	tt.Frame()
+	if err := tt.ChooseMenuItem("移除记录"); err != nil {
+		t.Fatalf("held, the card shows %q: %v", tt.Menu(), err)
+	}
+	tt.Frame()
+	if len(app.Lib.Recent()) != 0 {
+		t.Error("移除记录 kept the record")
+	}
 }

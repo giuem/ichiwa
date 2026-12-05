@@ -187,12 +187,10 @@ func (app *App) homeTop(c *ui.Context) {
 // itself, note.
 func (app *App) homeHead(c *ui.Context, note string) {
 	p := app.pal
-	m := app.m()
 	ui.Column(c.Key("home-head")).Gap(6).Padding(0, 0, 14).Children(func() {
 		app.sourceTitle(c)
 		if len(app.Nav) > 1 {
-			row := ui.ScrollHorizontal(c.Key("pages")).Scrollbars(false).Margin(0, -m.pagePad).Padding(0, m.pagePad)
-			row.Children(func() {
+			app.swipeRow(c.Key("pages"), func() {
 				ui.Row(c).Gap(8).Role(ui.RoleTabList).Label("页面").FocusGroup(ui.Horizontal).Children(func() {
 					for _, it := range app.Nav {
 						on := it.ID == app.Page

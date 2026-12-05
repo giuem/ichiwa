@@ -35,9 +35,10 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		}
 		tools = func() {
 			if !cs.Ranked() && len(cs.Chosen) > 0 {
-				app.secondary(c, nil, "重置").OnClick(cs.Clear)
+				app.button(c, pillSecondary, nil, "重置").OnClick(cs.Clear)
 			}
-			if app.barButton(c, iconRefresh, 16, "刷新").Clicked() {
+			// A finger pulls the page down to refresh it.
+			if !app.form.touch() && app.barButton(c, iconRefresh, 16, "刷新").Clicked() {
 				cs.Refresh()
 			}
 		}
@@ -64,7 +65,11 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		return
 	}
 	n, _ := app.m().columns(app.contentWidth(c))
-	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, func() {
+	var refresh func()
+	if !opened {
+		refresh = cs.Refresh
+	}
+	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, refresh, func() {
 		switch {
 		case portrait:
 			app.portraitHeader(c, cs, retry)
@@ -248,30 +253,55 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 		}
 		return row.Value
 	}
+	// On a touch screen each row is a line a finger scrolls across.
+	touch := app.form.touch()
+	line := func(key string, row func()) {
+		if touch {
+			app.swipeRow(c.Key(key), row)
+		} else {
+			row()
+		}
+	}
 	if cs.Ranked() {
-		ui.Column(c).Padding(0, 0, 18).Gap(14).Children(func() {
+		ui.Column(c).Padding(0, 0, 18).Gap(ternary[float32](touch, 4, 14)).Children(func() {
 			row0 := cs.Rows[0]
 			cur0 := value(row0)
-			ui.Row(c).Gap(22).Role(ui.RoleTabList).Label(row0.Title).FocusGroup(ui.Horizontal).Children(func() {
-				for _, opt := range row0.Options {
-					selected := opt.Value == cur0
-					if app.tab(c.Key("tab-"+opt.Value), opt.Title, selected).Clicked() && !selected {
-						cs.Choose(row0.Key, opt.Value)
+			line("tabs", func() {
+				ui.Row(c).Gap(22).Role(ui.RoleTabList).Label(row0.Title).FocusGroup(ui.Horizontal).Children(func() {
+					for _, opt := range row0.Options {
+						selected := opt.Value == cur0
+						tab := app.tab(c.Key("tab-"+opt.Value), opt.Title, selected)
+						if touch {
+							tab.MinHeight(app.m().hit).Shrink(0)
+						}
+						if tab.Clicked() && !selected {
+							cs.Choose(row0.Key, opt.Value)
+						}
 					}
-				}
+				})
 			})
 			for _, row := range cs.Rows[1:] {
 				if len(row.Options) == 0 {
 					continue
 				}
 				cur := value(row)
-				choices(c.Key("row-"+row.Key), row.Title).Gap(8).Wrap().Children(func() {
-					for _, opt := range row.Options {
-						selected := opt.Value == cur
-						if radio(app.chip(c.Key(opt.Value), opt.Title, selected), selected).Clicked() && !selected {
-							cs.Choose(row.Key, opt.Value)
-						}
+				line("line-"+row.Key, func() {
+					chips := choices(c.Key("row-"+row.Key), row.Title).Gap(8)
+					if !touch {
+						chips.Wrap()
 					}
+					chips.Children(func() {
+						for _, opt := range row.Options {
+							selected := opt.Value == cur
+							chip := app.pageChip(c.Key(opt.Value), opt.Title, selected)
+							if touch {
+								chip.Shrink(0)
+							}
+							if radio(chip, selected).Clicked() && !selected {
+								cs.Choose(row.Key, opt.Value)
+							}
+						}
+					})
 				})
 			}
 		})
@@ -281,6 +311,10 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 	titled := slices.ContainsFunc(cs.Rows, func(row FilterRow) bool {
 		return len(row.Options) == 0 || row.Options[0].Value != "" || row.Options[0].Title == "全部"
 	})
+	if touch {
+		app.filterLines(c, cs, value, titled)
+		return
+	}
 	ui.Column(c).Gap(6).Children(func() {
 		for _, row := range cs.Rows {
 			line := choices(c.Key("row-"+row.Key), row.Title).Gap(4).AlignItems(ui.Start)
@@ -347,6 +381,33 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 		}
 	})
 	ui.Box(c).Height(1).Background(p.hairline).Margin(14, 0, 22)
+}
+
+// filterLines is the filter panel on a touch screen: each row a line a
+// finger scrolls across, its title first, then a line under it.
+func (app *App) filterLines(c *ui.Context, cs *Collection, value func(FilterRow) string, titled bool) {
+	p := app.pal
+	ui.Column(c).Children(func() {
+		for _, row := range cs.Rows {
+			key, cur := row.Key, value(row)
+			app.swipeRow(c.Key("line-"+key), func() {
+				choices(c.Key("row-"+key), row.Title).Gap(2).AlignItems(ui.Center).Children(func() {
+					if titled {
+						ui.Text(c, row.Title).FontSize(14).FontWeight(600).TextColor(p.muted).SingleLine().Shrink(0).Margin(0, 10, 0, 0)
+					}
+					for _, o := range row.Options {
+						value := o.Value
+						el := app.option(c.Key(ternary(value == "", "all", value)), o.Title, cur == value).Shrink(0)
+						if value == "" && !strings.HasPrefix(o.Title, "全部") {
+							el.Label("全部" + o.Title)
+						}
+						el.OnClick(func() { cs.Choose(key, value) })
+					}
+				})
+			})
+		}
+	})
+	ui.Box(c).Height(1).Background(p.hairline).Margin(10, 0, 18)
 }
 
 // portraitHeader is the header of a page about someone or something with

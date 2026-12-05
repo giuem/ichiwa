@@ -174,6 +174,14 @@ func roundButton(c *ui.Context, size float32, color ui.Color, label string) ui.E
 	return pressable(b, ui.Transparent, ui.RGBA(128, 128, 128, 0.16), 0.88)
 }
 
+// hitSized makes b as big as a finger taps, on a touch screen.
+func (app *App) hitSized(b ui.Element) ui.Element {
+	if side := app.m().hit; side > 0 {
+		b.Size(side, side)
+	}
+	return b
+}
+
 // iconButton is a roundButton showing a Lucide icon.
 func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
 	b := roundButton(c, size, color, label)
@@ -449,7 +457,7 @@ func (app *App) sectionHead(c *ui.Context, title, note, action string, onAction 
 		if onAction == nil {
 			return
 		}
-		b := ui.ButtonBase(c.Key("action")).Height(28).PaddingX(8).Gap(1).Radius(8).AlignItems(ui.Center).Margin(0, -8, 0, 0).Label(action)
+		b := ui.ButtonBase(c.Key("action")).Height(max(28, app.m().hit)).PaddingX(8).Gap(1).Radius(8).AlignItems(ui.Center).Margin(0, -8, 0, 0).Label(action)
 		pressable(b, ui.Transparent, p.hover, 0.96)
 		fg := b.AnimateColor("fg", ternary(b.Hovered(), p.accent, p.muted), quick)
 		b.Children(func() {

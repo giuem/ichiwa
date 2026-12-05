@@ -36,19 +36,37 @@ func (app *App) avatar(c *ui.Context, sourceID, url, name string, size float32) 
 // them (metrics.option).
 func (app *App) option(c *ui.Context, label string, selected bool) ui.Element {
 	p := app.pal
-	b := radio(ui.ButtonBase(c).Height(app.m().option).PaddingX(11).Radius(7).Center().Label(label), selected)
+	b := radio(ui.ButtonBase(c).Height(app.m().option).Center().Label(label), selected)
 	rest, fg := ui.Transparent, p.muted
 	if selected {
 		rest, fg = p.accentSoft, p.accent
 	}
-	pressable(b, rest, ternary(selected, rest, p.hover), 0.95)
-	b.Children(func() {
-		t := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(b.AnimateColor("fg", fg, quick))
+	touch := app.form.touch()
+	text := func() {
+		t := ui.Text(c, label).FontSize(ternary[float32](touch, 15, 12.5)).SingleLine().TextColor(b.AnimateColor("fg", fg, quick))
 		if selected {
 			t.FontWeight(600)
 		}
+	}
+	if !touch {
+		b.PaddingX(11).Radius(7)
+		pressable(b, rest, ternary(selected, rest, p.hover), 0.95)
+		b.Children(text)
+		return b
+	}
+	// A finger taps the line's height; the choice shows on a smaller pill.
+	b.AnimatePose(ui.Pose{Scale: 1 - 0.05*boolf(b.Pressed())}, ui.Snappy)
+	b.Children(func() {
+		ui.Row(c).Height(32).PaddingX(12).Radius(8).Center().Background(b.AnimateColor("bg", rest, quick)).Children(text)
 	})
 	return b
+}
+
+// swipeRow is a row that a finger scrolls across, from one edge of the
+// screen to the other, its content in line with the page's.
+func (app *App) swipeRow(c *ui.Context, content func()) ui.Element {
+	pad := app.m().pagePad
+	return ui.ScrollHorizontal(c).Scrollbars(false).Margin(0, -pad).Padding(0, pad).Children(content)
 }
 
 // ---- Actors ----
