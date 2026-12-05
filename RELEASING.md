@@ -26,7 +26,7 @@
    ```
 
    它把 `## Unreleased` 改成新版本号，提交（提交说明就是版本号），打 tag `v<版本>`，再用 `git push --atomic` 把 `main` 和 tag 一起推送。`-n` 只显示会做什么；`-trailer "Co-Authored-By: …"` 给提交说明加一行结尾。`CHANGELOG.md` 里 Unreleased 下没有内容、工作区不干净、或者 `main` 落后于 `origin/main` 时它会拒绝。推送被拒绝时它会撤销提交和 tag，`git pull --rebase origin main` 之后再来一次。
-3. tag 启动 release workflow：检查 tag、跑测试、建 release（说明是 CHANGELOG 里这一版的内容）、构建 Apple 芯片和 Intel 两个架构的 `.dmg`、更新包和清单，上传并**自动发布**为最新版本。用 `gh run watch` 看进度。
+3. tag 启动 release workflow：检查 tag、跑测试、构建 iOS 的 `ichiwa-<版本>.ipa`、建 release（说明是 CHANGELOG 里这一版的内容）、构建 Apple 芯片和 Intel 两个架构的 `.dmg`、更新包和清单，上传（`.ipa` 的校验和也写进 `SHA256SUMS`）并**自动发布**为最新版本。iOS 构建失败时不会建 release。用 `gh run watch` 看进度。
 
 只改文档、测试、CI、开发工具的推送不碰 `## Unreleased`。不要改已发布版本的标题，不要移动或复用 tag，也不要绕过脚本手推 `v*` tag。
 
@@ -63,6 +63,10 @@ workflow 失败后，修好问题再用 `gh workflow run release.yml -f tag=v<�
    "signingIdentity": "Developer ID Application: 你的名字 (TEAMID)",
    "notarize": { "keychainProfile": "notary" }
    ```
+
+## iOS 安装包
+
+`.ipa` 没有描述文件，是 ad-hoc 签名，给 Sideloadly、AltStore、轻松签、TrollStore 这类自签工具用，安装时它们用用户自己的 Apple ID 或证书重新签名。[`scripts/ios-ipa.sh`](scripts/ios-ipa.sh) 构建它（本地运行要装 Xcode），说明了怎么绕过 mygo 对描述文件和签名证书的要求；test workflow 每次也用它构建一遍。
 
 ## 注意
 
