@@ -53,13 +53,12 @@ func (app *App) signInDialog(c *ui.Context) {
 	}
 	p := app.pal
 	title := "登录" + si.Name
-	ui.DialogBase(c, &st.open, func(backdrop, panel ui.Element) {
+	app.dialog(c, &st.open, max(360, st.qrSide+72), title, func(backdrop, panel ui.Element) {
 		// Only "取消" and Esc give up: a click beside the window, while
 		// the user reaches for the phone, does not.
 		if backdrop.Clicked() {
 			st.open = true
 		}
-		app.dialogPanel(c, backdrop, panel, max(360, st.qrSide+72), title)
 		panel.Gap(14).AlignItems(ui.Center)
 		ui.Text(c, title).FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		switch {
@@ -82,15 +81,15 @@ func (app *App) signInDialog(c *ui.Context) {
 			}
 			app.dialogText(c, text).TextAlign(ui.Center)
 		}
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(4, 0, 0).AlignSelf(ui.Stretch).Children(func() {
+		app.dialogActions(c, func() {
 			if si.Err != "" {
-				app.secondary(c, nil, "关闭").OnClick(app.CancelSignIn)
+				app.dialogButton(c, pillSecondary, nil, "关闭").OnClick(app.CancelSignIn)
 				id := si.SourceID
-				app.primary(c, nil, "重试").OnClick(func() { app.CancelSignIn(); app.SignIn(id) })
+				app.dialogButton(c, pillPrimary, nil, "重试").OnClick(func() { app.CancelSignIn(); app.SignIn(id) })
 				return
 			}
-			app.secondary(c, nil, "取消").OnClick(app.CancelSignIn)
-		})
+			app.dialogButton(c, pillSecondary, nil, "取消").OnClick(app.CancelSignIn)
+		}).Margin(4, 0, 0).AlignSelf(ui.Stretch)
 	})
 }
 

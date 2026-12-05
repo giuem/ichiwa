@@ -164,12 +164,12 @@ func (app *App) repoDialog(c *ui.Context) {
 			app.PrepareInstall(st.Repo)
 		}
 	}
-	ui.DialogBase(c.Key("repo-dialog"), &st.RepoOpen, func(backdrop, panel ui.Element) {
-		app.dialogPanel(c, backdrop, panel, 420, "从 GitHub 安装")
+	app.dialog(c.Key("repo-dialog"), &st.RepoOpen, 420, "从 GitHub 安装", func(backdrop, panel ui.Element) {
 		ui.Text(c, "从 GitHub 安装").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		app.dialogText(c, "填入插件的仓库，owner/repo 或仓库的地址。装之前会列出它要访问的网站，你同意了才装。")
 		in := ui.TextInput(c.Key("repo"), &st.Repo).Label("GitHub 仓库").Placeholder("owner/repo").AutoFocus().
-			Invalid(st.PrepareErr != "").Margin(4, 0, 0)
+			Invalid(st.PrepareErr != "").Margin(4, 0, 0).
+			Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Capitalize(ui.CapitalizeNone).Autocorrect(false)
 		if in.Submitted() {
 			install()
 		}
@@ -179,10 +179,10 @@ func (app *App) repoDialog(c *ui.Context) {
 		case st.PrepareErr != "":
 			in.ErrorMessage(ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert))
 		}
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, nil, "取消").OnClick(app.CloseRepoDialog)
-			app.primary(c, nil, ternary(busy, "正在检查…", "安装")).Label("安装").Disabled(st.Busy() || empty).OnClick(install)
-		})
+		app.dialogActions(c, func() {
+			app.dialogButton(c, pillSecondary, nil, "取消").OnClick(app.CloseRepoDialog)
+			app.dialogButton(c, pillPrimary, nil, ternary(busy, "正在检查…", "安装")).Label("安装").Disabled(st.Busy() || empty).OnClick(install)
+		}).Margin(8, 0, 0)
 	})
 }
 
@@ -193,8 +193,7 @@ func (app *App) devDialog(c *ui.Context) {
 		return
 	}
 	p := app.pal
-	ui.DialogBase(c.Key("dev-dialog"), &app.src.devOpen, func(backdrop, panel ui.Element) {
-		app.dialogPanel(c, backdrop, panel, 460, "开发者模式")
+	app.dialog(c.Key("dev-dialog"), &app.src.devOpen, 460, "开发者模式", func(backdrop, panel ui.Element) {
 		ui.Text(c, "开发者模式").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		app.dialogText(c, "从本机的文件夹加载正在开发的片源插件，文件改动后自动重新加载。开着时，它在“已安装”的最上面。")
 		if app.Dev.Dir != "" {
@@ -210,14 +209,14 @@ func (app *App) devDialog(c *ui.Context) {
 			})
 		}
 		ui.Row(c).Gap(10).Wrap().Margin(8, 0, 0).Children(func() {
-			app.secondary(c, nil, ternary(app.Dev.Dir == "", "选择文件夹…", "换一个文件夹…")).OnClick(app.pickDevFolder)
+			app.button(c, pillSecondary, nil, ternary(app.Dev.Dir == "", "选择文件夹…", "换一个文件夹…")).OnClick(app.pickDevFolder)
 			if app.Dev.Dir != "" {
-				app.secondary(c, iconRefresh, "重新加载").OnClick(app.ReloadDev)
-				app.secondary(c, iconX, "关闭开发者模式").OnClick(app.closeDev)
+				app.button(c, pillSecondary, iconRefresh, "重新加载").OnClick(app.ReloadDev)
+				app.button(c, pillSecondary, iconX, "关闭开发者模式").OnClick(app.closeDev)
 			}
 		})
-		ui.Row(c).Justify(ui.End).Margin(8, 0, 0).Children(func() {
-			app.primary(c, nil, "完成").OnClick(func() { app.src.devOpen = false })
-		})
+		app.dialogActions(c, func() {
+			app.dialogButton(c, pillPrimary, nil, "完成").OnClick(func() { app.src.devOpen = false })
+		}).Margin(8, 0, 0)
 	})
 }

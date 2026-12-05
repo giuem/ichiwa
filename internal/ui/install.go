@@ -129,9 +129,8 @@ func (app *App) offerDialog(c *ui.Context) {
 	// In a small window the hosts scroll and shrink, so that the buttons
 	// stay in view.
 	_, h := c.Size()
-	ui.DialogBase(c, &st.OfferOpen, func(backdrop, panel ui.Element) {
+	app.dialog(c, &st.OfferOpen, 460, title, func(backdrop, panel ui.Element) {
 		// Its parts run to the edges, each padded on its own.
-		app.dialogPanel(c, backdrop, panel, 460, title)
 		panel.MaxHeight(h - 24).Padding(0).Gap(0)
 		ui.Row(c).Padding(22, 24, 12).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
 			app.sourceIcon(c, source.Info{ID: m.ID, Name: m.Name, Icon: o.Package.Icon}, 44)
@@ -229,10 +228,10 @@ func (app *App) offerDialog(c *ui.Context) {
 			})
 		})
 		ui.Box(c).Height(1).Shrink(0).Background(p.hairline)
-		ui.Row(c).Padding(14, 24, 18).Gap(10).Justify(ui.End).Shrink(0).Children(func() {
-			app.secondary(c, nil, "取消").Disabled(st.Installing).OnClick(app.CancelOffer)
-			app.primary(c, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
-		})
+		app.dialogActions(c, func() {
+			app.dialogButton(c, pillSecondary, nil, "取消").Disabled(st.Installing).OnClick(app.CancelOffer)
+			app.dialogButton(c, pillPrimary, nil, ternary(st.Installing, "正在"+verb+"…", verb)).Disabled(st.Installing).OnClick(app.ConfirmOffer)
+		}).Padding(14, 24, 18).Shrink(0)
 	})
 }
 
@@ -283,18 +282,17 @@ func (app *App) uninstallDialog(c *ui.Context) {
 	}
 	p := app.pal
 	name := app.SourceName(id)
-	ui.DialogBase(c, &app.uninstallOpen, func(backdrop, panel ui.Element) {
-		app.dialogPanel(c, backdrop, panel, 400, "卸载"+name)
+	app.dialog(c, &app.uninstallOpen, 400, "卸载"+name, func(backdrop, panel ui.Element) {
 		ui.Text(c, "卸载 "+name+"？").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		app.dialogText(c, "插件和它保存的数据会删掉；观看记录和追剧保留，重新安装后接上。")
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, nil, "取消").OnClick(func() { app.uninstallAsk, app.uninstallOpen = "", false })
-			app.primary(c, nil, "卸载").OnClick(func() {
+		app.dialogActions(c, func() {
+			app.dialogButton(c, pillSecondary, nil, "取消").OnClick(func() { app.uninstallAsk, app.uninstallOpen = "", false })
+			app.dialogButton(c, pillPrimary, nil, "卸载").OnClick(func() {
 				app.uninstallAsk, app.uninstallOpen = "", false
 				app.Uninstall(id)
 				app.forgetDrafts(id)
 			})
-		})
+		}).Margin(8, 0, 0)
 	})
 }
 

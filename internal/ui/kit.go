@@ -190,35 +190,64 @@ func symbolButton(c *ui.Context, symbol string, size float32, color ui.Color, la
 
 // pillButton is a rounded button with an optional icon and a label.
 func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Height(36).PaddingX(17).Gap(7).Radius(999).AlignItems(ui.Center).TextColor(fg)
+	return pillSized(c, pillSize, icon, label, bg, fg)
+}
+
+func pillSized(c *ui.Context, sz buttonSize, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
+	b := ui.ButtonBase(c).Height(sz.h).PaddingX(17).Gap(7).Radius(999).AlignItems(ui.Center).TextColor(fg)
 	pressable(b, bg, bg.Mix(fg, 0.12), 0.96)
 	b.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(14, 14)
+			ui.Icon(c, icon).Size(sz.text+0.5, sz.text+0.5)
 		}
-		ui.Text(c, label).FontSize(13.5).FontWeight(600).SingleLine()
+		ui.Text(c, label).FontSize(sz.text).FontWeight(600).SingleLine()
 	})
 	return b
 }
 
-// primary is the accent pill, lit from the accent to its partner and
-// glowing; secondary the quiet one.
-func (app *App) primary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+// pillKind is what a pill button does: the main action, a quiet one, or
+// one offered beside others.
+type pillKind uint8
+
+const (
+	pillPrimary pillKind = iota
+	pillSecondary
+	pillTinted
+)
+
+// pill is a pill button of kind, sz big: primary is the accent pill, lit
+// from the accent to its partner and glowing; secondary the quiet one;
+// tinted the accent pill, light.
+func (app *App) pill(c *ui.Context, sz buttonSize, kind pillKind, icon *ui.SVG, label string) ui.Element {
 	p := app.pal
-	b := pillButton(c, icon, label, ui.Transparent, p.onAccent)
+	switch kind {
+	case pillSecondary:
+		return pillSized(c, sz, icon, label, p.surface, p.text).Border(1, p.hairline)
+	case pillTinted:
+		return pillSized(c, sz, icon, label, p.accentSoft, p.accent)
+	}
+	b := pillSized(c, sz, icon, label, ui.Transparent, p.onAccent)
 	lit := b.AnimateTo("lit", boolf(b.Hovered()), quick)
 	return b.Gradient(p.accent.MixOklab(white, 0.12*lit), p.accent2.MixOklab(white, 0.12*lit), 90).
 		Shadow(0, 4+2*lit, 14+6*lit, -4, p.glow)
 }
 
-func (app *App) secondary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	p := app.pal
-	return pillButton(c, icon, label, p.surface, p.text).Border(1, p.hairline)
+// primary, secondary and tinted are the pills of each kind as a computer
+// shows them, whatever the form; button is one sized for the form.
+func (app *App) primary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return app.pill(c, pillSize, pillPrimary, icon, label)
 }
 
-// tinted is the accent pill, light: an action offered beside others.
+func (app *App) secondary(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return app.pill(c, pillSize, pillSecondary, icon, label)
+}
+
 func (app *App) tinted(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return pillButton(c, icon, label, app.pal.accentSoft, app.pal.accent)
+	return app.pill(c, pillSize, pillTinted, icon, label)
+}
+
+func (app *App) button(c *ui.Context, kind pillKind, icon *ui.SVG, label string) ui.Element {
+	return app.pill(c, app.m().button, kind, icon, label)
 }
 
 // clearButton is a pill of ink, see-through, over a picture: white over a
@@ -266,13 +295,106 @@ func (app *App) chipSized(c *ui.Context, sz chipSize, label string, selected boo
 	return b
 }
 
+// dialog shows a dialog while *open, named label: a card w wide at most
+// over the dimmed window, as dialogPanel draws it; on a phone, a sheet
+// that comes up from the bottom of the screen, which a finger drags away.
+// build styles the panel the dialog's content goes in, and fills it; it
+// may read the backdrop's clicks. It returns DialogBase's panel.
+func (app *App) dialog(c *ui.Context, open *bool, w float32, label string, build func(backdrop, panel ui.Element)) ui.Element {
+	if app.form != formTabs {
+		return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
+			app.dialogPanel(c, backdrop, panel, w, label)
+			build(backdrop, panel)
+		})
+	}
+	return ui.DialogBase(c, open, func(backdrop, sheet ui.Element) {
+		app.bottomSheet(c, open, backdrop, sheet, label, func(panel ui.Element) { build(backdrop, panel) })
+	})
+}
+
+// sheetState is where a bottom sheet is: dragged down from its rest by
+// offset; born in its first frame, below the screen, and up once sent up.
+type sheetState struct {
+	offset   ui.Point
+	born, up bool
+}
+
+// bottomSheet makes sheet, a dialog's panel, a sheet along the bottom of
+// the screen, as wide as it, its top corners round and a grabber at its
+// top: it comes up from below the screen as it opens, and goes down again
+// dragged down past a third of its height, or thrown, which closes it.
+// fill styles and fills the panel inside it, clear of the home indicator.
+func (app *App) bottomSheet(c *ui.Context, open *bool, backdrop, sheet ui.Element, label string, fill func(panel ui.Element)) {
+	p := app.pal
+	in := app.insets
+	_, wh := c.Size()
+	st := ui.Local(sheet, "sheet", func() sheetState { return sheetState{offset: ui.Point{Y: wh}, born: true} })
+	h := sheet.LayoutBounds().H
+	if h <= 0 {
+		h = wh
+	}
+	sheet.Draggable(&st.offset, ui.DraggableOptions{
+		Axis:   ui.Vertical,
+		Bounds: &ui.Rect{H: wh},
+		Snap: func(at ui.Point) ui.Point {
+			if at.Y > h/3 {
+				return ui.Point{Y: wh}
+			}
+			return ui.Point{}
+		},
+	})
+	r := app.m().dialogRadius
+	backdrop.Justify(ui.End).AlignItems(ui.Stretch)
+	sheet.MaxHeight(wh-in.top-8).Radius(r, r, 0, 0).Gradient(p.elevated, p.panel, 180).Padding(0, in.right, in.bottom, in.left).
+		Shadow(0, -2, 24, 0, p.shade.Alpha(0.6)).Label(label)
+	if p.dark {
+		sheet.InsetShadow(0, 1, 0, 0, white.Alpha(0.06))
+	}
+	ui.Box(c.Key("grabber")).Absolute().Top(6).Left(0).Right(0).Height(5).Center().AccessHidden(true).Children(func() {
+		ui.Box(c).Size(36, 5).Radius(2.5).Background(p.text.Alpha(0.2))
+	})
+	panel := ui.Column(c.Key("panel")).Padding(28, 24, 16).Gap(12).Shrink(1).MinHeight(0)
+	panel.Children(func() { fill(panel) })
+	switch {
+	case st.born:
+		st.born = false
+		c.AnimationFrame() // below the screen, to come up from there
+	case !st.up:
+		st.up, st.offset = true, ui.Point{}
+	case st.offset.Y >= wh-0.5 && !sheet.Dragging() && sheet.DragOffset().Y >= wh-1:
+		*open = false // dragged away, and gone
+	}
+	backdrop.Background(p.scrim.Alpha(min(max(1-sheet.DragOffset().Y/h, 0), 1)))
+}
+
+// dialogActions is the row of a dialog's buttons, dialogButton's: at its
+// end, or across a phone's sheet, the buttons sharing its width.
+func (app *App) dialogActions(c *ui.Context, buttons func()) ui.Element {
+	if app.form == formTabs {
+		return ui.Row(c).Gap(10).Children(buttons)
+	}
+	return ui.Row(c).Gap(10).Justify(ui.End).Children(buttons)
+}
+
+// dialogButton is a button of a dialog's row of them, of kind.
+func (app *App) dialogButton(c *ui.Context, kind pillKind, icon *ui.SVG, label string) ui.Element {
+	if app.form == formTabs {
+		b := app.pill(c, sheetButton, kind, icon, label).Grow(1).Basis(0).Justify(ui.Center)
+		if kind != pillSecondary {
+			b.Border(1, ui.Transparent) // as wide as the secondary's
+		}
+		return b
+	}
+	return app.button(c, kind, icon, label)
+}
+
 // dialogPanel gives a dialog's panel the app's look, w wide at most: a
 // sheet lit from above, its rim drawn, over a dimmed window.
 func (app *App) dialogPanel(c *ui.Context, backdrop, panel ui.Element, w float32, label string) {
 	p := app.pal
 	ww, _ := c.Size()
 	backdrop.Background(p.scrim)
-	panel.Width(min(w, ww-24)).Radius(20).Gradient(p.elevated, p.panel, 180).Border(1, p.hairline).
+	panel.Width(min(w, ww-24)).Radius(app.m().dialogRadius).Gradient(p.elevated, p.panel, 180).Border(1, p.hairline).
 		Padding(24).Gap(12).Shadow(0, 24, 64, -8, p.shade.Alpha(1.6)).Shadow(0, 2, 6, 0, p.shade.Alpha(0.5)).Label(label)
 	if p.dark {
 		panel.InsetShadow(0, 1, 0, 0, white.Alpha(0.06))

@@ -800,24 +800,23 @@ func (app *App) unavailableDialog(c *ui.Context) {
 	case !u.Installed:
 		detail = fmt.Sprintf("“%s”来自片源“%s”，这个片源现在没有安装，暂时打不开。观看记录会一直保留。", u.Title, u.Name)
 	}
-	ui.DialogBase(c, &app.unavailOpen, func(backdrop, panel ui.Element) {
-		app.dialogPanel(c, backdrop, panel, 400, "片源不可用")
+	app.dialog(c, &app.unavailOpen, 400, "片源不可用", func(backdrop, panel ui.Element) {
 		ui.Text(c, "片源不可用").FontSize(17).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
 		app.dialogText(c, detail)
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0).Children(func() {
-			app.secondary(c, nil, "好").OnClick(func() { app.Unavailable = nil })
+		app.dialogActions(c, func() {
+			app.dialogButton(c, pillSecondary, nil, "好").OnClick(func() { app.Unavailable = nil })
 			if !u.Installed && u.Repo != "" {
-				app.primary(c, nil, "安装"+u.Name).OnClick(func() {
+				app.dialogButton(c, pillPrimary, nil, "安装"+u.Name).OnClick(func() {
 					app.Unavailable = nil
 					app.PrepareInstall(u.Repo)
 				})
 				return
 			}
-			app.primary(c, nil, "管理片源").OnClick(func() {
+			app.dialogButton(c, pillPrimary, nil, "管理片源").OnClick(func() {
 				app.Unavailable = nil
 				app.CloseWatch()
 				app.Go(core.PageSources)
 			})
-		})
+		}).Margin(8, 0, 0)
 	})
 }
