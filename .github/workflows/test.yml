@@ -65,3 +65,16 @@ jobs:
         run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
       - name: Build
         run: go build ./...
+
+  # Builds the ipa the way a release does, so that a change that breaks the
+  # iOS build, or a MyGo update that breaks scripts/ios-ipa.sh, fails here
+  # rather than in a release.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build for iOS
+        run: scripts/ios-ipa.sh
