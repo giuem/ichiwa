@@ -1,6 +1,6 @@
 <p align="center"><img src="resources/icon.png" width="128" height="128" alt=""></p>
 <h1 align="center">一集 Ichiwa</h1>
-<p align="center"><b>原生、无广告的短剧桌面客户端</b></p>
+<p align="center"><b>原生、无广告的短剧客户端</b></p>
 <p align="center"><a href="https://github.com/giuem/ichiwa/releases/latest">下载</a> · <a href="#安装">安装</a> · <a href="#使用">使用</a> · <a href="#常见问题">常见问题</a> · <a href="CHANGELOG.md">更新日志</a></p>
 <p align="center">
   <a href="https://github.com/giuem/ichiwa/releases/latest"><img src="https://img.shields.io/github/v/release/giuem/ichiwa?label=%E4%B8%8B%E8%BD%BD" alt="最新版本"></a>
@@ -8,13 +8,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/giuem/ichiwa" alt="AGPL-3.0"></a>
 </p>
 
-在电脑上看短剧，**没有广告，也没有弹窗**，打开就是剧，再看一集。
+在电脑、iPhone 和 iPad 上看短剧，**没有广告，也没有弹窗**，打开就是剧，再看一集。
 
 它是一个**原生应用**：界面用 [MyGo](https://github.com/egoist/mygo) 的 Native UI 写成，纯 Go、GPU 绘制，不套网页，没有 Electron 和 WebView。安装包只有 6–7 MB，视频交给系统的播放器解码，画面从解码到显示一直留在 GPU 上。
 
 一集**不自带片源**：剧来自片源插件，插件由各自的作者写，放在 GitHub 上，在应用里从[插件列表](https://ichiwa.giuem.com/plugins.html)一键安装。比如 [红果短剧](https://github.com/giuem/ichiwa-hongguo) 就是一个片源插件。装之前一集会列出插件要访问的网站，你同意了才装；插件在沙箱里运行，看不到你的观看记录和电脑上的文件。
 
-macOS 版已经可以用，Windows 和 Linux 版正在开发，进度见 [#15](https://github.com/giuem/ichiwa/issues/15)。
+macOS 和 iOS 版已经可以用（iOS 版要自己签名安装），Windows 和 Linux 版正在开发，进度见 [#15](https://github.com/giuem/ichiwa/issues/15)。
 
 ## 功能
 
@@ -54,11 +54,25 @@ xattr -dr com.apple.quarantine /Applications/Ichiwa.app
 
 第一次打开时还没有片源：在引导页的插件列表里装一个，比如红果短剧。
 
+### iOS
+
+需要 iOS 17 或更高版本，支持 iPhone 和 iPad。
+
+一集不上 App Store，要用自签工具装：
+
+1. 从 [Releases](https://github.com/giuem/ichiwa/releases/latest) 下载 `ichiwa-<版本>.ipa`。
+2. 用 [Sideloadly](https://sideloadly.io)、[AltStore](https://altstore.io)、[SideStore](https://sidestore.io) 或轻松签（ESign）签名安装；装了 [TrollStore](https://github.com/opa334/TrollStore) 的设备直接用它装，不用签名，也不会过期。
+3. 第一次打开前，在“设置 › 通用 › VPN 与设备管理”里信任签名的开发者；iOS 提示要“开发者模式”的话，在“设置 › 隐私与安全性”里打开它。
+
+用免费 Apple ID 签的应用 7 天后打不开，要重新签一次；AltStore 和 SideStore 能自动续签。付费的开发者账号签一次能用一年。
+
+iOS 版不会自动更新：下载新的 `.ipa`，用同一个工具再装一次，观看记录不会丢。
+
 ### Windows 和 Linux
 
 还没有正式版本，进度见 [#15](https://github.com/giuem/ichiwa/issues/15)。
 
-每个版本都附有 `SHA256SUMS`，可以用 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验下载的文件。装好以后应用会自己检查更新，不用再手动下载。
+每个版本都附有 `SHA256SUMS`，可以用 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验下载的文件。电脑版装好以后会自己检查更新，不用再手动下载。
 
 ## 使用
 
