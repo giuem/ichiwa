@@ -54,6 +54,7 @@ func TestProgress(t *testing.T) {
 	l.Progress("hongguo", cardOf("a", "甲"), "ep3", 3, 20, 42.5, math.NaN())
 	l.Progress("other", cardOf("a", "别源甲"), "ep0", 0, 10, 1, 60)
 	l.Volume, l.Speed, l.Page, l.OnTop, l.Autoplay, l.Danmaku = 0.5, 1.5, "rank", true, false, false
+	l.Background = false
 	l.DanmakuOpacity, l.DanmakuSpeed, l.DanmakuArea, l.DanmakuSize = 0.4, 0, 3, 4
 	l.Source, l.Off["hongguo"], l.Off["gone"] = "other", true, false
 	l.MarkDirty()
@@ -64,7 +65,7 @@ func TestProgress(t *testing.T) {
 	if r == nil || r.Card.Title != "甲" || r.EpisodeID != "ep3" || r.Episode != 3 || r.Episodes != 20 || r.Position != 42.5 || r.Duration != 0 {
 		t.Fatalf("History[hongguo/a] = %+v", r)
 	}
-	if l.Volume != 0.5 || l.Speed != 1.5 || l.Page != "rank" || !l.OnTop || l.Autoplay || l.Danmaku ||
+	if l.Volume != 0.5 || l.Speed != 1.5 || l.Page != "rank" || !l.OnTop || l.Autoplay || l.Danmaku || l.Background ||
 		l.DanmakuOpacity != 0.4 || l.DanmakuSpeed != 0 || l.DanmakuArea != 3 || l.DanmakuSize != 4 {
 		t.Fatalf("settings = %v %v %q %v", l.Volume, l.Speed, l.Page, l.OnTop)
 	}

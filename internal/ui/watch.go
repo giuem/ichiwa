@@ -481,6 +481,9 @@ func (app *App) playerMenu(w *Watching, full bool) func(m *ui.Menu) {
 				w.ToggleDanmaku()
 			}
 		}
+		if touchOS && m.Item("后台播放").Checked(app.Lib.Background).Chosen() {
+			w.ToggleBackground()
+		}
 		sleep := m.Submenu("定时停止", func(m *ui.Menu) {
 			for _, o := range core.SleepOptions {
 				if m.Item(o.Label).Radio(app.SleepMins == o.Mins).Chosen() {

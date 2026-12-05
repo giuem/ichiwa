@@ -775,6 +775,23 @@ func (w *Watching) TogglePlay() {
 	w.SyncNowPlaying()
 }
 
+// ToggleBackground lets the player play on in the background, or not.
+func (w *Watching) ToggleBackground() {
+	lib := w.App.Lib
+	lib.Background = !lib.Background
+	lib.MarkDirty()
+	w.App.Toast = ternary(lib.Background, "已开启后台播放", "已关闭后台播放")
+}
+
+// Backgrounded pauses the video as the app goes to the background, unless
+// the user lets it play on there. Coming back does not play it again.
+func (w *Watching) Backgrounded() {
+	if w.App.Lib.Background || w.Player == nil || !w.Player.Playing() {
+		return
+	}
+	w.TogglePlay()
+}
+
 // toggleOnTop pins the window above others, or unpins it. A pinned window
 // is out of the way as far as it can be, so the panel folds, and opens
 // again on unpinning unless the user touched it since.

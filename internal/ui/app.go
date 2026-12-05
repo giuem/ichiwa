@@ -491,6 +491,16 @@ func Run() {
 				app.win.Show()
 			}
 		})
+		// A phone's app going to the background, or its screen locking.
+		if touchOS {
+			mygo.Power.OnSuspend(func() {
+				app.Sync(func() {
+					if app.Watch != nil {
+						app.Watch.Backgrounded()
+					}
+				})
+			})
+		}
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { app.quitting = true })
 		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { app.widen(); app.Lib.Close(); app.SaveFeeds(true) })
 		// Saves progress now and then, in case the app is killed.
