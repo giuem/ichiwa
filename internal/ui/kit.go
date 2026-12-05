@@ -341,6 +341,14 @@ func (app *App) bottomSheet(c *ui.Context, open *bool, backdrop, sheet ui.Elemen
 	if h <= 0 {
 		h = wh
 	}
+	// Its first frame puts it below the screen, the next sends it up
+	// from there, before Draggable reads where it goes.
+	if st.born {
+		st.born = false
+		c.AnimationFrame()
+	} else if !st.up {
+		st.up, st.offset = true, ui.Point{}
+	}
 	sheet.Draggable(&st.offset, ui.DraggableOptions{
 		Axis:   ui.Vertical,
 		Bounds: &ui.Rect{H: wh},
@@ -363,14 +371,12 @@ func (app *App) bottomSheet(c *ui.Context, open *bool, backdrop, sheet ui.Elemen
 	})
 	panel := ui.Column(c.Key("panel")).Padding(28, 24, 16).Gap(12).Shrink(1).MinHeight(0)
 	panel.Children(func() { fill(panel) })
-	switch {
-	case st.born:
-		st.born = false
-		c.AnimationFrame() // below the screen, to come up from there
-	case !st.up:
-		st.up, st.offset = true, ui.Point{}
-	case st.offset.Y >= wh-0.5 && !sheet.Dragging() && sheet.DragOffset().Y >= wh-1:
+	if st.up && st.offset.Y >= wh-0.5 && !sheet.Dragging() && sheet.DragOffset().Y >= wh-1 {
 		*open = false // dragged away, and gone
+	}
+	// The scrim follows it, so the view is built while it moves.
+	if sheet.Transitioning() {
+		c.AnimationFrame()
 	}
 	backdrop.Background(p.scrim.Alpha(min(max(1-sheet.DragOffset().Y/h, 0), 1)))
 }

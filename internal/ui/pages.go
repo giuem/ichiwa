@@ -527,10 +527,7 @@ func (app *App) searchInput(c *ui.Context) ui.Element {
 		s.Focus = false
 	}
 	if f.Submitted() {
-		app.RunSearch(s.Query)
-		if app.form.touch() {
-			app.searchFocus = false
-		}
+		app.submitSearch(s.Query)
 	}
 	if f.Changed() {
 		app.Typed(s.Query)
@@ -539,6 +536,15 @@ func (app *App) searchInput(c *ui.Context) ui.Element {
 		app.suggestsOpen = true
 	}
 	return f
+}
+
+// submitSearch searches for q, and on a touch screen lets go of the
+// keyboard, as the field's return key says it does.
+func (app *App) submitSearch(q string) {
+	app.RunSearch(q)
+	if app.form.touch() {
+		app.searchFocus = false
+	}
 }
 
 // searchHead is the search's head with a pointer: the page's title, the

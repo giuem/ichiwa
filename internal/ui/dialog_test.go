@@ -104,3 +104,22 @@ func TestSheetButtons(t *testing.T) {
 		t.Errorf("the buttons are %+v and %+v", ok.Bounds, mine.Bounds)
 	}
 }
+
+// A sheet that opens while the app runs comes up by itself: it asks for
+// the frames it needs, and no hand turns them.
+func TestSheetComesUpOnItsOwn(t *testing.T) {
+	onTouch(t)
+	touchOS = true
+	app := tabsApp(t, true)
+	tt := screen(app, 402, 874)
+	settle(tt)
+	app.Unavailable = &core.Unavailable{Source: "b", Name: "乙片源", Title: "长安", Installed: true}
+	tt.Frame() // the one frame the change itself asks for
+	for range 20 {
+		tt.Advance(50 * time.Millisecond) // only the frames the view asks for
+	}
+	d := accessOf(t, tt, ui.RoleDialog, "片源不可用")
+	if d.Bounds.Y+d.Bounds.H < 874-0.5 {
+		t.Errorf("the sheet rests at %+v, not up along the bottom", d.Bounds)
+	}
+}
