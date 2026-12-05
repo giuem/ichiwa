@@ -49,6 +49,8 @@ type watchUI struct {
 	speedOpen bool   // the speed picker shows
 	volOpen   bool   // the volume panel shows
 	told      string // what screen readers were last told is playing
+
+	touch touchState // a touch screen's
 }
 
 // uiOf is the view's state of the player page w.
@@ -176,6 +178,10 @@ func ago(r *Record) string {
 
 func (app *App) watchView(c *ui.Context) {
 	w := app.Watch
+	if app.form.touch() {
+		app.touchWatch(c, w)
+		return
+	}
 	// A click leaves the focus alone, or the button clicked would take Space
 	// and the sliders the arrows from the shortcuts below. Tab still reaches them.
 	c.Root().Background(app.pal.bg).KeepFocus()
@@ -188,35 +194,14 @@ func (app *App) watchView(c *ui.Context) {
 // of watchView but asking the window, which tests have none of.
 func (app *App) watchPage(c *ui.Context, w *Watching, full bool) {
 	// Keyboard.
-	c.OnShortcut(0, ui.KeySpace, w.TogglePlay)
-	c.OnShortcut(0, ui.KeyLeft, func() { w.SeekBy(-5) })
-	c.OnShortcut(0, ui.KeyRight, func() {
-		if w.RightAt.IsZero() {
-			w.RightAt = time.Now()
-		}
-	})
-	w.HoldRight(c.KeyDown(ui.KeyRight), time.Now())
-	if !w.RightAt.IsZero() && !w.Boost {
-		c.After(50 * time.Millisecond) // to notice the hold
-	}
-	c.OnShortcut(0, ui.KeyUp, func() { w.Step(-1) })
-	c.OnShortcut(0, ui.KeyDown, func() { w.Step(1) })
+	app.playerKeys(c, w)
 	c.OnShortcut(0, ui.KeyF, app.win.ToggleFullScreen)
 	width, _ := c.Size()
 	if !core.DrawerFits(width, full) || w.Detail == nil {
 		w.Drawer = false
 	}
 	c.OnShortcut(0, ui.KeyE, func() { w.ToggleEpisodes(width, full) })
-	c.OnShortcut(0, ui.KeyA, w.ToggleAutoplay)
-	if w.Has(source.CapDanmaku) {
-		c.OnShortcut(0, ui.KeyD, w.ToggleDanmaku)
-	}
 	c.OnShortcut(0, ui.KeyV, app.toggleMini)
-	c.OnShortcut(0, ui.KeyM, w.ToggleMute)
-	c.OnShortcut(0, ui.KeyMinus, func() { w.NudgeVolume(-0.1) })
-	c.OnShortcut(0, ui.KeyEqual, func() { w.NudgeVolume(0.1) })
-	c.OnShortcut(0, ui.KeyBracketLeft, func() { w.StepSpeed(-1) })
-	c.OnShortcut(0, ui.KeyBracketRight, func() { w.StepSpeed(1) })
 	c.OnShortcut(0, ui.KeyT, func() {
 		if !app.win.IsFullScreen() {
 			w.ToggleOnTop()
@@ -239,22 +224,7 @@ func (app *App) watchPage(c *ui.Context, w *Watching, full bool) {
 	c.OnShortcut(0, ui.KeyEscape, back)
 	c.OnShortcut(0, ui.KeyBack, back)
 
-	if news := w.News(); news != "" && news != uiOf(w).told {
-		uiOf(w).told = news
-		c.Announce(news)
-	}
-
-	playing := w.Player != nil && w.Player.Playing()
-	if w.Player != nil {
-		if playing {
-			c.After(250 * time.Millisecond) // the clock and the progress bar
-		}
-		if !w.Dragging {
-			w.SaveProgress()
-		}
-	}
-
-	w.SyncDanmaku()
+	playing := app.playerTick(c, w)
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		app.stage(c, w, playing, full)
@@ -584,8 +554,9 @@ func (app *App) stageMessage(c *ui.Context, w *Watching) {
 			}
 		})
 	case w.Paused && w.Player != nil:
-		ui.Box(c).Size(76, 76).Radius(999).Material(glass.Glass{Style: glass.Clear}).Center().Children(func() {
-			sfIcon(c, "play.fill").Size(30).Color(white).Margin(0, 0, 0, 4)
+		// A press on it reaches the picture, which plays.
+		ui.Box(c).Size(76, 76).Radius(999).Material(glass.Glass{Style: glass.Clear}).Center().PassThrough().Children(func() {
+			sfIcon(c, "play.fill").Size(30).Color(white).Margin(0, 0, 0, 4).PassThrough()
 		})
 	}
 }
@@ -883,7 +854,7 @@ func (app *App) episodes(c *ui.Context, w *Watching) {
 				case part > 0:
 					note = fmt.Sprintf("看到%d%%", int(part*100))
 				}
-				cell := ui.ButtonBase(c.Key(ep.ID)).Height(36).Radius(9).Center().Clip().Label(fmt.Sprintf("第%d集", i+1)).Description(note)
+				cell := ui.ButtonBase(c.Key(ep.ID)).Height(ternary[float32](app.form.touch(), 44, 36)).Radius(9).Center().Clip().Label(fmt.Sprintf("第%d集", i+1)).Description(note)
 				if current {
 					cell.Current(ui.CurrentItem)
 				}
@@ -924,7 +895,7 @@ func (app *App) episodes(c *ui.Context, w *Watching) {
 					}
 				})
 				if cell.Clicked() && !current {
-					w.Drawer = false
+					w.Drawer, uiOf(w).touch.sheet = false, noSheet
 					w.Play(i, app.Lib.EpisodeStart(ref, ep.ID))
 				}
 			}
