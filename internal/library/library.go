@@ -133,6 +133,9 @@ type Library struct {
 	// background or the screen locked.
 	Background bool
 	Danmaku    bool // comments fly over the video
+	// Fill is how a video fills a phone held upright: "contain" shows it
+	// whole, "cover" fills the screen, and "" goes by the video's shape.
+	Fill string
 
 	// How the comments show: their opacity, from 0.1 to 1, and the steps
 	// of the danmaku settings for their speed, the room they take and the
@@ -631,6 +634,8 @@ func (l *Library) read(ctx context.Context) error {
 			l.Background = value == "1"
 		case "danmaku":
 			l.Danmaku = value == "1"
+		case "fill":
+			l.Fill = value
 		case "danmaku_opacity":
 			if f, err := strconv.ParseFloat(value, 64); err == nil {
 				l.DanmakuOpacity = f
@@ -698,6 +703,7 @@ func (l *Library) Flush() {
 			settingStatement("autoplay", onTopValue(l.Autoplay)),
 			settingStatement("background", onTopValue(l.Background)),
 			settingStatement("danmaku", onTopValue(l.Danmaku)),
+			settingStatement("fill", l.Fill),
 			settingStatement("danmaku_opacity", formatFloat(l.DanmakuOpacity)),
 			settingStatement("danmaku_speed", strconv.Itoa(l.DanmakuSpeed)),
 			settingStatement("danmaku_area", strconv.Itoa(l.DanmakuArea)),

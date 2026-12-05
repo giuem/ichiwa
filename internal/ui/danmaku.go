@@ -323,30 +323,34 @@ func (app *App) danmakuLayer(c *ui.Context, w *Watching) {
 // anchor: how opaque the comments are, how fast they fly, how much of the
 // picture they take and how large their text is.
 func (app *App) danmakuSettings(c *ui.Context, w *Watching, anchor ui.Element) {
-	lib := app.Lib
 	ui.PopoverBase(c, anchor, &uiOf(w).dmOpen, func(panel ui.Element) {
 		popPanel(panel, anchor).Width(300).Padding(14, 18, 18).Gap(16).Radius(14).Label("弹幕设置")
-		panel.Children(func() {
-			ui.Row(c).Children(func() {
-				ui.Text(c, "弹幕设置").FontSize(14).Bold().TextColor(white).Grow(1).Role(ui.RoleHeading).Level(2)
-				reset := ui.ButtonBase(c.Key("dm-reset")).Height(24).PaddingX(8).Radius(6).Center().Label("恢复默认").
-					Disabled(lib.DanmakuDefault())
-				pressable(reset, ui.Transparent, white.Alpha(0.12), 0.95)
-				reset.Children(func() { ui.Text(c, "恢复默认").FontSize(12.5).TextColor(white.Alpha(0.75)) })
-				if reset.Clicked() {
-					lib.ResetDanmaku()
-				}
-			})
-			op := min(max(lib.DanmakuOpacity, 0.1), 1)
-			if settingSlider(c.Key("dm-opacity"), "不透明度", fmt.Sprintf("%d%%", int(op*100+0.5)), &op, 0.1, 1, 0.05) {
-				lib.DanmakuOpacity = op
-				lib.MarkDirty()
-			}
-			stepSetting(c.Key("dm-speed"), lib, "移动速度", &lib.DanmakuSpeed, danmakuSpeeds)
-			stepSetting(c.Key("dm-area"), lib, "显示区域", &lib.DanmakuArea, danmakuAreas)
-			stepSetting(c.Key("dm-size"), lib, "字体大小", &lib.DanmakuSize, danmakuSizes)
-		})
+		panel.Children(func() { app.danmakuControls(c) })
 	})
+}
+
+// danmakuControls are the danmaku settings, under their title with a
+// button that resets them.
+func (app *App) danmakuControls(c *ui.Context) {
+	lib := app.Lib
+	ui.Row(c).Children(func() {
+		ui.Text(c, "弹幕设置").FontSize(14).Bold().TextColor(white).Grow(1).Role(ui.RoleHeading).Level(2)
+		reset := ui.ButtonBase(c.Key("dm-reset")).Height(24).PaddingX(8).Radius(6).Center().Label("恢复默认").
+			Disabled(lib.DanmakuDefault())
+		pressable(reset, ui.Transparent, white.Alpha(0.12), 0.95)
+		reset.Children(func() { ui.Text(c, "恢复默认").FontSize(12.5).TextColor(white.Alpha(0.75)) })
+		if reset.Clicked() {
+			lib.ResetDanmaku()
+		}
+	})
+	op := min(max(lib.DanmakuOpacity, 0.1), 1)
+	if settingSlider(c.Key("dm-opacity"), "不透明度", fmt.Sprintf("%d%%", int(op*100+0.5)), &op, 0.1, 1, 0.05) {
+		lib.DanmakuOpacity = op
+		lib.MarkDirty()
+	}
+	stepSetting(c.Key("dm-speed"), lib, "移动速度", &lib.DanmakuSpeed, danmakuSpeeds)
+	stepSetting(c.Key("dm-area"), lib, "显示区域", &lib.DanmakuArea, danmakuAreas)
+	stepSetting(c.Key("dm-size"), lib, "字体大小", &lib.DanmakuSize, danmakuSizes)
 }
 
 // stepSetting is a setting of steps, *value the one chosen.
