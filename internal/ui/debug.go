@@ -41,7 +41,7 @@ func (app *App) tour() {
 		// ICHIWA_TOUR_PART=sources walks only the sources page.
 		if os.Getenv("ICHIWA_TOUR_PART") == "sources" {
 			app.tourSources(shot)
-			mygo.RunOnMain(func() { mygo.App.Quit() })
+			endTour()
 			return
 		}
 		// Without a source the app shows the guide, and to a user of the
@@ -62,7 +62,7 @@ func (app *App) tour() {
 			shot("04-record", 2*time.Second)
 			app.win.Update(func() { app.Unavailable = nil; app.Go(core.PageSources) })
 			shot("05-sources", 3*time.Second)
-			mygo.RunOnMain(func() { mygo.App.Quit() })
+			endTour()
 			return
 		}
 		// What the tour changes of the settings goes back as it was.
@@ -173,7 +173,7 @@ func (app *App) tour() {
 			app.Lib.Danmaku = danmaku
 			app.Lib.MarkDirty()
 		})
-		mygo.RunOnMain(func() { mygo.App.Quit() })
+		endTour()
 	}()
 }
 
@@ -233,4 +233,13 @@ func tourOffer() *plugin.Offer {
 	man := &plugin.Manifest{ID: "demo", Name: "示例片源", Version: "1.3.0", License: "MIT", Description: "一句话介绍这个插件。",
 		Network: hosts, Settings: []plugin.Setting{{Key: "server", Label: "服务器", Type: plugin.SettingURL}}}
 	return &plugin.Offer{Repo: "someone/ichiwa-demo", Listed: true, Package: &plugin.Package{Manifest: man}, Installed: "1.2.0", Added: []string{"auth.example.com", "{setting:server}"}}
+}
+
+// endTour quits the app at the end of a tour. Phones' apps never quit
+// themselves, so there the process ends.
+func endTour() {
+	if touchOS {
+		os.Exit(0)
+	}
+	mygo.RunOnMain(func() { mygo.App.Quit() })
 }
