@@ -39,6 +39,8 @@ type App struct {
 	win     *mygo.Window
 	pal     palette
 	posters *Posters
+	// form is how this frame lays the app out.
+	form form
 
 	// narrowed tells the window gave up the width of the folded panel.
 	narrowed bool
@@ -159,6 +161,8 @@ var logoPNG []byte
 var logo, _ = ui.DecodeBitmap(logoPNG)
 
 func (app *App) view(c *ui.Context) {
+	width, _ := c.Size()
+	app.form = formFor(touchOS, width)
 	if app.win != nil { // none in tests
 		app.syncMini()
 		app.syncNarrow()
