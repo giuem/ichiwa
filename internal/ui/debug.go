@@ -38,9 +38,15 @@ func (app *App) tour() {
 		if os.Getenv("ICHIWA_TOUR_THEME") == "dark" {
 			mygo.RunOnMain(func() { mygo.Theme.SetSource(mygo.ThemeDark) })
 		}
-		// ICHIWA_TOUR_PART=sources walks only the sources page.
-		if os.Getenv("ICHIWA_TOUR_PART") == "sources" {
+		// ICHIWA_TOUR_PART=sources walks only the sources page, and
+		// ICHIWA_TOUR_PART=player only the player.
+		switch os.Getenv("ICHIWA_TOUR_PART") {
+		case "sources":
 			app.tourSources(shot)
+			endTour()
+			return
+		case "player":
+			app.tourPlayer(shot)
 			endTour()
 			return
 		}
@@ -225,6 +231,118 @@ func (app *App) tourSources(shot func(string, time.Duration)) {
 	})
 	shot("s30-narrow-offer", 2*time.Second)
 	do(func() { app.Plugins.Offer, app.Plugins.OfferOpen = nil, false; mygo.Theme.SetSource(mygo.ThemeSystem) })
+}
+
+// tourPlayer walks the player: a drama held upright, playing and paused,
+// its sheets, a swipe midway and the boost; then a wide drama, in its band
+// and turned on its side. It looks for one of each among the dramas of the
+// first page.
+func (app *App) tourPlayer(shot func(string, time.Duration)) {
+	do := func(fn func()) { app.win.Update(fn) }
+	touch := func(fn func(w *Watching, t *touchState)) {
+		do(func() {
+			if app.Watch != nil {
+				fn(app.Watch, touchOf(app.Watch))
+			}
+		})
+	}
+	shot("p00-home", 8*time.Second)
+	var nav []source.NavItem
+	mygo.RunOnMain(func() { nav = app.Nav })
+	open := func(card Card) {
+		do(func() { app.Lib.Danmaku = true; app.Open(app.SourceID(), card, -1) })
+	}
+	// size waits for the video of the drama opened, and is its size.
+	size := func() (vw, vh int) {
+		for range 40 {
+			time.Sleep(500 * time.Millisecond)
+			mygo.RunOnMain(func() {
+				if w := app.Watch; w != nil && w.Player != nil && w.Player.Ready() {
+					vw, vh = w.Player.Size()
+				}
+			})
+			if vw > 0 {
+				return vw, vh
+			}
+		}
+		return 0, 0
+	}
+	var upright, wide *Card
+	for _, page := range nav {
+		if upright != nil && wide != nil {
+			break
+		}
+		do(func() { app.CloseWatch(); app.Go(page.ID) })
+		time.Sleep(6 * time.Second)
+		var items []Card
+		mygo.RunOnMain(func() { items = app.Col(page.ID).Results.Items })
+		tried := 0
+		for i := range items {
+			if items[i].Kind != source.CardMedia || tried == 3 || upright != nil && wide != nil {
+				continue
+			}
+			tried++
+			open(items[i])
+			vw, vh := size()
+			switch {
+			case vw == 0:
+			case wideVideo(vw, vh) && wide == nil:
+				wide = &items[i]
+			case !wideVideo(vw, vh) && upright == nil:
+				upright = &items[i]
+			}
+		}
+	}
+	fmt.Fprintln(os.Stderr, "tour: upright", upright != nil, "wide", wide != nil)
+	if upright != nil {
+		open(*upright)
+		size()
+		shot("p10-playing", 4*time.Second)
+		touch(func(w *Watching, t *touchState) { t.chromeOn, t.chromeAt = true, time.Now() })
+		shot("p11-chrome", time.Second)
+		touch(func(w *Watching, _ *touchState) { w.TogglePlay() })
+		shot("p12-paused", 2*time.Second)
+		touch(func(w *Watching, t *touchState) { w.TogglePlay(); t.sheet = episodesSheet })
+		shot("p13-episodes", 2*time.Second)
+		touch(func(_ *Watching, t *touchState) { t.sheet = noSheet })
+		time.Sleep(time.Second)
+		touch(func(_ *Watching, t *touchState) { t.tall, t.sheet = true, episodesSheet })
+		shot("p14-episodes-tall", 2*time.Second)
+		touch(func(_ *Watching, t *touchState) { t.tall, t.sheet = false, speedSheet })
+		shot("p15-speed", 2*time.Second)
+		touch(func(w *Watching, t *touchState) { w.SetSpeed(1.5); t.sheet = moreSheet })
+		shot("p16-more", 2*time.Second)
+		touch(func(_ *Watching, t *touchState) { t.sheet = danmakuSheet })
+		shot("p17-danmaku", 2*time.Second)
+		touch(func(w *Watching, t *touchState) { t.sheet = noSheet; w.SetSpeed(1) })
+		time.Sleep(time.Second)
+		touch(func(w *Watching, t *touchState) {
+			_, h := app.win.Size()
+			t.peek = -0.4 * float32(h)
+		})
+		shot("p18-swipe", time.Second)
+		touch(func(w *Watching, t *touchState) { t.peek = 0; w.HoldBoost(true) })
+		shot("p19-boost", time.Second)
+		touch(func(w *Watching, _ *touchState) { w.LockBoost(true); w.HoldBoost(false) })
+		shot("p20-boost-locked", time.Second)
+		touch(func(w *Watching, _ *touchState) { w.LockBoost(false) })
+	}
+	if wide != nil {
+		open(*wide)
+		size()
+		shot("p30-wide", 4*time.Second)
+		touch(func(_ *Watching, t *touchState) { t.turn(true, time.Now()) })
+		shot("p31-wide-landscape", 3*time.Second)
+		shot("p32-wide-landscape-bare", chromeLinger+time.Second)
+		touch(func(w *Watching, _ *touchState) { w.Drawer = true })
+		shot("p33-wide-landscape-episodes", 2*time.Second)
+		touch(func(w *Watching, t *touchState) { w.Drawer, t.sheet = false, moreSheet })
+		shot("p34-wide-landscape-more", 2*time.Second)
+		touch(func(_ *Watching, t *touchState) { t.sheet = noSheet; t.turn(false, time.Now()) })
+		shot("p35-wide-upright-again", 3*time.Second)
+	}
+	do(app.CloseWatch)
+	shot("p40-closed", 2*time.Second)
 }
 
 // tourOffer is an update that asks for more, to show its dialog.
