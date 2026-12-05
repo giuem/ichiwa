@@ -129,6 +129,7 @@ func rawPlayer(p core.Player) *ui.VideoPlayer {
 
 // OpenVideo opens a player for url, or the file path.
 func (app *App) OpenVideo(url, path string) (core.Player, error) {
+	playbackAudio()
 	var p *ui.VideoPlayer
 	var err error
 	if url != "" {
