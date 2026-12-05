@@ -100,7 +100,7 @@ func (app *App) tour() {
 		shot("10-search", 5*time.Second)
 		app.win.Update(func() { app.Search.Query, app.Search.Focus = query[:3], true; app.Typed(query[:3]) })
 		shot("11-suggest", 3*time.Second)
-		app.win.Update(func() { app.Search.Query = query; app.RunSearch(query) })
+		app.win.Update(func() { app.Search.Query = query; app.submitSearch(query) })
 		shot("12-results", 6*time.Second)
 		app.win.Update(func() {
 			if cs := app.Col(nav[0].ID); len(cs.Results.Items) > 0 {
