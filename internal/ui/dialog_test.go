@@ -9,8 +9,8 @@ import (
 	core "github.com/giuem/ichiwa/internal/app"
 )
 
-// settle advances the window's clock until what moves comes to rest.
-func settle(tt *ui.Tester) {
+// rest advances the window's clock until what moves comes to rest.
+func rest(tt *ui.Tester) {
 	for range 40 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -24,7 +24,7 @@ func unavailableShown(t *testing.T, touch bool, w, h int) (*App, *ui.Tester, ui.
 	app := tabsApp(t, true)
 	app.Unavailable = &core.Unavailable{Source: "b", Name: "乙片源", Title: "长安", Installed: true}
 	tt := screen(app, w, h)
-	settle(tt)
+	rest(tt)
 	return app, tt, accessOf(t, tt, ui.RoleDialog, "片源不可用")
 }
 
@@ -72,7 +72,7 @@ func TestSheetDraggedAway(t *testing.T) {
 	tt.Advance(300 * time.Millisecond) // held still: not thrown
 	tt.FingerMove(x, y+40)
 	tt.FingerUp(x, y+40)
-	settle(tt)
+	rest(tt)
 	if app.Unavailable == nil {
 		t.Fatal("a sheet dragged a little went away")
 	}
@@ -82,7 +82,7 @@ func TestSheetDraggedAway(t *testing.T) {
 		tt.FingerMove(x, y+float32(i)*40)
 	}
 	tt.FingerUp(x, y+400)
-	settle(tt)
+	rest(tt)
 	if app.Unavailable != nil {
 		t.Error("a sheet dragged down stays")
 	}
@@ -112,7 +112,7 @@ func TestSheetComesUpOnItsOwn(t *testing.T) {
 	touchOS = true
 	app := tabsApp(t, true)
 	tt := screen(app, 402, 874)
-	settle(tt)
+	rest(tt)
 	app.Unavailable = &core.Unavailable{Source: "b", Name: "乙片源", Title: "长安", Installed: true}
 	tt.Frame() // the one frame the change itself asks for
 	for range 20 {
