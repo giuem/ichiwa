@@ -103,6 +103,11 @@ type Watching struct {
 	// it sped the video up, which then asks for no seek as it comes up.
 	RightAt        time.Time
 	Boost, boosted bool
+	// BoostLocked keeps the boost of a finger held on the picture after it
+	// lifts, from episode to episode, until the user unlocks it; held tells
+	// that the finger is still down.
+	BoostLocked bool
+	held        bool
 
 	KeyAt time.Time // when a key last acted on the video
 
@@ -439,7 +444,7 @@ func (w *Watching) Play(i int, at float64) {
 	w.Index, w.Err, w.ErrCode, w.Ended, w.Paused, w.Loading = i, "", "", false, false, true
 	w.Halt = false
 	w.RetryAt = time.Time{}
-	w.Boost = false
+	w.Boost = w.BoostLocked
 	w.EpRange = i / EpisodesPerRange
 	ep := w.Detail.Episodes[i]
 	if ep.Lock != source.LockNone {
@@ -483,7 +488,7 @@ func (w *Watching) Play(i int, at float64) {
 			w.Player = p
 			// It starts playing once the view shows it.
 			p.SetVolume(app.Lib.Volume)
-			p.SetRate(app.Lib.Speed)
+			p.SetRate(w.rate())
 			if at > 1 {
 				p.Seek(Seconds(at - 1))
 			}
@@ -876,17 +881,63 @@ func (w *Watching) HoldRight(down bool, now time.Time) {
 	switch {
 	case w.RightAt.IsZero():
 	case !down:
-		if w.Boost && w.Player != nil {
+		if w.Boost && !w.BoostLocked && w.Player != nil {
 			w.Player.SetRate(w.App.Lib.Speed)
 		}
 		if !w.boosted {
 			w.SeekBy(5)
 		}
-		w.RightAt, w.Boost, w.boosted = time.Time{}, false, false
+		w.RightAt, w.Boost, w.boosted = time.Time{}, w.BoostLocked, false
 	case !w.Boost && now.Sub(w.RightAt) >= boostDelay && w.Player != nil && w.Player.Playing():
 		w.Player.SetRate(BoostRate)
 		w.Boost, w.boosted = true, true
 	}
+}
+
+// HoldBoost follows a finger held on the picture: down plays the video at
+// BoostRate, and lifting it goes back to the speed chosen, unless the
+// boost is locked.
+func (w *Watching) HoldBoost(down bool) {
+	w.held = down
+	switch {
+	case down && !w.Boost && w.Player != nil && w.Player.Playing():
+		w.Player.SetRate(BoostRate)
+		w.Boost = true
+	case !down && w.Boost && !w.BoostLocked && w.RightAt.IsZero():
+		w.endBoost()
+	}
+}
+
+// LockBoost keeps the boost as the finger holding the picture lifts, or
+// unlocks it, which ends it unless a finger still holds the picture.
+func (w *Watching) LockBoost(lock bool) {
+	if lock {
+		w.BoostLocked = w.Boost
+		return
+	}
+	if !w.BoostLocked {
+		return
+	}
+	w.BoostLocked = false
+	w.App.Toast = "已取消锁定"
+	if w.Boost && !w.held && w.RightAt.IsZero() {
+		w.endBoost()
+	}
+}
+
+func (w *Watching) endBoost() {
+	if w.Player != nil {
+		w.Player.SetRate(w.App.Lib.Speed)
+	}
+	w.Boost = false
+}
+
+// rate is how fast the episode plays: the boost's, or the speed chosen.
+func (w *Watching) rate() float64 {
+	if w.Boost {
+		return BoostRate
+	}
+	return w.App.Lib.Speed
 }
 
 // resumeAt is where a retry of the episode picks up.
