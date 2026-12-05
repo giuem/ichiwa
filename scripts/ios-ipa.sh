@@ -80,6 +80,9 @@ EOF
 chmod +x "$tmp/bin/security" "$tmp/bin/codesign"
 
 plutil -replace ios.provisioningProfile -string "$profile" mygo.json
+# icon.png 是 macOS 的图标：圆角方块外有透明的边，iOS 把透明处铺成白色。
+# iOS 自己给图标切圆角，要的是铺满的方块。
+plutil -replace icon -string scripts/ios-icon.png mygo.json
 PATH="$tmp/bin:$PATH" go tool mygo build -platform ios "$@"
 cp "$tmp/mygo.json" mygo.json
 

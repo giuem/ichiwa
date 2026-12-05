@@ -989,7 +989,6 @@ func (app *App) seasonRow(c *ui.Context, w *Watching) {
 	if core.SeasonOf(w.Seasons, w.Show.ID) < 0 {
 		return
 	}
-	latest := w.Seasons[len(w.Seasons)-1]
 	ui.Column(c).Gap(12).Children(func() {
 		ui.Row(c).Children(func() {
 			ui.Text(c, "系列").FontSize(15).Bold().TextColor(p.text).Grow(1).Role(ui.RoleHeading).Level(2)
@@ -1019,8 +1018,5 @@ func (app *App) seasonRow(c *ui.Context, w *Watching) {
 				}
 			}
 		})
-		if !latest.IsAvailable() || latest.Note != "" {
-			ui.Text(c, seasonLine(latest)).FontSize(12).TextColor(p.muted)
-		}
 	})
 }

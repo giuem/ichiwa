@@ -160,7 +160,7 @@ func TestPictureGesture(t *testing.T) {
 	now := time.Now()
 	var g pictureGesture
 	step := func(down bool, dx, dy float32, after time.Duration, locked, swipes bool) gestureEvent {
-		return g.step(down, 100, 400, dx, dy, now.Add(after), locked, swipes)
+		return g.step(down, 100, 400, dx, dy, now.Add(after), locked, pictureMoves{swipes: swipes, back: true})
 	}
 	if step(true, 0, 0, 0, false, true) != gestureNothing || step(false, 0, 0, 100*time.Millisecond, false, true) != gestureTap {
 		t.Fatal("a quick lift isn't a tap")
@@ -179,8 +179,8 @@ func TestPictureGesture(t *testing.T) {
 
 	step(true, 0, 0, 0, true, true)
 	step(true, 0, 0, holdDelay, true, true)
-	if e := step(true, 0, -lockSlide, holdDelay+time.Second, true, true); e != gestureUnlock {
-		t.Fatalf("slid up holding a locked boost: %v", e)
+	if e := step(true, 0, lockSlide, holdDelay+time.Second, true, true); e != gestureUnlock {
+		t.Fatalf("slid down holding a locked boost: %v", e)
 	}
 	step(false, 0, 0, 2*time.Second, false, true)
 
@@ -202,6 +202,48 @@ func TestPictureGesture(t *testing.T) {
 	}
 	if e := step(true, 0, 0, time.Second, false, true); e != gestureNothing {
 		t.Fatalf("a finger that moved held: %v", e)
+	}
+	step(false, 0, 0, 2*time.Second, false, true)
+
+	// From the left edge to the right, the page goes back; from further
+	// in, or where the picture doesn't go back, it does nothing.
+	for _, c := range []struct {
+		x     float32
+		moves pictureMoves
+		want  gesturePhase
+	}{
+		{8, pictureMoves{swipes: true, back: true}, gestureBack},
+		{100, pictureMoves{swipes: true, back: true}, gestureAside},
+		{8, pictureMoves{swipes: true}, gestureAside},
+	} {
+		g.step(true, c.x, 400, 0, 0, now, false, c.moves)
+		g.step(true, c.x, 400, 40, 5, now.Add(50*time.Millisecond), false, c.moves)
+		if g.phase != c.want {
+			t.Errorf("from %v, %+v: %v", c.x, c.moves, g.phase)
+		}
+		e := g.step(false, 0, 0, 0, 0, now.Add(100*time.Millisecond), false, c.moves)
+		if (c.want == gestureBack) != (e == gestureBackEnd) {
+			t.Errorf("from %v, %+v, lifted: %v", c.x, c.moves, e)
+		}
+	}
+}
+
+// A finger from the left edge closes the page let go past half the way,
+// or thrown right; not thrown back.
+func TestBackCommits(t *testing.T) {
+	for _, c := range []struct {
+		dx, vx float32
+		want   bool
+	}{
+		{100, 0, false},
+		{200, 0, true},
+		{60, 800, true},
+		{10, 800, false},
+		{300, -800, false},
+	} {
+		if got := backCommits(c.dx, c.vx, 393); got != c.want {
+			t.Errorf("%v at %v: %v", c.dx, c.vx, got)
+		}
 	}
 }
 
@@ -463,9 +505,9 @@ func TestMoreSheetBackground(t *testing.T) {
 	}
 }
 
-// A wide drama shows in a band a little above the middle, which leaves the
-// pill room above the controls, as far as the top bar lets it; an upright
-// one takes the whole screen. Contained, the picture keeps its shape.
+// A wide drama shows in a band a little above the middle, above the
+// controls, as far as the top bar lets it; an upright one takes the whole
+// screen. Contained, the picture keeps its shape.
 func TestPictureBox(t *testing.T) {
 	const barEnd = 111
 	b := pictureBox(1920, 1080, 393, 852, barEnd, 700)
@@ -473,7 +515,7 @@ func TestPictureBox(t *testing.T) {
 		t.Errorf("with room: %+v", b)
 	}
 	b = pictureBox(1920, 1080, 393, 852, barEnd, 460)
-	if b.Y < barEnd || b.Y+b.H+pillRoom > 460 {
+	if b.Y < barEnd || b.Y+b.H > 460 {
 		t.Errorf("on an iPhone, controls from 460: %+v", b)
 	}
 	b = pictureBox(1920, 1080, 466, 678, 52, 310)
@@ -489,5 +531,90 @@ func TestPictureBox(t *testing.T) {
 	}
 	if got := shownRect(ui.Rect{W: 393, H: 852}, 1080, 1920, ui.Cover); got != (ui.Rect{W: 393, H: 852}) {
 		t.Errorf("covered: %+v", got)
+	}
+}
+
+// across moves a finger from x0 to x1 at y, in eight steps of every
+// apart, and lifts it.
+func across(tt *ui.Tester, y, x0, x1 float32, every time.Duration) {
+	tt.FingerDown(x0, y)
+	tt.Frame()
+	for i := 1; i <= 8; i++ {
+		tt.Advance(every)
+		tt.FingerMove(x0+(x1-x0)*float32(i)/8, y)
+		tt.Frame()
+	}
+	tt.FingerUp(x1, y)
+	tt.Frame()
+	for range 30 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
+// A finger from the left edge thrown right closes the player, one let go
+// slowly short of half the way leaves it; from further in it does nothing.
+func TestUprightEdgeSwipeCloses(t *testing.T) {
+	app, w, tt := uprightTester(t)
+	across(tt, 400, 6, 120, 100*time.Millisecond)
+	if app.Watch == nil || touchOf(w).leaving {
+		t.Fatal("a slow, short swipe from the edge closed the player")
+	}
+	across(tt, 400, 100, 380, 16*time.Millisecond)
+	if app.Watch == nil {
+		t.Fatal("a swipe from the middle closed the player")
+	}
+	across(tt, 400, 6, 120, 16*time.Millisecond)
+	if app.Watch != nil {
+		t.Fatal("a swipe from the edge didn't close the player")
+	}
+}
+
+// The heart left of ⋯ follows the drama; the episodes and the danmaku
+// have no rail.
+func TestUprightTopBar(t *testing.T) {
+	app, w, tt := uprightTester(t)
+	if err := tt.Click("追剧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !app.Lib.Following(w.Ref()) {
+		t.Fatal("the heart didn't follow the drama")
+	}
+	heart, _ := tt.AccessByRole(ui.RoleToggleButton, "追剧")
+	more, _ := tt.AccessByRole(ui.RoleButton, "更多")
+	if heart.Bounds.X >= more.Bounds.X || heart.Bounds.Y != more.Bounds.Y {
+		t.Fatalf("the heart at %+v, ⋯ at %+v", heart.Bounds, more.Bounds)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleToggleButton, "弹幕"); ok {
+		t.Fatal("the danmaku has a button over the picture")
+	}
+}
+
+// A wide drama's full screen sits beside the episodes and turns the player
+// on its side, whose swipes go from episode to episode.
+func TestWideFullScreenSwipes(t *testing.T) {
+	app, w, tt := uprightTester(t)
+	w.Player = gifPlayer(t, 16, 9)
+	tt.Frame()
+	eps, _ := tt.AccessByRole(ui.RoleButton, "选集")
+	full, ok := tt.AccessByRole(ui.RoleButton, "全屏")
+	if !ok || full.Bounds.Y != eps.Bounds.Y || full.Bounds.X <= eps.Bounds.X {
+		t.Fatalf("full screen at %+v, the episodes at %+v", full.Bounds, eps.Bounds)
+	}
+	if err := tt.Click("全屏"); err != nil {
+		t.Fatal(err)
+	}
+	if !touchOf(w).landscape {
+		t.Fatal("full screen didn't turn the player")
+	}
+	side := ui.NewTester(func(c *ui.Context) {
+		app.form = formFor(true, 852)
+		app.touchWatch(c, w)
+	}, 852, 393)
+	side.Frame()
+	swipe(side, 400, 240, 20)
+	if w.Index != 3 {
+		t.Fatalf("after a swipe up on its side: episode %d", w.Index+1)
 	}
 }

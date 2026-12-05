@@ -113,6 +113,41 @@ func rubberBand(d, size float32) float32 {
 	return ternary(d < 0, -moved, moved)
 }
 
+// backCommits tells whether a finger lifted dx right of where it landed
+// on the left edge, at vx DIPs a second, closes a page width wide: thrown
+// right, or let go past half the way.
+func backCommits(dx, vx, width float32) bool {
+	switch {
+	case vx >= flingSpeed:
+		return dx > flingMin
+	case vx <= -flingSpeed:
+		return false
+	}
+	return dx >= width/2
+}
+
+// backOffset is how far right the player el shows, its shadow over what
+// it uncovers: following a finger from the left edge, then sliding off a
+// screen width wide, closing the page as it goes, or back.
+func (app *App) backOffset(c *ui.Context, w *Watching, el ui.Element, width float32) float32 {
+	t := touchOf(w)
+	x := float32(0)
+	if t.pic.phase == gestureBack {
+		x = el.Jump("back", max(t.pic.dx, 0))
+	} else {
+		to := boolf(t.leaving) * width
+		x = el.AnimateTo("back", to, settle)
+		if t.leaving && abs(x-to) < 0.5 {
+			app.CloseWatch()
+		}
+	}
+	if x > 0 {
+		ui.Box(c.Key("uncovered")).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(-1).Background(app.pal.surface)
+		el.Shadow(-6, 0, 24, 0, ui.RGBA(0, 0, 0, 0.5))
+	}
+	return x
+}
+
 // stageChrome tells whether a touch stage's controls show: once a tap
 // brought them (on), while the video is paused, and for chromeLinger since
 // they last were asked for while it plays.
@@ -181,6 +216,9 @@ type touchState struct {
 	// swipeTo is the step (swipeStep) the episodes settle on once the
 	// finger lifted, 0 for where they were.
 	swipeTo int
+	// leaving tells a finger from the left edge let go far enough to
+	// close the page, which slides off to the right first.
+	leaving bool
 
 	// chromeOn tells a tap brought the stage's controls, at chromeAt.
 	chromeOn bool
@@ -257,7 +295,8 @@ func (app *App) touchWatch(c *ui.Context, w *Watching) {
 		w.Drawer = false
 	}
 	// Edge to edge: the stage keeps its controls inside the safe area.
-	ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).AlignItems(ui.Stretch).Children(func() {
+	player := ui.Row(c.Key("stage-row")).Absolute().Top(0).Left(0).Right(0).Bottom(0).AlignItems(ui.Stretch)
+	player.Translate(app.backOffset(c, w, player, width), 0).Children(func() {
 		app.touchStage(c, w, playing, full)
 		if w.Panel && !full && app.panelRoom(c) {
 			app.sidePanel(c, w)

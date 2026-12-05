@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	core "github.com/giuem/ichiwa/internal/app"
-	"github.com/giuem/ichiwa/internal/source"
 )
 
 // settle is how the episodes go to rest once the finger lifts.
@@ -22,7 +21,8 @@ func (app *App) uprightPlayer(c *ui.Context, w *Watching, playing bool) {
 	width, height := c.Size()
 	hasPrev := w.Detail != nil && w.Index > 0
 	hasNext := w.Detail != nil && w.HasNext()
-	ui.Box(c.Key("upright")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(black).Clip().Children(func() {
+	player := ui.Box(c.Key("upright")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(black).Clip()
+	player.Translate(app.backOffset(c, w, player, width), 0).Children(func() {
 		track := ui.Box(c.Key("track")).Absolute().Top(0).Left(0).Width(width).Height(height)
 		y := app.swipeOffset(c, w, track, height, hasPrev, hasNext)
 		track.Translate(0, y).Children(func() {
@@ -125,8 +125,7 @@ func (app *App) neighbor(c *ui.Context, w *Watching, step int, height float32) {
 // pictureBox is where a phone held upright shows a video vw×vh on a screen
 // width×height: the whole screen, or, for a wide video, a band a little
 // above the middle, between the top bar, which ends at barEnd, and the
-// pill under the band, which ends above the controls along the bottom,
-// from controls down, as far as there is room.
+// controls along the bottom, from controls down, as far as there is room.
 func pictureBox(vw, vh int, width, height, barEnd, controls float32) ui.Rect {
 	if !wideVideo(vw, vh) {
 		return ui.Rect{W: width, H: height}
@@ -134,14 +133,10 @@ func pictureBox(vw, vh int, width, height, barEnd, controls float32) ui.Rect {
 	h := width * float32(vh) / float32(vw)
 	y := height*0.42 - h/2
 	if controls > 0 {
-		y = min(y, controls-pillRoom-h)
+		y = min(y, controls-h)
 	}
 	return ui.Rect{Y: max(y, barEnd), W: width, H: h}
 }
-
-// pillRoom is the room under a wide video's band for the pill that turns
-// the player on its side.
-const pillRoom = 62
 
 // shownRect is where a video vw×vh shows in box, fitted as fit.
 func shownRect(box ui.Rect, vw, vh int, fit ui.Fit) ui.Rect {
@@ -205,16 +200,7 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(14).Padding(0, 24).PassThrough().Opacity(max(show, boolf(w.Err != "" || w.DetailErr != ""))).Children(func() {
 			app.stageMessage(c, w)
 		})
-		if wide && w.Err == "" && w.DetailErr == "" && !w.Halt && !w.Ended {
-			ui.Box(c).Absolute().Left(0).Right(0).Top(box.Y + box.H + 18).Center().PassThrough().Opacity(show).Children(func() {
-				b := glassPill(c.Key("to-landscape"), "arrow.up.left.and.arrow.down.right", "全屏观看")
-				if b.Clicked() {
-					t.turn(true, c.Now())
-				}
-			})
-		}
-
-		// The top bar: back, and what ⋯ holds.
+		// The top bar: back, following the drama, and what ⋯ holds.
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(top+topBarHeight+40).PassThrough().Opacity(show).
 			Gradient(ui.RGBA(0, 0, 0, 0.45), ui.Transparent, 180)
 		ui.Row(c.Key("top-bar")).Absolute().Top(top).Left(0).Right(0).Height(topBarHeight).Padding(0, 6).Gap(2).AlignItems(ui.Center).PassThrough().Opacity(show).Children(func() {
@@ -230,8 +216,11 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 					t.sheet = speedSheet
 				}
 			}
-			if wide && symbolButton(c.Key("rotate"), "rotate.right", 18, white, "横屏观看").Size(44, 44).Clicked() {
-				t.turn(true, c.Now())
+			following := app.Lib.Following(w.Ref())
+			follow := symbolButton(c.Key("follow"), ternary(following, "heart.fill", "heart"), 20, ternary(following, app.pal.accent, white), "追剧").
+				Size(44, 44).Role(ui.RoleToggleButton).Checked(following)
+			if follow.Clicked() {
+				app.ToggleFollow(w.Ref().Source, w.Show)
 			}
 			if symbolButton(c.Key("more"), "ellipsis", 19, white, "更多").Size(44, 44).Clicked() {
 				t.sheet = moreSheet
@@ -247,29 +236,17 @@ func (app *App) uprightPane(c *ui.Context, w *Watching, playing bool, width, hei
 			})
 		}
 
-		// Along the bottom: the rail, the drama and the episode, the
-		// progress and the bar of the episodes.
+		// Along the bottom: the drama and the episode, the progress, and
+		// the bar of the episodes beside full screen.
 		ui.Column(c.Key("bottom")).Absolute().Left(0).Right(0).Bottom(0).Padding(controlsPad, 0, bottom).PassThrough().Bind(&u.controls).
 			Gradient(ui.Transparent, ui.RGBA(0, 0, 0, 0.6*show), 180).Children(func() {
-			ui.Column(c).Gap(14).PassThrough().Opacity(show).Children(func() {
-				app.rail(c, w)
+			ui.Column(c).PassThrough().Opacity(show).Children(func() {
 				app.uprightInfo(c, w)
 			})
 			app.touchProgress(c, w, 16)
-			app.episodesBar(c, w, show)
+			app.uprightBar(c, w, wide, show)
 		})
 	})
-}
-
-// glassPill is a pill of clear glass over a video, with a symbol.
-func glassPill(c *ui.Context, symbol, label string) ui.Element {
-	b := ui.ButtonBase(c).Height(36).PaddingX(16).Gap(7).Radius(999).AlignItems(ui.Center).Label(label).
-		Material(glass.Glass{Style: glass.Clear})
-	b.Children(func() {
-		sfIcon(c, symbol).Size(14).Color(white)
-		ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(white).SingleLine()
-	})
-	return b
 }
 
 // boostPill says the video plays at the boost's rate, near the top, y
@@ -298,45 +275,6 @@ func (app *App) boostPill(c *ui.Context, w *Watching, y float32) {
 		})
 		if b.Clicked() {
 			w.LockBoost(false)
-		}
-	})
-}
-
-// railButton is a button of the rail: a symbol over its label.
-func railButton(c *ui.Context, symbol, label string, color ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Width(56).Padding(4, 0).Center().Label(label)
-	pressable(b, ui.Transparent, ui.Transparent, 0.9)
-	b.Children(func() {
-		ui.Column(c).Gap(3).AlignItems(ui.Center).Children(func() {
-			sfIcon(c, symbol).Size(28).Color(color)
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine()
-		})
-	})
-	return b
-}
-
-// rail is the column of buttons on the right: following the drama, the
-// episodes and the danmaku.
-func (app *App) rail(c *ui.Context, w *Watching) {
-	p := app.pal
-	ref := w.Ref()
-	following := app.Lib.Following(ref)
-	ui.Column(c.Key("rail")).Gap(14).AlignSelf(ui.End).Margin(0, 8, 0, 0).PassThrough().TextShadow(0, 1, 4, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-		follow := railButton(c.Key("follow"), ternary(following, "heart.fill", "heart"), ternary(following, "已追", "追剧"), ternary(following, p.accent, white)).
-			Role(ui.RoleToggleButton).Checked(following)
-		if follow.Clicked() {
-			app.ToggleFollow(ref.Source, w.Show)
-		}
-		if w.Detail != nil && railButton(c.Key("eps"), "rectangle.stack.fill", "选集", white).Clicked() {
-			touchOf(w).sheet = episodesSheet
-		}
-		if w.Has(source.CapDanmaku) {
-			on := app.Lib.Danmaku
-			dm := railButton(c.Key("dm"), ternary(on, "text.bubble.fill", "text.bubble"), ternary(on, "弹幕开", "弹幕关"), ternary(on, p.accent, white)).
-				Role(ui.RoleToggleButton).Checked(on).Label("弹幕")
-			if dm.Clicked() {
-				w.ToggleDanmaku()
-			}
 		}
 	})
 }
@@ -370,25 +308,39 @@ func (app *App) uprightInfo(c *ui.Context, w *Watching) {
 	})
 }
 
-// episodesBar is the bar along the bottom that opens the episodes, which
-// says which plays of how many.
-func (app *App) episodesBar(c *ui.Context, w *Watching, show float32) {
-	if w.Detail == nil {
+// uprightBar is the row along the bottom: the bar that opens the
+// episodes, which says which plays of how many, and, for a wide video,
+// the button that turns the player on its side to fill the screen.
+func (app *App) uprightBar(c *ui.Context, w *Watching, wide bool, show float32) {
+	if w.Detail == nil && !wide {
 		return
 	}
-	n := len(w.Detail.Episodes)
-	b := ui.ButtonBase(c.Key("eps-bar")).Height(46).Margin(4, 12, 6).PaddingX(14).Gap(8).Radius(12).AlignItems(ui.Center).
-		Label("选集").Value(fmt.Sprintf("第%d集，全%d集", w.Index+1, n)).Opacity(show)
-	pressable(b, white.Alpha(0.1), white.Alpha(0.16), 0.98)
-	b.Children(func() {
-		sfIcon(c, "rectangle.stack.fill").Size(15).Color(white)
-		ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(white)
-		ui.Text(c, fmt.Sprintf("· 第%d集 / 全%d集", w.Index+1, n)).FontSize(14).TextColor(white.Alpha(0.7)).Grow(1).SingleLine()
-		sfIcon(c, "chevron.right").Size(13).Color(white.Alpha(0.6))
+	ui.Row(c).Margin(4, 12, 6).Gap(8).Opacity(show).PassThrough().Children(func() {
+		if w.Detail != nil {
+			n := len(w.Detail.Episodes)
+			b := ui.ButtonBase(c.Key("eps-bar")).Grow(1).Height(46).PaddingX(14).Gap(8).Radius(12).AlignItems(ui.Center).
+				Label("选集").Value(fmt.Sprintf("第%d集，全%d集", w.Index+1, n))
+			pressable(b, white.Alpha(0.1), white.Alpha(0.16), 0.98)
+			b.Children(func() {
+				sfIcon(c, "rectangle.stack.fill").Size(15).Color(white)
+				ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(white)
+				ui.Text(c, fmt.Sprintf("· 第%d集 / 全%d集", w.Index+1, n)).FontSize(14).TextColor(white.Alpha(0.7)).Grow(1).SingleLine()
+				sfIcon(c, "chevron.right").Size(13).Color(white.Alpha(0.6))
+			})
+			if b.Clicked() {
+				touchOf(w).sheet = episodesSheet
+			}
+		}
+		if !wide {
+			return
+		}
+		full := ui.ButtonBase(c.Key("full")).Size(46, 46).Radius(12).Center().Label("全屏")
+		pressable(full, white.Alpha(0.1), white.Alpha(0.16), 0.95)
+		full.Children(func() { sfIcon(c, "arrow.up.left.and.arrow.down.right").Size(17).Color(white) })
+		if full.Clicked() {
+			touchOf(w).turn(true, c.Now())
+		}
 	})
-	if b.Clicked() {
-		touchOf(w).sheet = episodesSheet
-	}
 }
 
 // touchProgress is the seek bar of a touch screen: a thin line that a
@@ -429,24 +381,25 @@ func (app *App) touchProgress(c *ui.Context, w *Watching, inset float32) {
 // pictureGestures has the picture follow a finger: a tap plays or pauses
 // it on a phone held upright, and shows or hides the controls on a stage,
 // where a double tap on a side seeks; a hold plays it at the boost's rate,
-// which sliding down locks; a swipe goes from episode to episode where
-// swipes says so.
-func (app *App) pictureGestures(c *ui.Context, w *Watching, pic ui.Element, swipes bool) {
+// which sliding down locks. A swipe goes from episode to episode on a
+// phone, upright or on its side, and one from the left edge closes the
+// page, but on a phone on its side.
+func (app *App) pictureGestures(c *ui.Context, w *Watching, pic ui.Element, upright bool) {
 	t := touchOf(w)
 	g := &t.pic
 	now := c.Now()
+	width, height := c.Size()
+	side := !upright && height < shortStage
+	moves := pictureMoves{swipes: upright || side, back: edgeBack && !side}
 	clicked := pic.Clicked()
 	down, x, y, dx, dy := fingerOn(pic, g)
-	if t.swipeTo != 0 {
-		down = false // the episodes are on their way
+	if t.swipeTo != 0 || t.leaving {
+		down = false // the episodes, or the page, are on their way
 	}
-	vy := float32(0)
-	if _, v, ok := pic.DragEnded(); ok {
-		vy = v
-	}
-	switch g.step(down, x, y, dx, dy, now, w.BoostLocked, swipes) {
+	vx, vy, _ := pic.DragEnded()
+	switch g.step(down, x, y, dx, dy, now, w.BoostLocked, moves) {
 	case gestureTap:
-		app.pictureTap(w, swipes, now, g.x, g.y, pic.Bounds().W)
+		app.pictureTap(w, upright, now, g.x, g.y, pic.Bounds().W)
 	case gestureHoldStart:
 		w.HoldBoost(true)
 	case gestureHoldEnd:
@@ -456,12 +409,13 @@ func (app *App) pictureGestures(c *ui.Context, w *Watching, pic ui.Element, swip
 	case gestureUnlock:
 		w.LockBoost(false)
 	case gestureSwipeEnd:
-		_, height := c.Size()
 		app.endSwipe(w, g.dy, vy, height)
+	case gestureBackEnd:
+		t.leaving = backCommits(g.dx, vx, width)
 	default:
 		// A click without a finger: a screen reader's, or Enter.
 		if clicked && g.phase == gestureIdle && now.Sub(g.endAt) > doubleTap {
-			app.pictureTap(w, swipes, now, -1, -1, 0)
+			app.pictureTap(w, upright, now, -1, -1, 0)
 		}
 	}
 	if held := g.holdingFor(now); held > 0 {

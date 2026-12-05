@@ -17,7 +17,8 @@ const seekFlash = 700 * time.Millisecond
 // touchStage is the stage of a touch screen: a tablet's, beside the
 // panel, or a phone's on its side, which fills the screen. A tap shows or
 // hides the controls, which go after a while as the video plays; a double
-// tap on a side seeks; a hold plays it at the boost's rate.
+// tap on a side seeks; a hold plays it at the boost's rate. A phone's
+// swipes up and down go from episode to episode.
 func (app *App) touchStage(c *ui.Context, w *Watching, playing, full bool) {
 	t := touchOf(w)
 	now := c.Now()
@@ -43,9 +44,22 @@ func (app *App) touchStage(c *ui.Context, w *Watching, playing, full bool) {
 	}
 	stage.Children(func() {
 		pic := ui.Box(c.Key("picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(-1).Label("画面").
-			Description("轻点显示或隐藏控制，双击两侧快退快进，按住2倍速")
+			Description(ternary(short, "轻点显示或隐藏控制，双击两侧快退快进，按住2倍速，上滑下一集", "轻点显示或隐藏控制，双击两侧快退快进，按住2倍速"))
 		app.pictureGestures(c, w, pic, false)
+		// A phone on its side swipes from episode to episode, as upright.
+		y := float32(0)
+		if short {
+			hasPrev, hasNext := w.Detail != nil && w.Index > 0, w.Detail != nil && w.HasNext()
+			y = app.swipeOffset(c, w, pic, height, hasPrev, hasNext)
+			pic.Translate(0, y)
+		}
 		pic.Children(func() {
+			if y > 0.5 {
+				app.neighbor(c, w, -1, height)
+			}
+			if y < -0.5 {
+				app.neighbor(c, w, 1, height)
+			}
 			vw, vh := 0, 0
 			if w.Player != nil {
 				ui.Video(c, rawPlayer(w.Player)).Fill().Fit(ui.Contain)

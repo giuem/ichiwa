@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -16,6 +17,7 @@ const (
 	gestureHold                      // held: the video plays at the boost's rate
 	gestureSwipe                     // moving up or down: the episodes follow it
 	gestureAside                     // moving across, which does nothing
+	gestureBack                      // from the left edge to the right: the page follows it
 )
 
 // gestureEvent is what a frame of the finger did, for the player to act on.
@@ -27,9 +29,25 @@ const (
 	gestureHoldStart              // held still long enough
 	gestureHoldEnd                // lifted, or taken away, after holding
 	gestureLock                   // slid down while holding: the boost stays
-	gestureUnlock                 // slid up while holding a locked boost
+	gestureUnlock                 // slid down while holding a locked boost
 	gestureSwipeEnd               // lifted, or taken away, mid-swipe
+	gestureBackEnd                // lifted, or taken away, going back
 )
+
+// pictureMoves are what a finger moving on the picture does.
+type pictureMoves struct {
+	// swipes goes from episode to episode up and down; back closes the
+	// page from the left edge, as iOS's pages go back.
+	swipes, back bool
+}
+
+// edgeBack tells a finger from the left edge goes back: Android's system
+// takes that swipe for itself.
+var edgeBack = runtime.GOOS != "android"
+
+// edgeReach is how far from the left edge a finger starts going back, as
+// UIKit's edge pan.
+const edgeReach = 24
 
 const (
 	// holdDelay is how long a finger stays still to hold, as UIKit's long
@@ -37,7 +55,7 @@ const (
 	holdDelay   = 500 * time.Millisecond
 	gestureSlop = 10
 	// lockSlide is how far a finger holding the picture slides down to lock
-	// the boost, or up to unlock it.
+	// the boost, or to unlock it once locked.
 	lockSlide = 60
 	// doubleTap is how soon, and how near, a second tap makes a double tap.
 	doubleTap     = 300 * time.Millisecond
@@ -49,8 +67,8 @@ type pictureGesture struct {
 	phase gesturePhase
 	at    time.Time // when it went down
 	// x and y are where it went down, on the picture, and dx and dy how
-	// far it moved since; lockAt is where dy stood as the hold began or
-	// last locked or unlocked the boost.
+	// far it moved since; lockAt is where dy stood as the hold began, +Inf
+	// once it locked or unlocked the boost.
 	x, y, dx, dy, lockAt float32
 	// tapAt and tapX, tapY are when and where the last tap lifted.
 	tapAt      time.Time
@@ -61,9 +79,8 @@ type pictureGesture struct {
 
 // step moves the gesture on by a frame: down tells a finger presses the
 // picture, at x, y on it as it went down, having moved ddx, ddy since the
-// last frame; locked tells the boost is locked, and swipes that the
-// picture swipes from episode to episode.
-func (g *pictureGesture) step(down bool, x, y, ddx, ddy float32, now time.Time, locked, swipes bool) gestureEvent {
+// last frame; locked tells the boost is locked, and moves what moving does.
+func (g *pictureGesture) step(down bool, x, y, ddx, ddy float32, now time.Time, locked bool, moves pictureMoves) gestureEvent {
 	if !down {
 		was := g.phase
 		g.phase = gestureIdle
@@ -77,6 +94,8 @@ func (g *pictureGesture) step(down bool, x, y, ddx, ddy float32, now time.Time, 
 			return gestureHoldEnd
 		case gestureSwipe:
 			return gestureSwipeEnd
+		case gestureBack:
+			return gestureBackEnd
 		}
 		return gestureNothing
 	}
@@ -89,22 +108,23 @@ func (g *pictureGesture) step(down bool, x, y, ddx, ddy float32, now time.Time, 
 	case gesturePress:
 		switch {
 		case math.Hypot(float64(g.dx), float64(g.dy)) >= gestureSlop:
-			g.phase = gestureAside
-			if swipes && max(g.dy, -g.dy) > max(g.dx, -g.dx) {
+			across := max(g.dy, -g.dy) < max(g.dx, -g.dx)
+			switch {
+			case moves.back && across && g.dx > 0 && g.x <= edgeReach:
+				g.phase = gestureBack
+			case moves.swipes && !across:
 				g.phase = gestureSwipe
+			default:
+				g.phase = gestureAside
 			}
 		case now.Sub(g.at) >= holdDelay:
 			g.phase, g.lockAt = gestureHold, g.dy
 			return gestureHoldStart
 		}
 	case gestureHold:
-		switch d := g.dy - g.lockAt; {
-		case !locked && d >= lockSlide:
-			g.lockAt = g.dy
-			return gestureLock
-		case locked && d <= -lockSlide:
-			g.lockAt = g.dy
-			return gestureUnlock
+		if g.dy-g.lockAt >= lockSlide {
+			g.lockAt = float32(math.Inf(1)) // once a hold
+			return ternary(locked, gestureUnlock, gestureLock)
 		}
 	}
 	return gestureNothing
