@@ -189,3 +189,42 @@ func TestTabSymbolsDraw(t *testing.T) {
 		}
 	}
 }
+
+// A phone's search: the field takes the keyboard, which its return key
+// searches with and gives back; 取消 beside it ends the search.
+func TestPhoneSearch(t *testing.T) {
+	onTouch(t)
+	app := tabsApp(t, true)
+	app.Go(core.PageSearch)
+	tt := screen(app, 402, 874)
+	accessOf(t, tt, ui.RoleHeading, "搜索")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "取消"); ok {
+		t.Error("取消 shows before the search begins")
+	}
+	field := accessOf(t, tt, ui.RoleTextField, "搜索").Bounds
+	tt.FingerDown(field.X+field.W/2, field.Y+field.H/2)
+	tt.FingerUp(field.X+field.W/2, field.Y+field.H/2)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("tapped, the field takes no text")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleHeading, "搜索"); ok {
+		t.Error("the large title stays as the search begins")
+	}
+	accessOf(t, tt, ui.RoleButton, "取消")
+	tt.Type("兔子")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); app.Search.Shown != "兔子" || active {
+		t.Errorf("Enter searched %q, the field keeps the keyboard %v", app.Search.Shown, active)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if app.Search.Shown != "" || app.Search.Query != "" {
+		t.Errorf("取消 left %q searched, %q typed", app.Search.Shown, app.Search.Query)
+	}
+	accessOf(t, tt, ui.RoleHeading, "搜索")
+}
