@@ -459,53 +459,11 @@ func (app *App) searchPage(c *ui.Context) {
 	s := app.Search
 	p := app.pal
 	app.ShowSearch()
-	app.pageHeader(c, app.srcName(), "搜索", "", nil, nil)
-	ui.Column(c).Padding(0, app.m().pagePad, 22).Role(ui.RoleSearch).Children(func() {
-		f := ui.SearchField(c.Key("search"), &s.Query).Label("搜索").Placeholder("搜索剧名、演员、题材，回车搜索").Bind(&app.searchField).
-			MaxWidth(560).Height(40).Radius(10).FontSize(14)
-		if s.Focus {
-			app.searchField.Focus(c)
-			s.Focus = false
-		}
-		if f.Submitted() {
-			app.RunSearch(s.Query)
-		}
-		if f.Changed() {
-			app.Typed(s.Query)
-		}
-		if f.FocusWithin() {
-			app.suggestsOpen = true
-		}
-		if !app.suggestsOpen || len(s.Suggests) == 0 || s.SuggestFor != strings.TrimSpace(s.Query) {
-			return
-		}
-		c.OnShortcut(0, ui.KeyEscape, func() { app.suggestsOpen = false })
-		// Over the page, below the field, as wide as it.
-		w := f.Bounds().W
-		ui.Overlay(c, func() {
-			list := ui.Column(c.Key("suggests")).Width(ternary[float32](w > 0, w, 560)).Padding(5).Radius(12).Background(p.elevated).
-				Border(1, p.hairline).Shadow(0, 12, 32, 0, p.shade).
-				AttachTo(f, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).
-				Role(ui.RoleList).Label("搜索建议")
-			if list.PressedOutside() {
-				app.suggestsOpen = false
-			}
-			list.Children(func() {
-				for i, word := range s.Suggests {
-					b := ui.ButtonBase(c.Key(i)).Height(32).PaddingX(10).Radius(7).Justify(ui.Start).AlignItems(ui.Center).Gap(10).Label(word)
-					pressable(b, ui.Transparent, p.hover, 0.98)
-					b.Children(func() {
-						ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
-						ui.Text(c, word).FontSize(13.5).TextColor(p.text).SingleLine()
-					})
-					if b.Clicked() {
-						s.Query = word
-						app.RunSearch(word)
-					}
-				}
-			})
-		})
-	})
+	if !app.form.touch() {
+		app.searchHead(c)
+	} else if app.searchBar(c) {
+		return
+	}
 	if s.Shown == "" {
 		app.hotBoards(c)
 		return
@@ -541,14 +499,150 @@ func (app *App) searchPage(c *ui.Context) {
 	app.pump(c, r)
 }
 
+// searchInput is the search's field, which searches as Enter is pressed
+// and asks for suggestions as it is typed in. On a touch screen it lets go
+// of the keyboard as it searches, which its return key says it does.
+func (app *App) searchInput(c *ui.Context) ui.Element {
+	s := app.Search
+	f := ui.SearchField(c.Key("search"), &s.Query).Label("搜索").Placeholder("搜索剧名、演员、题材，回车搜索").Bind(&app.searchField)
+	if app.form.touch() {
+		f.Placeholder("搜索剧名、演员、题材").FocusBind(&app.searchFocus, true).ReturnKey(ui.ReturnSearch)
+	}
+	if s.Focus {
+		app.searchField.Focus(c)
+		s.Focus = false
+	}
+	if f.Submitted() {
+		app.RunSearch(s.Query)
+		if app.form.touch() {
+			app.searchFocus = false
+		}
+	}
+	if f.Changed() {
+		app.Typed(s.Query)
+	}
+	if f.FocusWithin() {
+		app.suggestsOpen = true
+	}
+	return f
+}
+
+// searchHead is the search's head with a pointer: the page's title, the
+// field under it, and under the field the words the source suggests for
+// what is typed, over the page.
+func (app *App) searchHead(c *ui.Context) {
+	s := app.Search
+	p := app.pal
+	app.pageHeader(c, app.srcName(), "搜索", "", nil, nil)
+	ui.Column(c).Padding(0, app.m().pagePad, 22).Role(ui.RoleSearch).Children(func() {
+		f := app.searchInput(c).MaxWidth(560).Height(40).Radius(10).FontSize(14)
+		if !app.suggestsOpen || len(s.Suggests) == 0 || s.SuggestFor != strings.TrimSpace(s.Query) {
+			return
+		}
+		c.OnShortcut(0, ui.KeyEscape, func() { app.suggestsOpen = false })
+		// Over the page, below the field, as wide as it.
+		w := f.Bounds().W
+		ui.Overlay(c, func() {
+			list := ui.Column(c.Key("suggests")).Width(ternary[float32](w > 0, w, 560)).Padding(5).Radius(12).Background(p.elevated).
+				Border(1, p.hairline).Shadow(0, 12, 32, 0, p.shade).
+				AttachTo(f, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(6, 0, 0, 0).
+				Role(ui.RoleList).Label("搜索建议")
+			if list.PressedOutside() {
+				app.suggestsOpen = false
+			}
+			list.Children(func() {
+				for i, word := range s.Suggests {
+					b := ui.ButtonBase(c.Key(i)).Height(32).PaddingX(10).Radius(7).Justify(ui.Start).AlignItems(ui.Center).Gap(10).Label(word)
+					pressable(b, ui.Transparent, p.hover, 0.98)
+					b.Children(func() {
+						ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
+						ui.Text(c, word).FontSize(13.5).TextColor(p.text).SingleLine()
+					})
+					if b.Clicked() {
+						s.Query = word
+						app.RunSearch(word)
+					}
+				}
+			})
+		})
+	})
+}
+
+// searchBar is the search's head on a touch screen, as iOS's: the page's
+// large title over the field, which goes up into the title's place as the
+// search begins, with 取消 beside it, which ends it. While the field has
+// the focus, the words the source suggests for what is typed show under
+// it in place of the page, which it reports.
+func (app *App) searchBar(c *ui.Context) bool {
+	s := app.Search
+	p := app.pal
+	m := app.m()
+	app.tell(c, "搜索")
+	focused := app.searchField.FocusWithin(c)
+	searching := focused || s.Shown != ""
+	top := app.insets.top
+	ui.Column(c.Key("search-head")).Margin(-top, 0, 0, 0).Padding(top+6, m.pagePad, 10).Role(ui.RoleSearch).Children(func() {
+		if !searching {
+			ui.Box(c).Height(app.barHeight(c) - 6)
+			ui.Text(c, "搜索").FontSize(m.title).FontWeight(m.titleWeight).TextColor(p.text).Role(ui.RoleHeading).Level(1).Margin(0, 0, 12)
+		}
+		// Keyed, the field stays the same as the title goes, and keeps the
+		// focus.
+		ui.Row(c.Key("field")).Gap(12).AlignItems(ui.Center).Children(func() {
+			app.searchInput(c).Grow(1).Height(m.hit).Radius(m.hit / 2).FontSize(17)
+			if !searching {
+				return
+			}
+			cancel := ui.ButtonBase(c.Key("cancel")).Height(m.hit).Label("取消")
+			cancel.Children(func() {
+				ui.Text(c, "取消").FontSize(17).TextColor(ternary(cancel.Pressed(), p.accent.Alpha(0.5), p.accent))
+			})
+			if cancel.Clicked() {
+				s.Query = ""
+				app.RunSearch("")
+				app.searchFocus, app.suggestsOpen = false, false
+			}
+		})
+	})
+	if !focused || len(s.Suggests) == 0 || s.SuggestFor != strings.TrimSpace(s.Query) {
+		return false
+	}
+	ui.Scroll(c.Key("suggests")).Grow(1).Padding(0, 0, app.tabClear).Role(ui.RoleList).Label("搜索建议").Children(func() {
+		for i, word := range s.Suggests {
+			b := ui.ButtonBase(c.Key(i)).Height(m.hit + 4).PaddingX(m.pagePad).Justify(ui.Start).AlignItems(ui.Center).Gap(14).Label(word)
+			b.Background(ternary(b.Pressed(), p.press, ui.Transparent))
+			b.Children(func() {
+				ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.faint)
+				ui.Text(c, word).FontSize(17).TextColor(p.text).SingleLine()
+			})
+			if b.Clicked() {
+				s.Query = word
+				app.RunSearch(word)
+				app.searchFocus = false
+			}
+		}
+	})
+	return true
+}
+
 // hotBoards shows the search home: its ranked sections as boards side by
 // side, the others as rows of cards.
 func (app *App) hotBoards(c *ui.Context) {
 	s := app.Search
 	p := app.pal
+	m := app.m()
+	hint := ternary(app.form.touch(), "输入关键词后搜索", "输入关键词后按回车")
 	if !app.HasCap(source.CapSearchHome) {
-		app.centered(c, iconSearch, "搜索", "输入关键词后按回车", nil)
+		app.centered(c, iconSearch, "搜索", hint, nil)
 		return
+	}
+	// The boards are 320 wide; on a touch screen as many as fit share its
+	// width.
+	boards, bw := 2, float32(320)
+	if app.form.touch() {
+		w := app.contentWidth(c)
+		boards = max(1, int((w+20)/(bw+20)))
+		bw = (w - 20*float32(boards-1)) / float32(boards)
 	}
 	if s.Hot == nil {
 		if s.HotErr != "" && app.signInFixes(s.HotCode) {
@@ -556,13 +650,13 @@ func (app *App) hotBoards(c *ui.Context) {
 			return
 		}
 		if s.HotErr != "" {
-			app.centered(c, iconSearch, "搜索", "输入关键词后按回车", nil)
+			app.centered(c, iconSearch, "搜索", hint, nil)
 			return
 		}
 		sh := app.shimmer(c)
-		ui.Row(c).Padding(0, app.m().pagePad).Gap(20).Role(ui.RoleStatus).Label("加载中").Children(func() {
-			for i := range 2 {
-				sh.bone(c.Key(i), 16).Size(320, 420)
+		ui.Row(c).Padding(0, m.pagePad).Gap(20).Role(ui.RoleStatus).Label("加载中").Children(func() {
+			for i := range boards {
+				sh.bone(c.Key(i), 16).Size(bw, 420)
 			}
 		})
 		return
@@ -585,7 +679,7 @@ func (app *App) hotBoards(c *ui.Context) {
 					continue
 				}
 				list := items(b)
-				app.sheet(ui.Column(c.Key(bi)).Width(320).Padding(18, 14, 12).Radius(18)).Gap(2).Children(func() {
+				app.sheet(ui.Column(c.Key(bi)).Width(bw).Padding(18, 14, 12).Radius(18)).Gap(2).Children(func() {
 					ui.Row(c).Gap(7).Padding(0, 6, 10).Children(func() {
 						ui.Icon(c, iconFlame).Size(16, 16).TextColor(p.accent)
 						ui.Text(c, b.Title).FontSize(15).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(2)
@@ -594,12 +688,12 @@ func (app *App) hotBoards(c *ui.Context) {
 						if i >= 10 {
 							break
 						}
-						row := ui.ButtonBase(c.Key(it.ID)).Gap(12).Padding(8, 8).Radius(9).AlignItems(ui.Center).Label(it.Title).Description(joinNonEmpty(fmt.Sprintf("第%d名", i+1), it.Note))
+						row := ui.ButtonBase(c.Key(it.ID)).MinHeight(m.hit).Gap(12).Padding(8, 8).Radius(9).AlignItems(ui.Center).Label(it.Title).Description(joinNonEmpty(fmt.Sprintf("第%d名", i+1), it.Note))
 						pressable(row, ui.Transparent, p.hover.Mix(p.text, 0.02), 0.98)
 						row.Children(func() {
 							n := ui.Text(c, itoa(i+1)).FontSize(15).Bold().Width(18).TextAlign(ui.Center)
 							n.TextColor(ternary(i < 3, p.accent, p.faint))
-							fullTip(c, ui.Text(c, it.Title).FontSize(13.5).SingleLine().Grow(1).TextColor(p.text), it.Title)
+							fullTip(c, ui.Text(c, it.Title).FontSize(ternary[float32](app.form.touch(), 15, 13.5)).SingleLine().Grow(1).TextColor(p.text), it.Title)
 							if it.Note != "" {
 								ui.Text(c, it.Note).FontSize(11).TextColor(p.muted).NoWrap()
 							}

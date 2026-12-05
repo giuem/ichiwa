@@ -79,8 +79,11 @@ type App struct {
 	cardGrid      cardGrid
 	searchField   ui.Handle
 	// suggestsOpen is whether the search suggestions show: from the
-	// field taking the focus to a press outside them or Escape.
+	// field taking the focus to a press outside them or Escape. On a
+	// touch screen searchFocus follows whether the field has the focus,
+	// which the app takes away to let go of the keyboard.
 	suggestsOpen bool
+	searchFocus  bool
 	// unavail is the record whose source is not available that the
 	// dialog tells about, while unavailOpen.
 	unavail     *core.Unavailable
@@ -177,7 +180,7 @@ func (app *App) view(c *ui.Context) {
 		t, r, b, l := c.SafeArea()
 		app.insets = insets{t, r, b, l}
 	}
-	if app.form == formTabs {
+	if app.form == formTabs && app.insets.bottom <= keyboardAtLeast { // the keyboard hides the bar
 		app.tabClear = tabBarClear(app.insets.bottom)
 	}
 	if app.win != nil { // none in tests
