@@ -63,16 +63,17 @@ func (app *App) speedSheet(c *ui.Context, w *Watching) {
 }
 
 // moreSheet holds the settings of the player that ⋯ opens: the speed, how
-// the picture fills the screen, the sleep timer, autoplay and the danmaku.
+// the picture fills the screen, the sleep timer, autoplay, playing in the
+// background and the danmaku.
 func (app *App) moreSheet(c *ui.Context, w *Watching) {
 	t := touchOf(w)
 	p := app.pal
 	_, height := c.Size()
 	_, _, bottom, _ := c.SafeArea()
 	fill := app.fillChoice(c, w)
-	// The grabber, the speeds, the sleep timer, autoplay and the padding;
-	// the fill and the danmaku where they show.
-	need := float32(270) + bottom
+	// The grabber, the speeds, the sleep timer, autoplay, playing in the
+	// background and the padding; the fill and the danmaku where they show.
+	need := float32(322) + bottom
 	if fill != "" {
 		need += 80
 	}
@@ -107,6 +108,11 @@ func (app *App) moreSheet(c *ui.Context, w *Watching) {
 				auto := app.Lib.Autoplay
 				if app.switchRow(c.Key("autoplay"), "自动连播", "播完自动播放下一集", &auto) {
 					w.ToggleAutoplay()
+				}
+				ui.Divider(c).Margin(0, 0, 0, 16)
+				background := app.Lib.Background
+				if app.switchRow(c.Key("background"), "后台播放", "锁屏或切到其他应用时继续播放", &background) {
+					w.ToggleBackground()
 				}
 				if w.Has(source.CapDanmaku) {
 					ui.Divider(c).Margin(0, 0, 0, 16)

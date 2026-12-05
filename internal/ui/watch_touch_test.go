@@ -439,3 +439,26 @@ func TestTouchSymbolsHaveFallbacks(t *testing.T) {
 		}
 	}
 }
+
+// ⋯ holds the player's settings: a switch turns playing in the background
+// off and on.
+func TestMoreSheetBackground(t *testing.T) {
+	app, w, tt := uprightTester(t)
+	app.Lib.Background = true
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	if touchOf(w).sheet != moreSheet {
+		t.Fatal("⋯ didn't open its sheet")
+	}
+	sw := accessOf(t, tt, ui.RoleSwitch, "后台播放").Bounds
+	tt.FingerDown(sw.X+sw.W/2, sw.Y+sw.H/2)
+	tt.Frame()
+	tt.FingerUp(sw.X+sw.W/2, sw.Y+sw.H/2)
+	tt.Frame()
+	if app.Lib.Background {
+		t.Fatal("the switch didn't turn playing in the background off")
+	}
+}
