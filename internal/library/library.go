@@ -129,7 +129,10 @@ type Library struct {
 	// needed. The migration went on, and the copy is not tried again.
 	BackupErr error
 	Autoplay  bool // an episode ending starts the next
-	Danmaku   bool // comments fly over the video
+	// Background lets a phone's player play on with the app in the
+	// background or the screen locked.
+	Background bool
+	Danmaku    bool // comments fly over the video
 
 	// How the comments show: their opacity, from 0.1 to 1, and the steps
 	// of the danmaku settings for their speed, the room they take and the
@@ -252,6 +255,7 @@ func Load(dir string) *Library {
 		Volume:         1,
 		Speed:          1,
 		Autoplay:       true,
+		Background:     true,
 		Danmaku:        true,
 		followed:       map[source.Ref]int64{},
 		Off:            map[string]bool{},
@@ -623,6 +627,8 @@ func (l *Library) read(ctx context.Context) error {
 			l.LegacyAsked = value == "1"
 		case "autoplay":
 			l.Autoplay = value == "1"
+		case "background":
+			l.Background = value == "1"
 		case "danmaku":
 			l.Danmaku = value == "1"
 		case "danmaku_opacity":
@@ -690,6 +696,7 @@ func (l *Library) Flush() {
 			settingStatement("on_top", onTopValue(l.OnTop)),
 			settingStatement("legacy_asked", onTopValue(l.LegacyAsked)),
 			settingStatement("autoplay", onTopValue(l.Autoplay)),
+			settingStatement("background", onTopValue(l.Background)),
 			settingStatement("danmaku", onTopValue(l.Danmaku)),
 			settingStatement("danmaku_opacity", formatFloat(l.DanmakuOpacity)),
 			settingStatement("danmaku_speed", strconv.Itoa(l.DanmakuSpeed)),

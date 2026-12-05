@@ -344,3 +344,19 @@ func (p *fakePlayer) SetRate(float64)         {}
 func (p *fakePlayer) SetVolume(float64)       {}
 func (p *fakePlayer) Size() (int, int)        { return 0, 0 }
 func (p *fakePlayer) Close()                  {}
+
+// Going to the background pauses the video unless background playback is
+// on, and coming back does not play it again by itself.
+func TestBackgrounded(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		app := &App{Lib: testLibrary(t)}
+		app.Lib.Background = on
+		p := &fakePlayer{playing: true}
+		w := &Watching{App: app, Player: p}
+		app.Watch = w
+		w.Backgrounded()
+		if p.playing != on || w.Paused == on {
+			t.Errorf("background %v: playing %v, paused %v", on, p.playing, w.Paused)
+		}
+	}
+}
