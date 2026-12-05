@@ -85,6 +85,13 @@ func (app *App) tour() {
 		shot("01-home", 8*time.Second)
 		var nav []source.NavItem
 		mygo.RunOnMain(func() { nav = app.Nav })
+		// On a touch screen: the page scrolled, its bar frosted and its
+		// title small.
+		if touchOS && len(nav) > 0 {
+			app.win.Update(func() { scrollOf(&app.Col(nav[0].ID).Results).Y = 600 })
+			shot("01b-home-scrolled", 2*time.Second)
+			app.win.Update(func() { scrollOf(&app.Col(nav[0].ID).Results).Y = 0 })
+		}
 		for i, it := range nav[min(1, len(nav)):] {
 			goTo(it.ID)
 			shot(fmt.Sprintf("%02d-nav-%d", i+2, i+2), 6*time.Second)
@@ -137,6 +144,14 @@ func (app *App) tour() {
 			app.OpenCollection(Card{Kind: source.CardCollection, ID: "person:p1", Title: "大兔子"})
 		})
 		shot("21-person", 6*time.Second)
+		if touchOS {
+			app.win.Update(func() {
+				if n := len(app.Stack); n > 0 {
+					scrollOf(&app.Stack[n-1].Results).Y = 400
+				}
+			})
+			shot("21b-person-scrolled", 2*time.Second)
+		}
 		if !hg {
 			app.win.Update(func() {
 				app.Open(app.SourceID(), Card{Kind: source.CardMedia, ID: "bipbop", Title: "测试信号"}, 0)
@@ -147,6 +162,12 @@ func (app *App) tour() {
 		}
 		app.win.Update(func() { app.CloseWatch(); app.Go(core.PageSources) })
 		shot("30-sources", 2*time.Second)
+		// On a phone a dialog is a sheet along the bottom.
+		if touchOS {
+			app.win.Update(func() { app.askUninstall(app.SourceID()) })
+			shot("30s-sheet", 2*time.Second)
+			app.win.Update(func() { app.uninstallAsk, app.uninstallOpen = "", false })
+		}
 		// A source that signs in: the sign-in window, then the account.
 		var signs bool
 		mygo.RunOnMain(func() { signs = core.CanSignIn(app.Src) })
