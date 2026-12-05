@@ -79,7 +79,7 @@ func (app *App) sourcesPage(c *ui.Context) {
 	})
 	app.sourcesStatus(c)
 	app.settingsDialog(c)
-	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).Grow(1).Padding(4, pagePad, 28).Children(func() {
+	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).Grow(1).Padding(4, app.m().pagePad, 28).Children(func() {
 		if st.Tab == core.TabDiscover {
 			app.discoverTab(c)
 		} else {
@@ -139,7 +139,7 @@ func (app *App) sourcesStatus(c *ui.Context) {
 	if text == "" {
 		return
 	}
-	ui.Box(c).Padding(0, pagePad, 10).Children(func() {
+	ui.Box(c).Padding(0, app.m().pagePad, 10).Children(func() {
 		row := ui.Row(c.Key("status")).Gap(8).Padding(8, 8, 8, 12).Radius(10).AlignItems(ui.Center).MaxWidth(statusMaxW).
 			Background(ternary(alert, p.accent.Alpha(0.1), p.surface))
 		row.Children(func() {

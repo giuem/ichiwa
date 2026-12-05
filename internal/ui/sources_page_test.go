@@ -172,7 +172,7 @@ func TestOpenSettingsFocuses(t *testing.T) {
 	app := viewApp(t, lightPalette(), p)
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(sidebarWidth).Children(func() { app.sidebar(c) })
+			ui.Column(c).Width(metricsOf[formDesktop].sidebar).Children(func() { app.sidebar(c) })
 			ui.Column(c).Grow(1).Children(func() { app.content(c) })
 		})
 	}, 1200, 800)
@@ -309,10 +309,10 @@ func TestBrokenCard(t *testing.T) {
 func TestCardsInAGrid(t *testing.T) {
 	app := viewApp(t, lightPalette(), settingsPlugin(t), namedSource("a", "甲片源"))
 	app.Go(core.PageSources)
-	for _, w := range []int{1200, sidebarWidth + 400} {
+	for _, w := range []int{1200, int(metricsOf[formDesktop].sidebar) + 400} {
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Row(c).Fill().Children(func() {
-				ui.Column(c).Width(sidebarWidth).Shrink(0)
+				ui.Column(c).Width(metricsOf[formDesktop].sidebar).Shrink(0)
 				ui.Column(c).Grow(1).Children(func() { app.content(c) })
 			})
 		}, w, 900)
@@ -347,7 +347,7 @@ func TestCardControlsStayInside(t *testing.T) {
 	for _, w := range []int{core.MinWindowWidth, 800, 1280} {
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Row(c).Fill().Children(func() {
-				ui.Column(c).Width(sidebarWidth).Shrink(0)
+				ui.Column(c).Width(metricsOf[formDesktop].sidebar).Shrink(0)
 				ui.Column(c).Grow(1).Children(func() { app.content(c) })
 			})
 		}, w, 1200)
@@ -536,7 +536,7 @@ export function play() { return {}; }
 	defer app.UnloadDev()
 	narrow := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(sidebarWidth).Shrink(0)
+			ui.Column(c).Width(metricsOf[formDesktop].sidebar).Shrink(0)
 			ui.Column(c).Grow(1).Children(func() { app.content(c) })
 		})
 	}, core.MinWindowWidth, 900)

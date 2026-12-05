@@ -12,9 +12,6 @@ import (
 // The Discover tab of the sources page (§14), the dialog that installs
 // from a repository and that of the developer mode.
 
-// discoverMinW is how narrow a card of Discover may be.
-const discoverMinW = 260
-
 // discoverTab is the plugins of the index, as cards to install, which a
 // search filters as it is typed.
 func (app *App) discoverTab(c *ui.Context) {
@@ -71,7 +68,7 @@ func (app *App) discoverTab(c *ui.Context) {
 
 // discoverColumns is how many cards of Discover fit side by side.
 func (app *App) discoverColumns(c *ui.Context) int {
-	return max(1, int((app.contentWidth(c)+16)/(discoverMinW+16)))
+	return max(1, int((app.contentWidth(c)+16)/(app.m().pluginMinW+16)))
 }
 
 // filterIndex is the entries whose name, description or repository has

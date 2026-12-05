@@ -56,7 +56,7 @@ func (app *App) collectionPage(c *ui.Context, cs *Collection, opened bool) {
 		}
 		return
 	}
-	n, _ := columns(app.contentWidth(c))
+	n, _ := app.m().columns(app.contentWidth(c))
 	app.scrollPage(c, "col-"+cs.ID, scrollOf(r), title, lead, tools, func() {
 		if portrait {
 			app.portraitHeader(c, cs, retry)
@@ -280,7 +280,7 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 			line.Children(func() {
 				key := row.Key
 				if titled {
-					ui.Row(c).Width(56).Height(optionHeight).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Row(c).Width(56).Height(app.m().option).AlignItems(ui.Center).Shrink(0).Children(func() {
 						ui.Text(c, row.Title).FontSize(12.5).FontWeight(600).TextColor(p.muted).SingleLine()
 					})
 				}
@@ -306,24 +306,24 @@ func (app *App) filterRows(c *ui.Context, cs *Collection) {
 							b := el.LayoutBounds() // the last frame's
 							if i == 0 {
 								top = b.Y
-							} else if cur == value && b.H > 0 && b.Y > top+optionHeight/2 {
+							} else if cur == value && b.H > 0 && b.Y > top+app.m().option/2 {
 								below = true
 							}
 						}
 					})
 				})
-				tall := wrap.LayoutBounds().H > optionHeight+1
+				tall := wrap.LayoutBounds().H > app.m().option+1
 				if !tall {
 					return
 				}
 				held := below || wrap.FocusWithin()
 				if !*open && !held {
-					clip.Height(optionHeight).ClipY()
+					clip.Height(app.m().option).ClipY()
 				}
 				if held {
 					return
 				}
-				t := ui.ButtonBase(c.Key("more")).Height(optionHeight).PaddingX(9).Gap(3).Radius(7).AlignItems(ui.Center).Shrink(0).
+				t := ui.ButtonBase(c.Key("more")).Height(app.m().option).PaddingX(9).Gap(3).Radius(7).AlignItems(ui.Center).Shrink(0).
 					Label(ternary(*open, "收起", "更多") + row.Title).Expanded(*open)
 				pressable(t, ui.Transparent, p.hover, 0.95)
 				t.Children(func() {

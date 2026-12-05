@@ -13,9 +13,6 @@ import (
 )
 
 const (
-	pagePad  = 32
-	cardMinW = 156
-	cardGap  = 20
 	// titleLine is the line height of a card's title. Titles always take
 	// two lines of room so cards in a row line up whatever their length.
 	titleLine = 18
@@ -40,7 +37,7 @@ func (app *App) header(c *ui.Context, title, subtitle string, tools func()) {
 func (app *App) pageHeader(c *ui.Context, eyebrow, title, subtitle string, lead, tools func()) {
 	app.tell(c, title)
 	app.pageBar(c, title, 0, false, lead, tools)
-	ui.Column(c).Padding(0, pagePad).Children(func() { app.largeTitle(c, eyebrow, title, subtitle) })
+	ui.Column(c).Padding(0, app.m().pagePad).Children(func() { app.largeTitle(c, eyebrow, title, subtitle) })
 }
 
 // pageBar is the bar along a page's top, which drags the window: lead,
@@ -49,7 +46,7 @@ func (app *App) pageHeader(c *ui.Context, eyebrow, title, subtitle string, lead,
 func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool, lead, tools func()) ui.Element {
 	p := app.pal
 	// Its controls line up with the window's buttons.
-	bar := ui.Row(c.Key("bar")).Height(barHeight(c)).PaddingX(pagePad - 8).
+	bar := ui.Row(c.Key("bar")).Height(app.barHeight(c)).PaddingX(app.m().pagePad - 8).
 		Gap(6).AlignItems(ui.Center).Shrink(0).DragWindow()
 	if frosted {
 		bar.Material(glass.ScrollEdge{Hard: true, Background: p.bg})
@@ -58,7 +55,7 @@ func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool
 		if lead != nil {
 			lead()
 		}
-		ui.Text(c, title).FontSize(14).Bold().TextColor(p.text).SingleLine().Grow(1).Shrink(1).
+		ui.Text(c, title).FontSize(app.m().barText).Bold().TextColor(p.text).SingleLine().Grow(1).Shrink(1).
 			Margin(0, 0, 0, ternary[float32](lead != nil, 0, 8)).Opacity(shown).AccessHidden(true)
 		if tools != nil {
 			tools()
@@ -69,7 +66,10 @@ func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool
 
 // barHeight is the height of the bar along the top of a page: the title
 // bar's, and room for the controls in it.
-func barHeight(c *ui.Context) float32 { return max(c.TitleBar().Height, 28) + 24 }
+func (app *App) barHeight(c *ui.Context) float32 {
+	m := app.m()
+	return max(c.TitleBar().Height, m.barMin) + m.barPad
+}
 
 // scrollPage lays a page out as macOS does: its content, the large title
 // first, scrolls under a bar along the window's top, which once the
@@ -77,9 +77,9 @@ func barHeight(c *ui.Context) float32 { return max(c.TitleBar().Height, 28) + 24
 // goes at the bar's start, as a back button, and tools at its end.
 func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title string, lead, tools, body func()) {
 	app.tell(c, title)
-	bh := barHeight(c)
+	bh := app.barHeight(c)
 	ui.Box(c.Key(key)).Grow(1).Children(func() {
-		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, pagePad, 24).ScrollbarInsets(bh, 0, 0, 0).Children(body)
+		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, app.m().pagePad, 24).ScrollbarInsets(bh, 0, 0, 0).Children(body)
 		// The large title is under the bar by 40 DIPs down. Y may be set
 		// past the end, to follow it.
 		y := min(sc.Y, sc.MaxY)
@@ -96,7 +96,7 @@ func (app *App) largeTitle(c *ui.Context, eyebrow, title, subtitle string) {
 		if eyebrow != "" {
 			app.eyebrow(c, eyebrow).Margin(0, 0, 2)
 		}
-		ui.Text(c, title).FontSize(30).FontWeight(800).TextColor(p.text).Role(ui.RoleHeading).Level(1)
+		ui.Text(c, title).FontSize(app.m().title).FontWeight(app.m().titleWeight).TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		if subtitle != "" {
 			ui.Text(c, subtitle).FontSize(13).TextColor(p.muted)
 		}
@@ -168,15 +168,12 @@ func (app *App) emblem(c *ui.Context, icon *ui.SVG) {
 	})
 }
 
-// columns fits cards of at least cardMinW in width w.
-func columns(w float32) (int, float32) {
-	n := max(2, int((w+cardGap)/(cardMinW+cardGap)))
-	return n, (w - cardGap*float32(n-1)) / float32(n)
-}
-
+// contentWidth is how wide a page's content is: the window's, but for the
+// sidebar, the page's sides and the scroll bar.
 func (app *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
-	return w - sidebarWidth - 2*pagePad - 12 // and the scroll bar
+	m := app.m()
+	return w - m.sidebar - 2*m.pagePad - m.scrollbar
 }
 
 // poster draws a cover of the source sourceID, fading it in over a placeholder as it loads. It is
@@ -345,10 +342,11 @@ func (app *App) card(c *ui.Context, s Card, width float32, x cardExtras) {
 // skeletonGrid stands in for a grid while it loads.
 func (app *App) skeletonGrid(c *ui.Context, rows int) {
 	s := app.shimmer(c)
-	n, w := columns(app.contentWidth(c))
-	ui.Column(c).Grow(1).Padding(4, pagePad, 0).Gap(rowGap).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
+	m := app.m()
+	n, w := m.columns(app.contentWidth(c))
+	ui.Column(c).Grow(1).Padding(4, m.pagePad, 0).Gap(m.rowGap).ClipY().Role(ui.RoleStatus).Label("加载中").Children(func() {
 		for r := range rows {
-			ui.Row(c.Key(r)).Gap(cardGap).Children(func() {
+			ui.Row(c.Key(r)).Gap(m.cardGap).Children(func() {
 				for i := range n {
 					ui.Column(c.Key(i)).Width(w).Gap(9).Children(func() {
 						s.bone(c, 12).AspectRatio(cover)
@@ -408,7 +406,7 @@ func (app *App) searchPage(c *ui.Context) {
 	p := app.pal
 	app.ShowSearch()
 	app.pageHeader(c, app.srcName(), "搜索", "", nil, nil)
-	ui.Column(c).Padding(0, pagePad, 22).Role(ui.RoleSearch).Children(func() {
+	ui.Column(c).Padding(0, app.m().pagePad, 22).Role(ui.RoleSearch).Children(func() {
 		f := ui.SearchField(c.Key("search"), &s.Query).Label("搜索").Placeholder("搜索剧名、演员、题材，回车搜索").Bind(&app.searchField).
 			MaxWidth(560).Height(40).Radius(10).FontSize(14)
 		if s.Focus {
@@ -479,8 +477,8 @@ func (app *App) searchPage(c *ui.Context) {
 		return
 	}
 	q := s.Shown
-	n, _ := columns(app.contentWidth(c))
-	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, pagePad, 0).Children(func() {
+	n, _ := app.m().columns(app.contentWidth(c))
+	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, app.m().pagePad, 0).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
 		app.cards(c, gridIn{scrollOf(r), "results"}, core.Visible(r, n), source.LayoutGrid)
 		app.feedFooter(c, r.Loading, r.ErrText(), r.Code, r.More, retry)
@@ -507,7 +505,7 @@ func (app *App) hotBoards(c *ui.Context) {
 			return
 		}
 		sh := app.shimmer(c)
-		ui.Row(c).Padding(0, pagePad).Gap(20).Role(ui.RoleStatus).Label("加载中").Children(func() {
+		ui.Row(c).Padding(0, app.m().pagePad).Gap(20).Role(ui.RoleStatus).Label("加载中").Children(func() {
 			for i := range 2 {
 				sh.bone(c.Key(i), 16).Size(320, 420)
 			}
@@ -523,8 +521,8 @@ func (app *App) hotBoards(c *ui.Context) {
 		}
 		return sec.Items
 	}
-	n, _ := columns(app.contentWidth(c))
-	ui.Scroll(c.Key("hot")).Grow(1).Padding(0, pagePad, 28).Children(func() {
+	n, _ := app.m().columns(app.contentWidth(c))
+	ui.Scroll(c.Key("hot")).Grow(1).Padding(0, app.m().pagePad, 28).Children(func() {
 		ui.Row(c).Gap(20).AlignItems(ui.Start).Wrap().Children(func() {
 			for bi, b := range s.Hot {
 				if b.Layout != source.SectionRanked {
