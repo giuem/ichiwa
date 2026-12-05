@@ -462,3 +462,32 @@ func TestMoreSheetBackground(t *testing.T) {
 		t.Fatal("the switch didn't turn playing in the background off")
 	}
 }
+
+// A wide drama shows in a band a little above the middle, which leaves the
+// pill room above the controls, as far as the top bar lets it; an upright
+// one takes the whole screen. Contained, the picture keeps its shape.
+func TestPictureBox(t *testing.T) {
+	const barEnd = 111
+	b := pictureBox(1920, 1080, 393, 852, barEnd, 700)
+	if mid := b.Y + b.H/2; mid < 852*0.42-1 || mid > 852*0.42+1 {
+		t.Errorf("with room: %+v", b)
+	}
+	b = pictureBox(1920, 1080, 393, 852, barEnd, 460)
+	if b.Y < barEnd || b.Y+b.H+pillRoom > 460 {
+		t.Errorf("on an iPhone, controls from 460: %+v", b)
+	}
+	b = pictureBox(1920, 1080, 466, 678, 52, 310)
+	if b.Y != 52 || b.W != 466 {
+		t.Errorf("on a folded Duo: %+v", b)
+	}
+	if b := pictureBox(1080, 1920, 393, 852, barEnd, 480); b != (ui.Rect{W: 393, H: 852}) {
+		t.Errorf("an upright drama: %+v", b)
+	}
+	got := shownRect(ui.Rect{W: 466, H: 678}, 1080, 1920, ui.Contain)
+	if got.H != 678 || got.W < 381 || got.W > 382 || got.X < 42 || got.X > 43 {
+		t.Errorf("contained: %+v", got)
+	}
+	if got := shownRect(ui.Rect{W: 393, H: 852}, 1080, 1920, ui.Cover); got != (ui.Rect{W: 393, H: 852}) {
+		t.Errorf("covered: %+v", got)
+	}
+}
