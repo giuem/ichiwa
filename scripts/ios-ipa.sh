@@ -94,6 +94,16 @@ unzip -q "$ipa" -d "$tmp/ipa"
 rm -rf "$tmp/ipa/__MACOSX"
 app=$(find "$tmp/ipa/Payload" -maxdepth 1 -name '*.app')
 rm "$app/embedded.mobileprovision"
+# Info.plist 的 CFBundleDisplayName 换成 ASCII 的 Ichiwa，"一集"放进中文的
+# InfoPlist.strings，中文系统的主屏幕照样显示"一集"。自签工具拿未本地化的
+# 名字向 Apple 注册 App ID，名字必须是 ASCII：SideStore 0.7.0-alpha 遇到
+# "一集"会报 An invalid value '一集' in appIdName。
+plutil -replace CFBundleDisplayName -string Ichiwa "$app/Info.plist"
+for l in zh-Hans zh-Hant; do
+	mkdir -p "$app/$l.lproj"
+	plutil -create binary1 "$app/$l.lproj/InfoPlist.strings"
+	plutil -insert CFBundleDisplayName -string 一集 "$app/$l.lproj/InfoPlist.strings"
+done
 codesign -d --entitlements "$tmp/entitlements.plist" --xml "$app"
 xattr -cr "$app"
 codesign --force --sign - --entitlements "$tmp/entitlements.plist" --generate-entitlement-der "$app"

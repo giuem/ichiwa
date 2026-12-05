@@ -2,6 +2,10 @@
 
 每个版本给用户带来的变化，新的在前。版本号是发布当天（Asia/Shanghai）的日期加当天的第几次发布：2026.1107.2 是 2026 年 11 月 7 日的第二次发布。还没发布的内容写在 `## Unreleased` 下，发布时由 `scripts/release.sh tag` 改成版本号；见 [RELEASING.md](RELEASING.md)。
 
+## Unreleased
+
+- 修复用 SideStore 安装 iOS 版时报 “An invalid value '一集' in appIdName”；英文系统的主屏幕上应用名显示为 Ichiwa
+
 ## 2026.1205.4
 
 - iOS 版有了 SideStore / AltStore 软件源，添加后可以在里面安装和更新，地址见 README
