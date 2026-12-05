@@ -154,8 +154,6 @@ func (app *App) SetAlwaysOnTop(on bool) {
 	}
 }
 
-const sidebarWidth = 220
-
 //go:embed assets/logo.png
 var logoPNG []byte
 
@@ -208,7 +206,7 @@ func (app *App) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.KeyF, func() { app.Go(core.PageSearch); app.Search.Focus = true })
 	}
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		side := ui.Column(c).Width(sidebarWidth).Shrink(0).Role(ui.RoleNavigation).Label("主导航")
+		side := ui.Column(c).Width(app.m().sidebar).Shrink(0).Role(ui.RoleNavigation).Label("主导航")
 		if !c.Vibrancy() {
 			side.Background(app.pal.sidebar)
 		}
@@ -292,8 +290,9 @@ func (app *App) navSection(c *ui.Context, title string) {
 
 func (app *App) navItem(c *ui.Context, icon *ui.SVG, label, page string, count int) {
 	p := app.pal
+	m := app.m()
 	selected := app.Page == page && len(app.Stack) == 0
-	b := ui.ButtonBase(c.Key(page)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).Label(label)
+	b := ui.ButtonBase(c.Key(page)).Height(m.navRow).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).Label(label)
 	if selected {
 		b.Current(ui.CurrentPage)
 	}
@@ -318,9 +317,9 @@ func (app *App) navItem(c *ui.Context, icon *ui.SVG, label, page string, count i
 		color = p.accent
 	}
 	b.Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(9).Bottom(9).Width(3).Radius(2).Gradient(p.accent, p.accent2, 180).Opacity(on)
-		ui.Icon(c, icon).Size(17, 17).TextColor(b.AnimateColor("icon", color, quick))
-		t := ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+		ui.Box(c).Absolute().Left(0).Top(m.navRow/2-8).Bottom(m.navRow/2-8).Width(3).Radius(2).Gradient(p.accent, p.accent2, 180).Opacity(on)
+		ui.Icon(c, icon).Size(m.navIcon, m.navIcon).TextColor(b.AnimateColor("icon", color, quick))
+		t := ui.Text(c, label).FontSize(m.navText).FontWeight(500).TextColor(p.text).Grow(1)
 		if selected {
 			t.FontWeight(700)
 		}

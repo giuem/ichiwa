@@ -4,12 +4,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	// rowGap is the space between the rows of a grid of cards.
-	rowGap = 28
-	// cover is the aspect ratio of a card's cover.
-	cover = 3.0 / 4
-)
+// cover is the aspect ratio of a card's cover.
+const cover = 3.0 / 4
 
 // cardShape is what a card draws under its title. A card's title takes two
 // lines whatever its length, and the line under it one of noteLine, so
@@ -142,11 +138,12 @@ func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, 
 	if len(cards) == 0 {
 		return
 	}
-	n, w := columns(app.contentWidth(c))
+	m := app.m()
+	n, w := m.columns(app.contentWidth(c))
 	_, h := c.Size()
 	g := &app.cardGrid
-	full := float32(n)*w + float32(n-1)*cardGap
-	col := ui.Column(c).Gap(rowGap)
+	full := float32(n)*w + float32(n-1)*m.cardGap
+	col := ui.Column(c).Gap(m.rowGap)
 	top := g.top(in, col.LayoutBounds())
 	// The rows' heights; the row of the card with the focus, built with
 	// those beside it, which Tab and Shift+Tab go on to; and for each shape
@@ -181,7 +178,7 @@ func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, 
 			}
 		}
 		heights[r] = w/cover + rest
-		y += heights[r] + rowGap
+		y += heights[r] + m.rowGap
 	}
 	measure := map[int]bool{}
 	for _, p := range unmeasured {
@@ -191,7 +188,7 @@ func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, 
 		y := top
 		for r, height := range heights {
 			start, end := r*n, min((r+1)*n, len(cards))
-			row := ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Start)
+			row := ui.Row(c.Key(start)).Gap(m.cardGap).AlignItems(ui.Start)
 			// InViewMargin builds the frame again as the row comes near.
 			near := row.InViewMargin(h)
 			if rb := row.LayoutBounds(); rb.W == 0 && rb.H == 0 {
@@ -216,7 +213,7 @@ func (app *App) grid(c *ui.Context, in gridIn, cards []Card, extras func(i int, 
 				// after it.
 				row.Width(full).Height(height)
 			}
-			y += height + rowGap
+			y += height + m.rowGap
 		}
 	})
 }

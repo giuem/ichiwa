@@ -32,13 +32,11 @@ func (app *App) avatar(c *ui.Context, sourceID, url, name string, size float32) 
 	return box
 }
 
-// option is a choice in a row of the filter panel.
-// optionHeight is the height of an option, and so of a line of them.
-const optionHeight = 28
-
+// option is a choice in a row of the filter panel, as tall as the line of
+// them (metrics.option).
 func (app *App) option(c *ui.Context, label string, selected bool) ui.Element {
 	p := app.pal
-	b := radio(ui.ButtonBase(c).Height(optionHeight).PaddingX(11).Radius(7).Center().Label(label), selected)
+	b := radio(ui.ButtonBase(c).Height(app.m().option).PaddingX(11).Radius(7).Center().Label(label), selected)
 	rest, fg := ui.Transparent, p.muted
 	if selected {
 		rest, fg = p.accentSoft, p.accent
@@ -55,17 +53,16 @@ func (app *App) option(c *ui.Context, label string, selected bool) ui.Element {
 
 // ---- Actors ----
 
-const actorCardMinW = 300
-
 // actorGrid lays out people in rows of cards, with their places when
 // ranked.
 func (app *App) actorGrid(c *ui.Context, actors []Card, ranked bool) {
+	m := app.m()
 	w := app.contentWidth(c)
-	n := max(1, int((w+cardGap)/(actorCardMinW+cardGap)))
-	cw := (w - cardGap*float32(n-1)) / float32(n)
+	n := max(1, int((w+m.cardGap)/(m.actorMinW+m.cardGap)))
+	cw := (w - m.cardGap*float32(n-1)) / float32(n)
 	ui.Column(c).Gap(14).Children(func() {
 		for start := 0; start < len(actors); start += n {
-			ui.Row(c.Key(start)).Gap(cardGap).AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c.Key(start)).Gap(m.cardGap).AlignItems(ui.Stretch).Children(func() {
 				for i := start; i < min(start+n, len(actors)); i++ {
 					app.actorCard(c, i, actors[i], cw, ranked)
 				}

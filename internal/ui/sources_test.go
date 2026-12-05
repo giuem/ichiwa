@@ -58,7 +58,7 @@ func TestNoSourceGuides(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(sidebarWidth).Children(func() { app.sidebar(c) })
+			ui.Column(c).Width(metricsOf[formDesktop].sidebar).Children(func() { app.sidebar(c) })
 			ui.Column(c).Grow(1).Children(func() { app.content(c) })
 		})
 	}, 1100, 700)
@@ -87,7 +87,7 @@ func TestAllSourcesOffGuides(t *testing.T) {
 	app.Go("")
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(sidebarWidth).Children(func() { app.sidebar(c) })
+			ui.Column(c).Width(metricsOf[formDesktop].sidebar).Children(func() { app.sidebar(c) })
 			ui.Column(c).Grow(1).Children(func() { app.content(c) })
 		})
 	}, 1100, 700)

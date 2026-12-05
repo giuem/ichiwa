@@ -307,7 +307,7 @@ func (app *App) blockedBanner(c *ui.Context) {
 		return
 	}
 	p := app.pal
-	ui.Row(c.Key("blocked")).Gap(12).Padding(10, pagePad).AlignItems(ui.Center).Background(p.accent.Alpha(0.1)).Role(ui.RoleAlert).Children(func() {
+	ui.Row(c.Key("blocked")).Gap(12).Padding(10, app.m().pagePad).AlignItems(ui.Center).Background(p.accent.Alpha(0.1)).Role(ui.RoleAlert).Children(func() {
 		ui.Text(c, app.Src.Info().Name+"已被移出插件列表，建议卸载").FontSize(12.5).TextColor(p.text).Grow(1).Shrink(1)
 		app.secondary(c, nil, "管理片源").OnClick(func() { app.Go(core.PageSources) })
 	})

@@ -57,7 +57,7 @@ func TestGridBuildsWhatShows(t *testing.T) {
 	if !tt.HasText("短剧0") || tt.HasText("短剧599") {
 		t.Fatal("the grid built the wrong cards at the top")
 	}
-	cols, _ := columns(1100 - sidebarWidth - 2*pagePad - 12)
+	cols, _ := metricsOf[formDesktop].columns(1100 - 220 - 2*32 - 12)
 	first, _ := tt.Find("短剧0")
 	second, _ := tt.Find(fmt.Sprint("短剧", cols))
 	pitch, maxY := second.Y-first.Y, sc.MaxY
@@ -128,9 +128,9 @@ func shownCards(tt *ui.Tester, h float32) map[string]ui.Rect {
 func TestGridScrollsUpSteady(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	cards := manyCards(0, 600)
-	cols, w := columns(1100 - sidebarWidth - 2*pagePad - 12)
+	cols, w := metricsOf[formDesktop].columns(1100 - 220 - 2*32 - 12)
 	// Down in the second block, of the cards watched.
-	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeRecord] + rowGap)}
+	sc := ui.ScrollState{Y: 32 * (w/cover + shapeRests[shapeRecord] + metricsOf[formDesktop].rowGap)}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
 			app.grid(c, gridIn{sc: &sc}, cards, oddExtras(c, app, cols))
@@ -170,7 +170,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 		}
 		before = after
 	}
-	if sc.Y > 18*(w/cover+app.cardGrid.rest[shapeUnder]+rowGap) {
+	if sc.Y > 18*(w/cover+app.cardGrid.rest[shapeUnder]+metricsOf[formDesktop].rowGap) {
 		t.Error("the grid didn't scroll up to the other cards")
 	}
 }
@@ -182,7 +182,7 @@ func TestGridScrollsUpSteady(t *testing.T) {
 func TestGridRestoresItsPlace(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	cards := manyCards(0, 600)
-	cols, _ := columns(1100 - sidebarWidth - 2*pagePad - 12)
+	cols, _ := metricsOf[formDesktop].columns(1100 - 220 - 2*32 - 12)
 	var sc ui.ScrollState
 	frames := 0
 	first := map[string]bool{} // the cards the first frame back built
@@ -315,7 +315,7 @@ func TestGridsRestoreTheirPlaces(t *testing.T) {
 func TestGridKeepsTheFocus(t *testing.T) {
 	app := viewApp(t, lightPalette())
 	cards := manyCards(0, 600)
-	cols, _ := columns(1100 - sidebarWidth - 2*pagePad - 12)
+	cols, _ := metricsOf[formDesktop].columns(1100 - 220 - 2*32 - 12)
 	var sc ui.ScrollState
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).TrackScroll(&sc).Grow(1).Children(func() {
