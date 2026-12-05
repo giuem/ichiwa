@@ -280,9 +280,8 @@ func (app *App) updateDialog(c *ui.Context) {
 		return
 	}
 	p := app.pal
-	d := ui.DialogBase(c, &u.Open, func(backdrop, panel ui.Element) {
+	d := app.dialog(c, &u.Open, 440, "发现新版本 "+u.up.Version, func(backdrop, panel ui.Element) {
 		// Its parts run to the edges, each padded on its own.
-		app.dialogPanel(c, backdrop, panel, 440, "发现新版本 "+u.up.Version)
 		panel.Padding(0).Gap(0)
 		ui.Row(c).Padding(24, 24, 18).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Image(c, logo).Size(56, 56).Margin(-4, -4, -4, -4)
@@ -348,13 +347,13 @@ func (app *App) updateDialog(c *ui.Context) {
 			if u.Err != "" {
 				ui.Text(c, u.Err).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert)
 			}
-			ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
-				app.secondary(c, nil, "以后再说").OnClick(func() { u.Open = false })
+			app.dialogActions(c, func() {
+				app.dialogButton(c, pillSecondary, nil, "以后再说").OnClick(func() { u.Open = false })
 				label := "安装并重启"
 				if u.Err != "" {
 					label = "重试"
 				}
-				app.primary(c, nil, label).AutoFocus().OnClick(app.installUpdate)
+				app.dialogButton(c, pillPrimary, nil, label).AutoFocus().OnClick(app.installUpdate)
 			})
 		})
 	})

@@ -82,8 +82,12 @@ type buttonSize struct{ h, text float32 }
 // it, at least as tall, and its label's size.
 type chipSize struct{ h, hit, text float32 }
 
-// pillSize is the pill buttons' size with a pointer.
-var pillSize = buttonSize{36, 13.5}
+// pillSize is the pill buttons' size with a pointer, and sheetButton a
+// phone's sheet's, which share its width.
+var (
+	pillSize    = buttonSize{36, 13.5}
+	sheetButton = buttonSize{50, 17}
+)
 
 // metricsOf are the forms' metrics. The desktop's sidebar and pages keep
 // the sizes they had before the touch forms came.
@@ -122,7 +126,7 @@ var metricsOf = [...]metrics{
 		title: 34, titleWeight: 700,
 		option:       44,
 		hit:          44,
-		button:       buttonSize{50, 17},
+		button:       buttonSize{44, 15},
 		chip:         chipSize{34, 44, 14},
 		dialogRadius: 28,
 	},

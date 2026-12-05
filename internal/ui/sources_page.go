@@ -699,8 +699,7 @@ func (app *App) settingsDialog(c *ui.Context) {
 	p := app.pal
 	focus := st.settingsFocus
 	st.settingsFocus = ""
-	ui.DialogBase(c.Key("settings-dialog"), &st.settingsOpen, func(backdrop, panel ui.Element) {
-		app.dialogPanel(c, backdrop, panel, 460, info.Name+"的设置")
+	app.dialog(c.Key("settings-dialog"), &st.settingsOpen, 460, info.Name+"的设置", func(backdrop, panel ui.Element) {
 		panel.Gap(16)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			rec, _ := app.Installed(info.ID)
@@ -718,9 +717,9 @@ func (app *App) settingsDialog(c *ui.Context) {
 				}
 			})
 		})
-		ui.Row(c).Justify(ui.End).Margin(4, 0, 0).Children(func() {
-			app.primary(c.Key("done"), nil, "完成").OnClick(func() { st.settingsOpen = false })
-		})
+		app.dialogActions(c, func() {
+			app.dialogButton(c.Key("done"), pillPrimary, nil, "完成").OnClick(func() { st.settingsOpen = false })
+		}).Margin(4, 0, 0)
 	})
 }
 
