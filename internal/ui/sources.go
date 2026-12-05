@@ -154,8 +154,13 @@ func (app *App) guidePage(c *ui.Context) {
 		title, text = "没有打开的片源", "装好的片源都关掉了。在片源页打开一个，就能在这里浏览、搜索和播放。"
 	}
 	app.tell(c, title)
-	ui.Box(c).Height(max(c.TitleBar().Height, 28) + 10).DragWindow()
-	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
+	pad := float32(40)
+	if app.form.touch() {
+		pad = app.m().pagePad
+	} else {
+		ui.Box(c).Height(max(c.TitleBar().Height, 28) + 10).DragWindow()
+	}
+	ui.Column(c).Grow(1).Center().Gap(10).Padding(40, pad, 40+app.tabClear).Children(func() {
 		app.emblem(c, iconFilm)
 		ui.Text(c, title).FontSize(16).Bold().TextColor(p.text).Role(ui.RoleHeading).Level(1)
 		ui.Text(c, text).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(420)
@@ -173,7 +178,13 @@ func (app *App) guidePage(c *ui.Context) {
 			ui.Text(c, st.PrepareErr).FontSize(12.5).TextColor(p.accent).Role(ui.RoleAlert).TextAlign(ui.Center).MaxWidth(420)
 		}
 		if none {
-			ui.Column(c).Gap(10).Margin(24, 0, 0).Width(520).MaxWidth(520).Children(func() {
+			list := ui.Column(c).Gap(10).Margin(24, 0, 0).MaxWidth(520)
+			if app.form.touch() {
+				list.AlignSelf(ui.Stretch)
+			} else {
+				list.Width(520)
+			}
+			list.Children(func() {
 				ui.Text(c, "从插件列表安装").FontSize(13).FontWeight(600).TextColor(p.text)
 				app.indexList(c, 5)
 				if !legacy && st.PrepareErr != "" {
@@ -269,14 +280,14 @@ func (app *App) logPage(c *ui.Context, id string) {
 				}
 			}
 		})
-		b := iconButton(c.Key("copy"), iconCopy, 15, p.muted, "复制日志").Disabled(len(raw) == 0)
+		b := app.barButton(c.Key("copy"), iconCopy, 15, "复制日志").Disabled(len(raw) == 0)
 		if b.Clicked() {
 			services.WriteClipboard(strings.Join(raw, "\n"))
 			app.Toast = "已复制日志"
 		}
 	}
 	app.scrollPage(c, "log-"+id, sc, title, func() {
-		iconButton(c, iconChevronLeft, 18, p.muted, "返回").OnClick(closeLog)
+		app.barButton(c, iconChevronLeft, 18, "返回").OnClick(closeLog)
 	}, tools, func() {
 		app.largeTitle(c, "", title, fmt.Sprintf("最新的 %d 行，有新内容时自动滚到底部", len(raw)))
 		if len(shown) == 0 {

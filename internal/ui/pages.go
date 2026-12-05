@@ -36,7 +36,10 @@ func (app *App) header(c *ui.Context, title, subtitle string, tools func()) {
 // and eyebrow over the title.
 func (app *App) pageHeader(c *ui.Context, eyebrow, title, subtitle string, lead, tools func()) {
 	app.tell(c, title)
-	app.pageBar(c, title, 0, false, lead, tools)
+	bar := app.pageBar(c, title, 0, false, lead, tools)
+	if top := app.insets.top; top > 0 {
+		bar.Margin(-top, 0, 0, 0) // under the status bar
+	}
 	ui.Column(c).Padding(0, app.m().pagePad).Children(func() { app.largeTitle(c, eyebrow, title, subtitle) })
 }
 
@@ -44,6 +47,9 @@ func (app *App) pageHeader(c *ui.Context, eyebrow, title, subtitle string, lead,
 // the title, small, as much as shown, and tools. Frosted, it frosts what
 // scrolls under it.
 func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool, lead, tools func()) ui.Element {
+	if app.form.touch() {
+		return app.navBar(c, title, shown, frosted, lead, tools)
+	}
 	p := app.pal
 	// Its controls line up with the window's buttons.
 	bar := ui.Row(c.Key("bar")).Height(app.barHeight(c)).PaddingX(app.m().pagePad - 8).
@@ -64,6 +70,46 @@ func (app *App) pageBar(c *ui.Context, title string, shown float32, frosted bool
 	return bar
 }
 
+// navBar is pageBar on a touch screen, as iOS's navigation bar: from the
+// screen's top, under the status bar, its buttons at its ends and the
+// title in its middle.
+func (app *App) navBar(c *ui.Context, title string, shown float32, frosted bool, lead, tools func()) ui.Element {
+	p := app.pal
+	m := app.m()
+	top, bh := app.insets.top, app.barHeight(c)
+	bar := ui.Row(c.Key("bar")).Height(top+bh).Padding(top, m.pagePad, 0).Gap(8).AlignItems(ui.Center).Shrink(0)
+	if frosted {
+		bar.Material(glass.ScrollEdge{Hard: true, Background: p.bg})
+	}
+	bar.Children(func() {
+		if lead != nil {
+			lead()
+		}
+		ui.Spacer(c)
+		if tools != nil {
+			tools()
+		}
+		side := m.pagePad + m.hit + 8
+		ui.Row(c).Absolute().Top(top).Left(side).Right(side).Height(bh).Justify(ui.Center).AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Text(c, title).FontSize(m.barText).FontWeight(600).TextColor(p.text).SingleLine().Shrink(1).Opacity(shown).AccessHidden(true)
+		})
+	})
+	return bar
+}
+
+// barButton is a button of a page's bar showing icon, size DIPs: round,
+// quiet, with a pointer; for a finger, a disc of glass, as iOS's bars have.
+func (app *App) barButton(c *ui.Context, icon *ui.SVG, size float32, label string) ui.Element {
+	if !app.form.touch() {
+		return iconButton(c, icon, size, app.pal.muted, label)
+	}
+	side := app.m().hit
+	b := ui.ButtonBase(c).Size(side, side).Shrink(0).Center().Radius(999).Label(label).TextColor(app.pal.text).
+		Material(glass.Glass{Interactive: true})
+	b.Children(func() { ui.Icon(c, icon).Size(20, 20) })
+	return b
+}
+
 // barHeight is the height of the bar along the top of a page: the title
 // bar's, and room for the controls in it.
 func (app *App) barHeight(c *ui.Context) float32 {
@@ -77,13 +123,21 @@ func (app *App) barHeight(c *ui.Context) float32 {
 // goes at the bar's start, as a back button, and tools at its end.
 func (app *App) scrollPage(c *ui.Context, key string, sc *ui.ScrollState, title string, lead, tools, body func()) {
 	app.tell(c, title)
-	bh := app.barHeight(c)
-	ui.Box(c.Key(key)).Grow(1).Children(func() {
-		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, app.m().pagePad, 24).ScrollbarInsets(bh, 0, 0, 0).Children(body)
-		// The large title is under the bar by 40 DIPs down. Y may be set
-		// past the end, to follow it.
+	app.scrollTop = sc
+	m := app.m()
+	// On a touch screen the page runs up under the status bar.
+	top := app.insets.top
+	bh := top + app.barHeight(c)
+	page := ui.Box(c.Key(key)).Grow(1)
+	if top > 0 {
+		page.Margin(-top, 0, 0, 0)
+	}
+	page.Children(func() {
+		ui.Scroll(c.Key("scroll")).TrackScroll(sc).Fill().Padding(bh, m.pagePad, 24+app.tabClear).ScrollbarInsets(bh, 0, app.tabClear, 0).Children(body)
+		// The title shows small as the large one goes under the bar. Y
+		// may be set past the end, to follow it.
 		y := min(sc.Y, sc.MaxY)
-		shown := min(max((y-24)/16, 0), 1)
+		shown := min(max((y-4*m.title/5)/16, 0), 1)
 		app.pageBar(c, title, shown, y > 0.5, lead, tools).Absolute().Top(0).Left(0).Right(0)
 	})
 }
@@ -141,7 +195,7 @@ func (app *App) setupNeeded(c *ui.Context, title, detail string) {
 // centeredAction is centered with a button of another action.
 func (app *App) centeredAction(c *ui.Context, icon *ui.SVG, title, detail string, actionIcon *ui.SVG, label string, retry func()) {
 	p := app.pal
-	ui.Column(c).Grow(1).Center().Gap(10).Padding(40).Children(func() {
+	ui.Column(c).Grow(1).Center().Gap(10).Padding(40, 40, 40+app.tabClear).Children(func() {
 		app.emblem(c, icon)
 		message := ui.Column(c).Gap(10).AlignItems(ui.Center)
 		if retry != nil {
@@ -173,7 +227,7 @@ func (app *App) emblem(c *ui.Context, icon *ui.SVG) {
 func (app *App) contentWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
 	m := app.m()
-	return w - m.sidebar - 2*m.pagePad - m.scrollbar
+	return w - app.insets.left - app.insets.right - m.sidebar - 2*m.pagePad - m.scrollbar
 }
 
 // poster draws a cover of the source sourceID, fading it in over a placeholder as it loads. It is
@@ -478,7 +532,8 @@ func (app *App) searchPage(c *ui.Context) {
 	}
 	q := s.Shown
 	n, _ := app.m().columns(app.contentWidth(c))
-	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, app.m().pagePad, 0).Children(func() {
+	app.scrollTop = scrollOf(r)
+	ui.Scroll(c.Key("results-"+q)).TrackScroll(scrollOf(r)).Grow(1).Padding(0, app.m().pagePad, app.tabClear).Children(func() {
 		ui.Text(c, fmt.Sprintf("“%s”的搜索结果", q)).FontSize(13).TextColor(p.muted).Margin(0, 0, 16)
 		app.cards(c, gridIn{scrollOf(r), "results"}, core.Visible(r, n), source.LayoutGrid)
 		app.feedFooter(c, r.Loading, r.ErrText(), r.Code, r.More, retry)
@@ -522,7 +577,8 @@ func (app *App) hotBoards(c *ui.Context) {
 		return sec.Items
 	}
 	n, _ := app.m().columns(app.contentWidth(c))
-	ui.Scroll(c.Key("hot")).Grow(1).Padding(0, app.m().pagePad, 28).Children(func() {
+	app.scrollTop = &app.hotScroll
+	ui.Scroll(c.Key("hot")).TrackScroll(&app.hotScroll).Grow(1).Padding(0, app.m().pagePad, 28+app.tabClear).Children(func() {
 		ui.Row(c).Gap(20).AlignItems(ui.Start).Wrap().Children(func() {
 			for bi, b := range s.Hot {
 				if b.Layout != source.SectionRanked {

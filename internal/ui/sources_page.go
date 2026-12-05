@@ -54,6 +54,8 @@ type sourcesState struct {
 	// repoShown tells the dialog of a repository showed in the last
 	// frame, to tell it closed.
 	repoShown bool
+	// scrolls are how far each tab is scrolled.
+	scrolls [2]ui.ScrollState
 }
 
 // tileSize is the size of the icon at the top of a plugin's card.
@@ -79,7 +81,9 @@ func (app *App) sourcesPage(c *ui.Context) {
 	})
 	app.sourcesStatus(c)
 	app.settingsDialog(c)
-	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).Grow(1).Padding(4, app.m().pagePad, 28).Children(func() {
+	sc := &app.src.scrolls[st.Tab]
+	app.scrollTop = sc
+	ui.Scroll(c.Key("sources-"+itoa(st.Tab))).TrackScroll(sc).Grow(1).Padding(4, app.m().pagePad, 28+app.tabClear).Children(func() {
 		if st.Tab == core.TabDiscover {
 			app.discoverTab(c)
 		} else {
@@ -92,7 +96,7 @@ func (app *App) sourcesPage(c *ui.Context) {
 // developer mode.
 func (app *App) addMenu(c *ui.Context) {
 	st := &app.Plugins
-	b := iconButton(c.Key("add"), iconPlus, 18, app.pal.muted, "添加片源")
+	b := app.barButton(c.Key("add"), iconPlus, 18, "添加片源")
 	b.Menu(func(m *ui.Menu) {
 		if m.Item("从 GitHub 安装…").Disabled(st.Busy()).Chosen() {
 			app.askRepo()
