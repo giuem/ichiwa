@@ -134,8 +134,6 @@ func platformName() string {
 	switch runtime.GOOS {
 	case "darwin":
 		return "macos"
-	case "ios":
-		return "tvos"
 	default:
 		return runtime.GOOS
 	}

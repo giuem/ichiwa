@@ -407,7 +407,7 @@ export interface Host {
     /** zlib；raw 为 true 时是不带头的 deflate。结果 ≤ 4 MiB */
     inflate(b: Bytes, raw?: boolean): Uint8Array;
   };
-  device(): { platform: "macos" | "windows" | "linux" | "tvos"; appVersion: string; locale: string };
+  device(): { platform: "macos" | "windows" | "linux" | "ios" | "tvos"; appVersion: string; locale: string };
   /** throw host.error("rateLimited", "请求太频繁", { retryAfter: 60 }) */
   error(code: ErrorCode, message?: string, extra?: { retryAfter?: number }): Error;
   /**
