@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"sort"
@@ -38,6 +39,12 @@ const (
 	// some to start.
 	childTimeout = compileTimeout + 10*time.Second
 )
+
+// childless tells the system lets an app start no process, as iOS: there
+// the package is checked in this process alone. One that overflows the
+// stack takes the app down as it is being installed, before anything of
+// it is saved, so the app opens again as it was.
+var childless = runtime.GOOS == "ios"
 
 // exitMemory is how the child exits when it passes childMemory.
 const exitMemory = 3
@@ -211,8 +218,10 @@ func zipFiles(files map[string][]byte, method uint16) ([]byte, error) {
 // CheckPackage compiles a package that is not the user's own without
 // running it: first in a child process, then here.
 func CheckPackage(pkg *Package, appVersion string) error {
-	if err := checkIsolated(pkg, appVersion); err != nil {
-		return fmt.Errorf("插件代码有错：%w", err)
+	if !childless {
+		if err := checkIsolated(pkg, appVersion); err != nil {
+			return fmt.Errorf("插件代码有错：%w", err)
+		}
 	}
 	if _, err := compile(pkg); err != nil {
 		return fmt.Errorf("插件代码有错：%w", err)

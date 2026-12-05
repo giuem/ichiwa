@@ -541,6 +541,17 @@ func TestCheckSurvivesHostileCode(t *testing.T) {
 	}
 }
 
+// Where no child can start, as on iOS, a package is checked in this
+// process alone, and a real one passes.
+func TestCheckWithoutChild(t *testing.T) {
+	childless = true
+	t.Cleanup(func() { childless = false })
+	t.Setenv("PATH", "") // no child could start from here either
+	if _, err := CheckZip(makeZip(t, goodEntries()...), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Code over MaxCodeBytes is refused before anything compiles.
 func TestCodeLimit(t *testing.T) {
 	big := makeZip(t, zipEntry{name: "plugin.json", body: goodManifest}, zipEntry{name: "index.js", body: stubJS},
